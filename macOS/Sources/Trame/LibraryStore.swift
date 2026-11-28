@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import TrameMedia
 import TrameSources
 
 struct LibrarySourceInfo: Identifiable, Sendable {
@@ -23,6 +24,7 @@ private struct SourceRecord: Codable {
   var legacy: Bool?
   var hasMediaMetadata: Bool?
   var hasPosterMetadata: Bool?
+  var hasCatalogFacets: Bool?
 }
 
 private struct CatalogFile: Codable {
@@ -124,7 +126,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
       } catch {
         canSave = false
         warning =
-          "La bibliothèque enregistrée est illisible. Vos modifications seront limitées à cette session."
+          tr("La bibliothèque enregistrée est illisible. Vos modifications seront limitées à cette session.")
       }
       let index = makeIndex()
       let migrated = index.migrateActivity(activity)
@@ -162,7 +164,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
   }
 
   private var writeError: String {
-    "L’enregistrement a échoué. Vérifiez l’espace disque et les permissions."
+    tr("L’enregistrement a échoué. Vérifiez l’espace disque et les permissions.")
   }
 
   func saveActivity(
@@ -188,11 +190,21 @@ final class LibraryStore: NSObject, @unchecked Sendable {
         url.lastPathComponent.lowercased() == "player_api.php"
           ? (try? XtreamSource(url))?.section : nil
       }
+      var formatsByGroup: [String: [String]] = [:]
+      var organizedGroups: [String: String] = [:]
       for var film in record.films {
         if record.hasMediaMetadata != true && !film.group.isEmpty {
           film.group = film.group.replacingOccurrences(of: " | ", with: " › ")
             .replacingOccurrences(of: " / ", with: " › ").replacingOccurrences(
               of: " > ", with: " › ")
+        }
+        if section != nil && !film.group.isEmpty && !film.group.contains("›") {
+          let label = film.group
+          if let cached = organizedGroups[label] { film.group = cached }
+          else {
+            film.group = organizedXtreamGroup(label)
+            organizedGroups[label] = film.group
+          }
         }
         if film.kind == nil {
           if let section {
@@ -204,6 +216,16 @@ final class LibraryStore: NSObject, @unchecked Sendable {
           } else {
             film.kind = Importer.standaloneKind(film.url)
           }
+        }
+        if section != nil, film.kind != .live, record.hasCatalogFacets != true,
+          film.facets == nil, let match = film.title.firstMatch(of: /\(([0-9]{4})\)/),
+          let year = Int(match.1), (1880...2100).contains(year) {
+          film.facets = ["Années › \(year / 10 * 10) › \(year)"]
+        }
+        if section != nil, record.hasCatalogFacets != true {
+          let formats = formatsByGroup[film.group] ?? advertisedFormats(film.group)
+          formatsByGroup[film.group] = formats
+          if !formats.isEmpty { film.facets = (film.facets ?? []) + formats }
         }
         let key = film.libraryKey
         if let position = index.byKey[key] {
@@ -221,6 +243,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
             id: url, name: url.isFileURL ? url.lastPathComponent : Importer.sourceName(url),
             count: record.films.count,
             validators: record.hasMediaMetadata == true && record.hasPosterMetadata == true
+              && (section == nil || record.hasCatalogFacets == true)
               ? record.validators : nil,
             needsPosterMetadata: record.hasPosterMetadata != true && !record.films.isEmpty
               && !record.films.contains { $0.posterURL != nil }))
@@ -298,7 +321,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
     catalog.sources.insert(
       SourceRecord(
         origin: origin, films: films, validators: validators, hasMediaMetadata: true,
-        hasPosterMetadata: true),
+        hasPosterMetadata: true, hasCatalogFacets: true),
       at: 0)
     return true
   }
@@ -308,11 +331,13 @@ final class LibraryStore: NSObject, @unchecked Sendable {
     record.validators = update.validators
     guard let films = update.films else { return headersChanged }
     let metadataChanged = record.hasMediaMetadata != true || record.hasPosterMetadata != true
+    let facetsChanged = record.hasCatalogFacets != true
+    record.hasCatalogFacets = true
     record.hasMediaMetadata = true
     record.hasPosterMetadata = true
     let visible =
       record.excluded.map { excluded in films.filter { !excluded.contains($0.url) } } ?? films
-    guard visible != record.films else { return headersChanged || metadataChanged }
+    guard visible != record.films else { return headersChanged || metadataChanged || facetsChanged }
     record.films = visible
     return true
   }

@@ -37,6 +37,7 @@ bash "$compiler" -jvm-target 1.8 -classpath "$platform:$stage/resources.jar:$vlc
 "$tools/d8" --min-api 26 --lib "$platform" --output "$stage/dex" "$vlc/classes.jar" "$stage/resources.jar" "$stage/trame.jar"
 (cd "$stage/dex" && zip -q -0 "$stage/app.apk" classes*.dex)
 mkdir -p "$stage/assets/licenses"
+cp Shared/Resources/interface.tsv "$stage/assets/"
 cp -R "$vlc/jni/." "$stage/lib/"
 cp -R "$vlc/assets/." "$stage/assets/"
 cp Shared/Licenses/LibVLC.txt "$stage/assets/licenses/"

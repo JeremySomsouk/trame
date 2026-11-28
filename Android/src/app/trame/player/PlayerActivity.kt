@@ -33,6 +33,8 @@ internal fun xtreamPlaybackFallback(uri: Uri): Uri? {
 }
 
 class PlayerActivity : Activity() {
+    override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(InterfaceLanguage.context(base))
+
     private lateinit var screen: FrameLayout
     private lateinit var switchPlayer: Button
     private lateinit var trackButton: View
@@ -82,7 +84,7 @@ class PlayerActivity : Activity() {
         }, dp(20), dp(20))
         val details = column().apply { pad(10, 0) }
         val title = label(intent.getStringExtra("title").orEmpty(), 16f, bold = true)
-        val source = label(intent.getStringExtra("source").orEmpty(), 12f, muted)
+        val source = label(InterfaceLanguage.sourceName(intent.getStringExtra("source").orEmpty()), 12f, muted)
         for (line in listOf(title, source)) {
             if (line.text.isEmpty()) continue
             line.isSingleLine = true
@@ -91,7 +93,7 @@ class PlayerActivity : Activity() {
         }
         bar.addView(details, weight())
         tracks = PlaybackTracks(this, state)
-        trackButton = iconButton(R.drawable.ic_tracks, "Audio et sous-titres") {
+        trackButton = iconButton(R.drawable.ic_tracks, tr("Audio et sous-titres")) {
             if (useVLC) compatibility?.tracks(trackButton) else tracks.showMenu(trackButton)
         }
         bar.addView(trackButton, dp(48), dp(48))
@@ -104,7 +106,7 @@ class PlayerActivity : Activity() {
             changePlayer()
         }
         bar.addView(switchPlayer)
-        bar.addView(action("Fermer") { finish() }.apply { setTextColor(coral) })
+        bar.addView(action(tr("Fermer")) { finish() }.apply { setTextColor(coral) })
         root.addView(bar)
         screen = FrameLayout(this)
         root.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -118,7 +120,7 @@ class PlayerActivity : Activity() {
         screen.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         controls = SeekController(this)
         screen.addView(View(this).apply {
-            contentDescription = "Afficher ou masquer les commandes de lecture"
+            contentDescription = tr("Afficher ou masquer les commandes de lecture")
             isFocusable = true
             setOnClickListener {
                 if (ready) {
@@ -129,7 +131,7 @@ class PlayerActivity : Activity() {
         screen.addView(tracks.caption, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             setMargins(dp(8), 0, dp(8), dp(32))
         })
-        progress = LoadingSignal(this, "Ouverture…").apply {
+        progress = LoadingSignal(this, tr("Ouverture…")).apply {
             pad(14, 9)
             background = shape(panel, 6)
         }
@@ -151,7 +153,7 @@ class PlayerActivity : Activity() {
         video.setOnInfoListener { _, what, _ ->
             if (useVLC) return@setOnInfoListener false
             if (ready && what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
-                progress.message = "Mise en mémoire tampon…"
+                progress.message = tr("Mise en mémoire tampon…")
                 progress.visibility = View.VISIBLE
             } else if (ready && what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
                 progress.visibility = View.GONE
@@ -220,22 +222,22 @@ class PlayerActivity : Activity() {
         }
         releasePlayer()
         progress.visibility = View.GONE
-        errorDialog = AlertDialog.Builder(this).setTitle("Lecture indisponible")
-            .setMessage("Ce média n’a pu être lu ni avec VLC ni avec le lecteur Android.")
-            .setPositiveButton("Réessayer") { _, _ ->
+        errorDialog = AlertDialog.Builder(this).setTitle(tr("Lecture indisponible"))
+            .setMessage(tr("Ce média n’a pu être lu ni avec VLC ni avec le lecteur Android."))
+            .setPositiveButton(tr("Réessayer")) { _, _ ->
                 fallbackTried = false
                 open()
             }
-            .setNegativeButton("Fermer") { _, _ -> finish() }
+            .setNegativeButton(tr("Fermer")) { _, _ -> finish() }
             .setOnCancelListener { finish() }.show()
     }
 
     private fun open() {
         ready = false
-        progress.message = "Ouverture…"
+        progress.message = tr("Ouverture…")
         progress.visibility = View.VISIBLE
-        switchPlayer.text = if (useVLC) "Système" else "VLC"
-        switchPlayer.contentDescription = if (useVLC) "Passer au lecteur Android" else "Passer au lecteur VLC"
+        switchPlayer.text = if (useVLC) tr("Système") else "VLC"
+        switchPlayer.contentDescription = if (useVLC) tr("Passer au lecteur Android") else tr("Passer au lecteur VLC")
         video.visibility = if (useVLC) View.GONE else View.VISIBLE
         trackButton.isEnabled = false
         if (!useVLC) {
@@ -243,7 +245,7 @@ class PlayerActivity : Activity() {
             video.setVideoURI(playbackUri)
             return
         }
-        progress.message = "Chargement avec VLC…"
+        progress.message = tr("Chargement avec VLC…")
         try {
             val next = CompatibilityPlayer(this, screen, controls, vlcChoices)
             compatibility = next
@@ -260,7 +262,7 @@ class PlayerActivity : Activity() {
                         if (first) controls.show()
                     }
                     Event.Buffering -> {
-                        if (ready) progress.message = "Mise en mémoire tampon…"
+                        if (ready) progress.message = tr("Mise en mémoire tampon…")
                         progress.visibility = if (event.buffering < 100) View.VISIBLE else View.GONE
                     }
                     Event.SeekableChanged, Event.PausableChanged -> if (ready) controls.setEnabled(true)

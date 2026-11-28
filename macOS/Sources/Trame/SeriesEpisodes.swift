@@ -1,7 +1,9 @@
+import TrameMedia
 import SwiftUI
 import TrameSources
 
 struct SeriesEpisodes: View {
+  @AppStorage("interfaceLanguage") private var language = "fr"
   let series: Film
   let ready: @MainActor () -> Void
   let close: @MainActor () -> Void
@@ -21,31 +23,32 @@ struct SeriesEpisodes: View {
         HStack {
           Text(series.title).font(.headline)
           Spacer()
-          Button("Fermer", action: close).keyboardShortcut(.cancelAction)
+          Button(tr("Fermer"), action: close).keyboardShortcut(.cancelAction)
         }
         if let error {
           Text(error)
-          Button("Réessayer") { attempt += 1 }
+          Button(tr("Réessayer")) { attempt += 1 }
         } else if let episodes {
-          if episodes.isEmpty { Text("Aucun épisode disponible.") }
+          if episodes.isEmpty { Text(tr("Aucun épisode disponible.")) }
           List(episodes) { episode in
             Button {
               selected = episode
             } label: {
-              Text(episode.season > 0 ? "Saison \(episode.season) · \(episode.name)" : episode.name)
+              Text(episode.season > 0 ? tr("Saison") + " \(episode.season) · \(episode.name)" : episode.name)
             }
           }
         } else {
-          LoadingSignal(label: "Chargement des épisodes…")
+          LoadingSignal(label: tr("Chargement des épisodes…"))
         }
       }.padding().frame(minWidth: 440, minHeight: 280)
+    .environment(\.locale, Locale(identifier: language))
         .task(id: attempt) {
           error = nil
           do { episodes = try await CatalogLoader.episodes(at: series.url) } catch {
             if !Task.isCancelled {
               self.error =
                 (error as? ImportError)?.localizedDescription
-                ?? "Impossible de charger les épisodes."
+                ?? tr("Impossible de charger les épisodes.")
             }
           }
         }

@@ -13,14 +13,14 @@ import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal open class SourceError(message: String) : IOException(message)
-private class HttpError(val status: Int) : SourceError("Le serveur a répondu avec le code HTTP $status.")
+internal open class SourceError(message: String) : IOException(tr(message))
+private class HttpError(val status: Int) : SourceError(tr("Le serveur a répondu avec le code HTTP {0}.", status))
 internal data class Episode(val url: String, val title: String, val season: Long)
 internal typealias MediaRows = (MediaSink) -> Unit
 
 internal object Catalog {
     private const val byteLimit = 2L * 1024 * 1024 * 1024
-    private fun tooLarge(): Nothing = throw SourceError("La liste dépasse 2 Go. Importez une liste plus petite.")
+    private fun tooLarge(): Nothing = throw SourceError(tr("La liste dépasse 2 Go. Importez une liste plus petite."))
 
     fun web(uri: Uri) = (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) && !uri.host.isNullOrBlank()
 
@@ -30,9 +30,9 @@ internal object Catalog {
 
     private fun open(context: Context, uri: Uri): Body {
         if (uri.scheme == "content") {
-            return Body(uri, context.contentResolver.openInputStream(uri) ?: throw SourceError("Fichier inaccessible."))
+            return Body(uri, context.contentResolver.openInputStream(uri) ?: throw SourceError(tr("Fichier inaccessible.")))
         }
-        if (!web(uri)) throw SourceError("Saisissez une adresse HTTP ou HTTPS.")
+        if (!web(uri)) throw SourceError(tr("Saisissez une adresse HTTP ou HTTPS."))
         val connection = URL(uri.toString()).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 15000
@@ -53,7 +53,7 @@ internal object Catalog {
         val path = File.createTempFile("catalog-", null, context.cacheDir)
         try {
             RandomAccessFile(path, "rw").use { file ->
-                if (!path.delete()) throw SourceError("Impossible de préparer le catalogue temporaire.")
+                if (!path.delete()) throw SourceError(tr("Impossible de préparer le catalogue temporaire."))
                 val buffer = ByteArray(64 * 1024)
                 var size = 0L
                 while (true) {
@@ -62,7 +62,7 @@ internal object Catalog {
                     size += n
                     if (size > byteLimit) tooLarge()
                     try { file.write(buffer, 0, n) } catch (_: IOException) {
-                        throw SourceError("Impossible d’enregistrer le catalogue temporaire. Vérifiez l’espace disponible.")
+                        throw SourceError(tr("Impossible d’enregistrer le catalogue temporaire. Vérifiez l’espace disponible."))
                     }
                 }
                 file.seek(0)

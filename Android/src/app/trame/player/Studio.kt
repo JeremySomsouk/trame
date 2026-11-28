@@ -11,14 +11,17 @@ import android.view.View
 import android.widget.*
 import kotlin.math.roundToInt
 
-internal enum class Page(val label: String, val compactLabel: String, val icon: Int) {
+internal enum class Page(private val key: String, private val compactKey: String, val icon: Int) {
     HOME("À l’affiche", "Affiche", R.drawable.ic_feature), LIBRARY("Bibliothèque", "Titres", R.drawable.ic_library),
-    FAVORITES("Favoris", "Favoris", R.drawable.ic_heart), RECENT("Historique", "Récents", R.drawable.ic_history)
+    FAVORITES("Favoris", "Favoris", R.drawable.ic_heart), RECENT("Historique", "Récents", R.drawable.ic_history);
+    val label get() = tr(key)
+    val compactLabel get() = tr(compactKey)
 }
 
-internal enum class Category(val code: Int, val label: String, val icon: Int) {
+internal enum class Category(val code: Int, private val key: String, val icon: Int) {
     ALL(0, "Tous", R.drawable.ic_play), LIVE(1, "Direct", R.drawable.ic_live),
-    MOVIES(2, "Films", R.drawable.ic_feature), SERIES(3, "Séries", R.drawable.ic_series)
+    MOVIES(2, "Films", R.drawable.ic_feature), SERIES(3, "Séries", R.drawable.ic_series);
+    val label get() = tr(key)
 }
 
 internal data class Edition(val key: String, val title: String, val poster: Int) {

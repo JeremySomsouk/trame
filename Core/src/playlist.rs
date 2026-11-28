@@ -72,6 +72,7 @@ pub(crate) fn visit(
                 MediaItem {
                     kind: MediaKind::Live,
                     opens_episodes: false,
+                    facets: Vec::new(),
                     name: name.to_owned(),
                     group: String::new(),
                     url: origin,
@@ -108,6 +109,7 @@ pub(crate) fn visit(
                     MediaItem {
                         kind: declared_kind.unwrap_or_else(|| kind_for_url(&url)),
                         opens_episodes: false,
+                        facets: Vec::new(),
                         name: std::mem::take(&mut title),
                         group: crate::group_path(&group),
                         url,

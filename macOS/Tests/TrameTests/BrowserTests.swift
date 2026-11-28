@@ -1,4 +1,5 @@
 import Foundation
+import TrameMedia
 import Testing
 
 @testable import Trame
@@ -33,4 +34,46 @@ import Testing
     index: index, activity: LibraryActivity(recent: watched.map(\.libraryKey)))
   #expect(result.recent == Array(watched.prefix(8)))
   #expect(result.recommendations == [20, 22, 1, 3, 5, 7, 9, 11].map { films[$0] })
+}
+
+@Test func relatedBranchesAndMetadataAreAvailableBeyondTheProviderFolder() async throws {
+  func movie(_ id: String, _ group: String, _ facets: [String]? = nil) -> Film {
+    Film(url: URL(filePath: "/" + id), title: id, group: group, source: "Catalogue",
+         kind: .movies, facets: facets)
+  }
+  let action = movie("A", "France › Genres › FR - ACTION", ["Genres › Aventure"])
+  let unrelated = movie("B", "Indépendants")
+  let netflix = movie("C", "France › Plateformes › FR - NETFLIX")
+  let comedy = movie("D", "France › Genres › FR - COMEDIE")
+  let adventure = movie("E", "Anglophone › EN - MOVIES", ["Genres › Aventure", "Années › 2020 › 2025"])
+  let films = [action, unrelated, netflix, comedy, adventure]
+  let browser = try await BrowserCollection.build(films: films)
+  #expect(try await browser.matches(text: "2025", group: "Genres") == [adventure])
+  #expect(try await browser.matches(text: "", group: "Genres › Aventure") == [action, adventure])
+  let keys = Dictionary(uniqueKeysWithValues: films.enumerated().map { ($0.element.libraryKey, $0.offset) })
+  let home = try await HomeSelection.build(index: LibraryIndex(all: films, byKey: keys),
+                                           activity: LibraryActivity(recent: [action.libraryKey]))
+  #expect(home.recommendations == [adventure, comedy, netflix, unrelated])
+}
+
+@Test func interfaceTranslationsCoverAllLanguagesAndBelgianRegions() throws {
+  let labels = ["fr": "Bibliothèque", "en": "Library", "es": "Biblioteca", "it": "Libreria",
+               "de": "Mediathek", "nl": "Bibliotheek", "fr-BE": "Bibliothèque",
+               "nl-BE": "Bibliotheek", "de-BE": "Mediathek"]
+  for (tag, _) in InterfaceLanguage.options {
+    #expect(InterfaceLanguage.text("Bibliothèque", language: tag) == labels[tag])
+  }
+  let file = try #require(Bundle.cinemaResources.url(forResource: "interface", withExtension: "tsv"))
+  let rows = try String(contentsOf: file, encoding: .utf8).split(whereSeparator: \.isNewline)
+  var seen = Set<String>()
+  for row in rows.dropFirst() {
+    let cells = row.components(separatedBy: "\t")
+    #expect(cells.count == 6)
+    #expect(seen.insert(cells[0]).inserted)
+    let slots = cells[0].matches(of: /\{[0-9]+\}/).map { String($0.output) }.sorted()
+    for translation in cells.dropFirst() {
+      #expect(!translation.isEmpty)
+      #expect(translation.matches(of: /\{[0-9]+\}/).map { String($0.output) }.sorted() == slots)
+    }
+  }
 }

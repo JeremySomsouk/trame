@@ -1,3 +1,4 @@
+import TrameMedia
 import SwiftUI
 import TrameSources
 import UniformTypeIdentifiers
@@ -44,32 +45,32 @@ struct SourceSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
-      Text("Ajouter une source").font(.title.weight(.semibold))
-      Picker("Type de source", selection: $kind) {
-        ForEach(SourceKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+      Text(tr("Ajouter une source")).font(.title.weight(.semibold))
+      Picker(tr("Type de source"), selection: $kind) {
+        ForEach(SourceKind.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
       }.pickerStyle(.segmented).labelsHidden().disabled(library.importing)
       VStack(alignment: .leading, spacing: 8) {
         if kind == .xtream {
-          Picker("Catalogue", selection: $section) {
-            Text("Tout le catalogue").tag(nil as XtreamSection?)
-            Text("Toutes les chaînes en direct").tag(XtreamSection.live as XtreamSection?)
-            Text("Films").tag(XtreamSection.movies as XtreamSection?)
-            Text("Séries").tag(XtreamSection.series as XtreamSection?)
+          Picker(tr("Catalogue"), selection: $section) {
+            Text(tr("Tout le catalogue")).tag(nil as XtreamSection?)
+            Text(tr("Toutes les chaînes en direct")).tag(XtreamSection.live as XtreamSection?)
+            Text(tr("Films")).tag(XtreamSection.movies as XtreamSection?)
+            Text(tr("Séries")).tag(XtreamSection.series as XtreamSection?)
           }
-          Text("Serveur Xtream (HTTP ou HTTPS)").font(.headline)
+          Text(tr("Serveur Xtream") + " (HTTP / HTTPS)").font(.headline)
           TextField(
-            "Adresse du serveur", text: $server,
+            tr("Adresse du serveur"), text: $server,
             prompt: Text(verbatim: "https://example.invalid:8080"))
-          TextField("Identifiant", text: $username)
-          SecureField("Mot de passe", text: $password)
+          TextField(tr("Identifiant"), text: $username)
+          SecureField(tr("Mot de passe"), text: $password)
           Text(
-            "Les identifiants sont enregistrés en clair dans la bibliothèque de ce Mac."
+            tr("Les identifiants sont enregistrés en clair dans la bibliothèque de ce Mac.")
           )
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
-          Text("Adresse réseau (HTTP ou HTTPS)").font(.headline)
+          Text(tr("Adresse réseau") + " (HTTP / HTTPS)").font(.headline)
           TextField(
-            "Adresse réseau", text: $address,
+            tr("Adresse réseau"), text: $address,
             prompt: Text(
               verbatim: kind == .playlist
                 ? "https://example.invalid/chaines.m3u" : "https://example.invalid/video.mp4")
@@ -77,7 +78,7 @@ struct SourceSheet: View {
         }
         if webURL(kind == .xtream ? server : address)?.scheme?.lowercased() == "http" {
           Text(
-            "HTTP transmet les données en clair. Utilisez l’adresse HTTPS du fournisseur si elle est disponible."
+            tr("HTTP transmet les données en clair. Utilisez l’adresse HTTPS du fournisseur si elle est disponible.")
           )
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -87,7 +88,7 @@ struct SourceSheet: View {
         Button {
           chooseFile()
         } label: {
-          Label("Choisir un fichier local…", systemImage: "folder")
+          Label(tr("Choisir un fichier local…"), systemImage: "folder")
         }.disabled(library.importing)
       }
       if let message = library.notice { Text(message).foregroundStyle(coral) }
@@ -96,12 +97,12 @@ struct SourceSheet: View {
           LoadingSignal(label: status)
         }
         Spacer()
-        Button("Annuler") {
+        Button(tr("Annuler")) {
           library.cancelImport()
           library.notice = nil
           dismiss()
         }.keyboardShortcut(.cancelAction).disabled(library.committing)
-        Button("Ajouter") {
+        Button(tr("Ajouter")) {
           if let sourceURLs {
             library.add(sourceURLs, playlist: kind != .media, completion: imported)
           }

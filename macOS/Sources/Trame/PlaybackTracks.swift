@@ -1,3 +1,4 @@
+import TrameMedia
 import AVFoundation
 import SwiftUI
 
@@ -38,9 +39,9 @@ enum NativeTrackChoices {
       guard (try? await assetTrack.load(.isPlayable)) == true else { continue }
       let labels = try? await assetTrack.load(.extendedLanguageTag, .languageCode)
       let language = labels?.0 ?? labels?.1
-      var name = "Piste \(embedded.count + 1)"
+      var name = tr("Piste") + " \(embedded.count + 1)"
       if let language, language != "und",
-        let localized = Locale(identifier: "fr").localizedString(forIdentifier: language)
+        let localized = InterfaceLanguage.locale.localizedString(forIdentifier: language)
       {
         name += " · " + localized
       }
@@ -62,6 +63,7 @@ enum NativeTrackChoices {
 }
 
 struct PlaybackTracks: View {
+  @AppStorage("interfaceLanguage") private var language = "fr"
   let item: AVPlayerItem
   let canUseVLC: Bool
   let switchToVLC: @MainActor () -> Void
@@ -74,17 +76,18 @@ struct PlaybackTracks: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       if loaded {
-        trackPicker("Audio", choices: $audio, canDisable: false)
+        trackPicker(tr("Audio"), choices: $audio, canDisable: false)
         Divider()
-        trackPicker("Sous-titres", choices: $subtitles, canDisable: true)
+        trackPicker(tr("Sous-titres"), choices: $subtitles, canDisable: true)
       } else {
-        LoadingSignal(label: "Recherche des pistes…")
+        LoadingSignal(label: tr("Recherche des pistes…"))
       }
       if canUseVLC {
         Divider()
-        Button("Chercher les pistes avec VLC", action: switchToVLC)
+        Button(tr("Chercher les pistes avec VLC"), action: switchToVLC)
       }
     }
+    .environment(\.locale, Locale(identifier: language))
     .padding(16).frame(width: 290)
     .onReceive(item.publisher(for: \.tracks, options: [.new]).receive(on: RunLoop.main)) { _ in
       revision += 1
@@ -133,19 +136,19 @@ struct PlaybackTracks: View {
           )
         ) {
           if canDisable && group.allowsEmptySelection {
-            Text("Désactivés").tag(nil as AVMediaSelectionOption?)
+            Text(tr("Désactivés")).tag(nil as AVMediaSelectionOption?)
           }
           ForEach(Array(group.options.enumerated()), id: \.offset) { index, option in
-            let name = option.displayName(with: Locale(identifier: "fr"))
-            Text(name.isEmpty ? "Piste \(index + 1)" : name)
+            let name = option.displayName(with: InterfaceLanguage.locale)
+            Text(name.isEmpty ? tr("Piste") + " \(index + 1)" : name)
               .tag(option as AVMediaSelectionOption?)
           }
         }.labelsHidden().frame(maxWidth: .infinity)
       case .embedded(let tracks) where !tracks.isEmpty:
         let active = tracks.filter(\.enabled).map(\.name).joined(separator: ", ")
-        Menu(active.isEmpty ? (canDisable ? "Désactivés" : "Choisir une piste") : active) {
+        Menu(active.isEmpty ? (canDisable ? tr("Désactivés") : tr("Choisir une piste")) : active) {
           if canDisable {
-            Button("Désactivés") { choices.wrappedValue.selectEmbedded(nil) }
+            Button(tr("Désactivés")) { choices.wrappedValue.selectEmbedded(nil) }
           }
           ForEach(tracks) { track in
             Button {
@@ -162,8 +165,8 @@ struct PlaybackTracks: View {
       case .embedded:
         Text(
           canDisable
-            ? "Aucun sous-titre reconnu par le lecteur Apple."
-            : "Aucune piste audio reconnue par le lecteur Apple."
+            ? tr("Aucun sous-titre reconnu par le lecteur Apple.")
+            : tr("Aucune piste audio reconnue par le lecteur Apple.")
         )
         .font(.callout).foregroundStyle(.secondary)
       }

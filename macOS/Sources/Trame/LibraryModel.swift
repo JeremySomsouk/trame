@@ -1,3 +1,4 @@
+import TrameMedia
 import Combine
 import Foundation
 import TrameSources
@@ -108,7 +109,7 @@ final class Library: ObservableObject {
   func add(_ urls: [URL], playlist: Bool, completion: @escaping @MainActor () -> Void) {
     guard ready, !importing, !syncing, !urls.isEmpty else { return }
     notice = nil
-    importStatus = "Import en cours…"
+    importStatus = tr("Import en cours…")
     importTask = Task {
       var imports: [LibraryStore.Import] = []
       var failures: [String] = []
@@ -119,12 +120,12 @@ final class Library: ObservableObject {
         {
           let section =
             switch source.section {
-            case .live: "Chaînes en direct"
-            case .movies: "Films"
-            case .series: "Séries"
+            case .live: tr("Chaînes en direct")
+            case .movies: tr("Films")
+            case .series: tr("Séries")
             }
           importStatus =
-            urls.count == 1 ? "Import · " + section : "\(section) · \(index + 1) sur \(urls.count)"
+            urls.count == 1 ? "Import · " + section : "\(section) · \(index + 1) \(tr("sur")) \(urls.count)"
         }
         do {
           let response = try await Importer.refresh(url, playlist: playlist, validators: nil)
@@ -134,7 +135,7 @@ final class Library: ObservableObject {
         } catch {
           let detail =
             (error as? ImportError)?.localizedDescription
-            ?? "Impossible d’ouvrir la source. Vérifiez le fichier ou la connexion."
+            ?? tr("Impossible d’ouvrir la source. Vérifiez le fichier ou la connexion.")
           failures.append(urls.count == 1 ? detail : Importer.sourceName(url) + " — " + detail)
         }
       }
@@ -145,18 +146,18 @@ final class Library: ObservableObject {
         return
       }
       committing = true
-      importStatus = "Enregistrement…"
+      importStatus = tr("Enregistrement…")
       store.add(imports) { [self, failures] change in
         apply(change)
         if !failures.isEmpty {
           notice =
-            (["Certaines rubriques n’ont pas pu être importées."] + failures
+            ([tr("Certaines rubriques n’ont pas pu être importées.")] + failures
             + [change.error].compactMap { $0 }).joined(separator: "\n")
         } else if change.index == nil && change.error == nil {
           notice =
             urls.count == 1
-            ? "Cette source figure déjà dans votre bibliothèque."
-            : "Ces sources figurent déjà dans votre bibliothèque."
+            ? tr("Cette source figure déjà dans votre bibliothèque.")
+            : tr("Ces sources figurent déjà dans votre bibliothèque.")
         }
         committing = false
         importStatus = nil
@@ -183,7 +184,7 @@ final class Library: ObservableObject {
     refreshTask = Task {
       let results = await Self.fetch(pending)
       guard !Task.isCancelled else {
-        syncStatus = "Actualisation annulée"
+        syncStatus = tr("Actualisation annulée")
         syncing = false
         refreshTask = nil
         return
@@ -196,17 +197,17 @@ final class Library: ObservableObject {
           let suffix = results.failed.count > 3 ? "\n…" : ""
           notice = [
             change.error,
-            "Le dernier catalogue des sources indisponibles a été conservé.\n\(errors)\(suffix)",
+            tr("Le dernier catalogue des sources indisponibles a été conservé.") + "\n" + errors + suffix,
           ].compactMap { $0 }.joined(separator: "\n")
         }
         committing = false
         if postersOnly {
-          syncStatus = results.failed.isEmpty ? nil : "Affiches indisponibles · Réessayez avec ⌘R"
+          syncStatus = results.failed.isEmpty ? nil : tr("Affiches indisponibles · Réessayez avec ⌘R")
         } else {
           syncStatus =
             results.failed.isEmpty
-            ? (change.index == nil ? "Sources à jour" : "Catalogue actualisé")
-            : "\(results.updates.count) sur \(pending.count) actualisées"
+            ? (change.index == nil ? tr("Sources à jour") : tr("Catalogue actualisé"))
+            : tr("{0} sur {1} actualisées", String(results.updates.count), String(pending.count))
         }
         syncing = false
         refreshTask = nil
@@ -239,7 +240,7 @@ final class Library: ObservableObject {
           } catch {
             let detail =
               (error as? ImportError)?.localizedDescription
-              ?? "Vérifiez le fichier ou la connexion."
+              ?? tr("Vérifiez le fichier ou la connexion.")
             return (source, .failed(detail))
           }
         }

@@ -1,0 +1,241 @@
+fr	en	es	it	de	nl
+Langue	Language	Idioma	Lingua	Sprache	Taal
+À l’affiche	Featured	Destacados	In evidenza	Highlights	Uitgelicht
+Affiche	Featured	Destacados	In evidenza	Highlights	Uitgelicht
+Bibliothèque	Library	Biblioteca	Libreria	Mediathek	Bibliotheek
+Titres	Titles	Títulos	Titoli	Titel	Titels
+Favoris	Favorites	Favoritos	Preferiti	Favoriten	Favorieten
+Historique	History	Historial	Cronologia	Verlauf	Geschiedenis
+Récents	Recent	Recientes	Recenti	Zuletzt	Recent
+Navigation principale	Main navigation	Navegación principal	Navigazione principale	Hauptnavigation	Hoofdnavigatie
+Ajouter une source	Add a source	Añadir una fuente	Aggiungi una sorgente	Quelle hinzufügen	Bron toevoegen
++ Source	+ Source	+ Fuente	+ Sorgente	+ Quelle	+ Bron
+Source	Source	Fuente	Sorgente	Quelle	Bron
+Sources	Sources	Fuentes	Sorgenti	Quellen	Bronnen
+Mes sources	My sources	Mis fuentes	Le mie sorgenti	Meine Quellen	Mijn bronnen
+Gérer les sources	Manage sources	Gestionar fuentes	Gestisci sorgenti	Quellen verwalten	Bronnen beheren
+Actualiser	Refresh	Actualizar	Aggiorna	Aktualisieren	Vernieuwen
+Actualisation…	Refreshing…	Actualizando…	Aggiornamento…	Wird aktualisiert…	Vernieuwen…
+Actualisation en cours	Refreshing	Actualizando	Aggiornamento in corso	Aktualisierung läuft	Bezig met vernieuwen
+Actualisation annulée	Refresh canceled	Actualización cancelada	Aggiornamento annullato	Aktualisierung abgebrochen	Vernieuwen geannuleerd
+Actualisation impossible	Refresh failed	No se pudo actualizar	Aggiornamento non riuscito	Aktualisierung fehlgeschlagen	Vernieuwen mislukt
+Actualiser la playlist	Refresh playlist	Actualizar lista	Aggiorna playlist	Wiedergabeliste aktualisieren	Afspeellijst vernieuwen
+Actualiser les sources	Refresh sources	Actualizar fuentes	Aggiorna sorgenti	Quellen aktualisieren	Bronnen vernieuwen
+Annuler l’actualisation	Cancel refresh	Cancelar actualización	Annulla aggiornamento	Aktualisierung abbrechen	Vernieuwen annuleren
+Sources à jour	Sources up to date	Fuentes al día	Sorgenti aggiornate	Quellen aktuell	Bronnen bijgewerkt
+Catalogue actualisé	Catalog refreshed	Catálogo actualizado	Catalogo aggiornato	Katalog aktualisiert	Catalogus vernieuwd
+Enregistrement…	Saving…	Guardando…	Salvataggio…	Wird gespeichert…	Opslaan…
+Import en cours…	Importing…	Importando…	Importazione…	Import läuft…	Importeren…
+Ouverture de la bibliothèque…	Opening library…	Abriendo la biblioteca…	Apertura libreria…	Mediathek wird geöffnet…	Bibliotheek openen…
+Fermer	Close	Cerrar	Chiudi	Schließen	Sluiten
+Annuler	Cancel	Cancelar	Annulla	Abbrechen	Annuleren
+Retour	Back	Volver	Indietro	Zurück	Terug
+Agrandir	Expand	Ampliar	Espandi	Vergrößern	Vergroten
+Ajouter	Add	Añadir	Aggiungi	Hinzufügen	Toevoegen
+Retirer	Remove	Quitar	Rimuovi	Entfernen	Verwijderen
+Réessayer	Try again	Reintentar	Riprova	Erneut versuchen	Opnieuw proberen
+Tout le catalogue	Entire catalog	Todo el catálogo	Tutto il catalogo	Gesamter Katalog	Hele catalogus
+Catalogue	Catalog	Catálogo	Catalogo	Katalog	Catalogus
+Type de source	Source type	Tipo de fuente	Tipo di sorgente	Quellentyp	Brontype
+Playlist	Playlist	Lista de reproducción	Playlist	Wiedergabeliste	Afspeellijst
+Vidéo / audio	Video / audio	Vídeo / audio	Video / audio	Video / Audio	Video / audio
+Compte Xtream	Xtream account	Cuenta Xtream	Account Xtream	Xtream-Konto	Xtream-account
+Serveur Xtream	Xtream server	Servidor Xtream	Server Xtream	Xtream-Server	Xtream-server
+Identifiant	Username	Usuario	Nome utente	Benutzername	Gebruikersnaam
+Mot de passe	Password	Contraseña	Password	Passwort	Wachtwoord
+Identifiant requis	Username required	Introduce el usuario	Inserisci il nome utente	Benutzername erforderlich	Gebruikersnaam vereist
+Mot de passe requis	Password required	Introduce la contraseña	Inserisci la password	Passwort erforderlich	Wachtwoord vereist
+Adresse du serveur	Server address	Dirección del servidor	Indirizzo del server	Serveradresse	Serveradres
+Adresse réseau	Network address	Dirección de red	Indirizzo di rete	Netzwerkadresse	Netwerkadres
+Adresse de la playlist	Playlist address	Dirección de la lista	Indirizzo della playlist	Adresse der Wiedergabeliste	Adres van de afspeellijst
+Adresse du média	Media address	Dirección del contenido	Indirizzo del contenuto	Medienadresse	Media-adres
+Nom de la playlist (facultatif)	Playlist name (optional)	Nombre de la lista (opcional)	Nome playlist (facoltativo)	Listenname (optional)	Naam afspeellijst (optioneel)
+Choisir un fichier local…	Choose a local file…	Elegir un archivo local…	Scegli un file locale…	Lokale Datei auswählen…	Lokaal bestand kiezen…
+Vidéo ou audio · fichier	Video or audio · file	Vídeo o audio · archivo	Video o audio · file	Video oder Audio · Datei	Video of audio · bestand
+Vidéo ou audio · adresse	Video or audio · URL	Vídeo o audio · URL	Video o audio · URL	Video oder Audio · URL	Video of audio · URL
+Playlist M3U · fichier	M3U playlist · file	Lista M3U · archivo	Playlist M3U · file	M3U-Liste · Datei	M3U-lijst · bestand
+Playlist M3U · adresse	M3U playlist · URL	Lista M3U · URL	Playlist M3U · URL	M3U-Liste · URL	M3U-lijst · URL
+Fichier	File	Archivo	File	Datei	Bestand
+Fichier multimédia	Media file	Archivo multimedia	File multimediale	Mediendatei	Mediabestand
+Flux réseau	Network stream	Transmisión de red	Flusso di rete	Netzwerkstream	Netwerkstream
+Flux	Stream	Transmisión	Flusso	Stream	Stream
+Rechercher…	Search…	Buscar…	Cerca…	Suchen…	Zoeken…
+Rechercher un titre, une chaîne…	Search titles or channels…	Buscar títulos o canales…	Cerca titoli o canali…	Titel oder Sender suchen…	Titels of zenders zoeken…
+Rechercher une catégorie…	Search categories…	Buscar categorías…	Cerca categorie…	Kategorien suchen…	Categorieën zoeken…
+Effacer la recherche	Clear search	Borrar búsqueda	Cancella ricerca	Suche löschen	Zoekopdracht wissen
+Type de contenu	Media type	Tipo de contenido	Tipo di contenuto	Medientyp	Mediatype
+Tous	All	Todos	Tutti	Alle	Alle
+Direct	Live	En directo	In diretta	Live	Live
+TV en direct	Live TV	TV en directo	TV in diretta	Live-TV	Live-tv
+Films	Movies	Películas	Film	Filme	Films
+Film	Movie	Película	Film	Film	Film
+Séries	Series	Series	Serie	Serien	Series
+Chaînes en direct	Live channels	Canales en directo	Canali in diretta	Live-Sender	Livezenders
+Toutes les chaînes en direct	All live channels	Todos los canales en directo	Tutti i canali in diretta	Alle Live-Sender	Alle livezenders
+Chaîne	Channel	Canal	Canale	Sender	Zender
+Catégories	Categories	Categorías	Categorie	Kategorien	Categorieën
+Toutes les catégories	All categories	Todas las categorías	Tutte le categorie	Alle Kategorien	Alle categorieën
+Toutes les sources	All sources	Todas las fuentes	Tutte le sorgenti	Alle Quellen	Alle bronnen
+Explorer les filtres	Explore filters	Explorar filtros	Esplora filtri	Filter durchsuchen	Filters verkennen
+Explorer dans toute la fenêtre	Explore in full window	Explorar en toda la ventana	Esplora a finestra intera	Im ganzen Fenster durchsuchen	In het hele venster verkennen
+Parcourir les catégories dans toute la fenêtre	Browse categories in the full window	Explorar categorías en toda la ventana	Sfoglia le categorie a finestra intera	Kategorien im ganzen Fenster durchsuchen	Categorieën in het hele venster bekijken
+Revenir aux titres	Back to titles	Volver a los títulos	Torna ai titoli	Zurück zu den Titeln	Terug naar titels
+Revenir à la catégorie parente	Up one category	Volver a la categoría superior	Torna alla categoria superiore	Zur übergeordneten Kategorie	Naar bovenliggende categorie
+Choisir une catégorie ou une sous-catégorie	Choose a category or subcategory	Elegir una categoría o subcategoría	Scegli una categoria o sottocategoria	Kategorie oder Unterkategorie auswählen	Kies een categorie of subcategorie
+Tous les titres de cette catégorie	All titles in this category	Todos los títulos de esta categoría	Tutti i titoli della categoria	Alle Titel dieser Kategorie	Alle titels in deze categorie
+Aucune catégorie trouvée	No categories found	No se encontraron categorías	Nessuna categoria trovata	Keine Kategorien gefunden	Geen categorieën gevonden
+Aucun résultat	No results	Sin resultados	Nessun risultato	Keine Ergebnisse	Geen resultaten
+Aucun favori	No favorites	Sin favoritos	Nessun preferito	Keine Favoriten	Geen favorieten
+Aucun titre	No titles	Sin títulos	Nessun titolo	Keine Titel	Geen titels
+Aucune lecture récente	No recent plays	Sin reproducciones recientes	Nessuna riproduzione recente	Kein Wiedergabeverlauf	Geen recente weergaven
+Aucun titre disponible.	No titles available.	No hay títulos disponibles.	Nessun titolo disponibile.	Keine Titel verfügbar.	Geen titels beschikbaar.
+Aucune source ajoutée.	No sources added.	No se han añadido fuentes.	Nessuna sorgente aggiunta.	Keine Quellen hinzugefügt.	Geen bronnen toegevoegd.
+Dernière lecture	Last played	Última reproducción	Ultima riproduzione	Zuletzt abgespielt	Laatst afgespeeld
+Autres lectures récentes	Recently played	Reproducciones recientes	Riproduzioni recenti	Zuletzt angesehen	Recent afgespeeld
+À découvrir	Discover	Descubrir	Da scoprire	Entdecken	Ontdekken
+Recommandations	Recommendations	Recomendaciones	Consigliati	Empfehlungen	Aanbevelingen
+Afficher ou masquer les commandes de lecture	Show or hide playback controls	Mostrar u ocultar los controles	Mostra o nascondi i controlli	Wiedergabesteuerung ein- oder ausblenden	Bediening tonen of verbergen
+Affiches	Posters	Carteles	Locandine	Filmposter	Posters
+Charger les affiches	Load posters	Cargar carteles	Carica locandine	Filmposter laden	Posters laden
+Favori	Favorite	Favorito	Preferito	Favorit	Favoriet
+Ajouter aux favoris	Add to favorites	Añadir a favoritos	Aggiungi ai preferiti	Zu Favoriten hinzufügen	Toevoegen aan favorieten
+Retirer des favoris	Remove from favorites	Quitar de favoritos	Rimuovi dai preferiti	Aus Favoriten entfernen	Uit favorieten verwijderen
+Effacer tout l’historique	Clear playback history	Borrar todo el historial	Cancella tutta la cronologia	Gesamten Verlauf löschen	Geschiedenis wissen
+Retirer une source	Remove a source	Quitar una fuente	Rimuovi una sorgente	Quelle entfernen	Bron verwijderen
+Retirer cette source ?	Remove this source?	¿Quitar esta fuente?	Rimuovere questa sorgente?	Diese Quelle entfernen?	Deze bron verwijderen?
+Retirer de la bibliothèque	Remove from library	Quitar de la biblioteca	Rimuovi dalla libreria	Aus Mediathek entfernen	Uit bibliotheek verwijderen
+Regarder	Watch	Ver	Guarda	Ansehen	Bekijken
+Lecture	Play	Reproducir	Riproduci	Wiedergabe	Afspelen
+Pause	Pause	Pausa	Pausa	Pause	Pauze
+Avancer de 10 secondes	Forward 10 seconds	Avanzar 10 segundos	Avanti di 10 secondi	10 Sekunden vorspulen	10 seconden vooruit
+Reculer de 10 secondes	Back 10 seconds	Retroceder 10 segundos	Indietro di 10 secondi	10 Sekunden zurückspulen	10 seconden terug
+Position de lecture	Playback position	Posición de reproducción	Posizione di riproduzione	Wiedergabeposition	Afspeelpositie
+Vitesse de lecture	Playback speed	Velocidad de reproducción	Velocità di riproduzione	Wiedergabegeschwindigkeit	Afspeelsnelheid
+Volume	Volume	Volumen	Volume	Lautstärke	Volume
+Couper le son	Mute	Silenciar	Disattiva audio	Stummschalten	Dempen
+Rétablir le son	Unmute	Activar sonido	Riattiva audio	Stummschaltung aufheben	Dempen opheffen
+Plein écran	Full screen	Pantalla completa	Schermo intero	Vollbild	Volledig scherm
+Audio et sous-titres	Audio and subtitles	Audio y subtítulos	Audio e sottotitoli	Audio und Untertitel	Audio en ondertitels
+Audio	Audio	Audio	Audio	Audio	Audio
+Sous-titres	Subtitles	Subtítulos	Sottotitoli	Untertitel	Ondertitels
+Désactivé	Off	Desactivado	Disattivato	Aus	Uit
+Désactivés	Off	Desactivados	Disattivati	Aus	Uit
+Choisir une piste	Choose a track	Elegir una pista	Scegli una traccia	Spur auswählen	Spoor kiezen
+Recherche des pistes…	Finding tracks…	Buscando pistas…	Ricerca tracce…	Spuren werden gesucht…	Sporen zoeken…
+Aucune piste disponible	No tracks available	No hay pistas disponibles	Nessuna traccia disponibile	Keine Spuren verfügbar	Geen sporen beschikbaar
+Aucune piste audio détectée	No audio tracks detected	No se detectaron pistas de audio	Nessuna traccia audio rilevata	Keine Audiospuren erkannt	Geen audiosporen gevonden
+Aucune piste de sous-titres détectée	No subtitle tracks detected	No se detectaron subtítulos	Nessuna traccia sottotitoli rilevata	Keine Untertitelspuren erkannt	Geen ondertitelsporen gevonden
+Aucune piste audio reconnue par le lecteur Apple.	Apple’s player found no audio tracks.	El reproductor de Apple no encontró pistas de audio.	Il lettore Apple non ha trovato tracce audio.	Der Apple-Player hat keine Audiospuren erkannt.	De Apple-speler heeft geen audiosporen gevonden.
+Aucun sous-titre reconnu par le lecteur Apple.	Apple’s player found no subtitles.	El reproductor de Apple no encontró subtítulos.	Il lettore Apple non ha trovato sottotitoli.	Der Apple-Player hat keine Untertitel erkannt.	De Apple-speler heeft geen ondertitels gevonden.
+Chercher les pistes avec VLC	Find tracks with VLC	Buscar pistas con VLC	Cerca tracce con VLC	Spuren mit VLC suchen	Sporen zoeken met VLC
+Ouvrir avec le lecteur VLC	Open with VLC	Abrir con VLC	Apri con VLC	Mit VLC öffnen	Met VLC openen
+Passer au lecteur VLC	Switch to VLC	Cambiar a VLC	Passa a VLC	Zu VLC wechseln	Naar VLC schakelen
+Passer au lecteur Android	Switch to Android player	Cambiar al reproductor Android	Passa al lettore Android	Zum Android-Player wechseln	Naar Android-speler schakelen
+Options du lecteur Apple	Apple player options	Opciones del reproductor de Apple	Opzioni del lettore Apple	Optionen des Apple-Players	Opties voor de Apple-speler
+Commandes Apple (AirPlay, image dans l’image)	Apple controls (AirPlay, Picture in Picture)	Controles de Apple (AirPlay, imagen en imagen)	Controlli Apple (AirPlay, Picture in Picture)	Apple-Steuerung (AirPlay, Bild-in-Bild)	Apple-bediening (AirPlay, beeld-in-beeld)
+Système	System	Sistema	Sistema	System	Systeem
+Ouverture…	Opening…	Abriendo…	Apertura…	Wird geöffnet…	Openen…
+Mise en mémoire tampon…	Buffering…	Cargando búfer…	Buffering…	Puffern…	Bufferen…
+Mise à jour…	Updating…	Actualizando…	Aggiornamento…	Wird aktualisiert…	Bijwerken…
+Chargement avec VLC…	Loading with VLC…	Cargando con VLC…	Caricamento con VLC…	Wird mit VLC geladen…	Laden met VLC…
+Lecture indisponible	Playback unavailable	Reproducción no disponible	Riproduzione non disponibile	Wiedergabe nicht verfügbar	Afspelen niet beschikbaar
+Voir les épisodes	View episodes	Ver episodios	Mostra episodi	Folgen anzeigen	Afleveringen bekijken
+Épisodes	Episodes	Episodios	Episodi	Folgen	Afleveringen
+Épisode	Episode	Episodio	Episodio	Folge	Aflevering
+Chargement des épisodes…	Loading episodes…	Cargando episodios…	Caricamento episodi…	Folgen werden geladen…	Afleveringen laden…
+Aucun épisode disponible.	No episodes available.	No hay episodios disponibles.	Nessun episodio disponibile.	Keine Folgen verfügbar.	Geen afleveringen beschikbaar.
+Essayez un autre titre ou groupe.	Try another title or group.	Prueba otro título o grupo.	Prova un altro titolo o gruppo.	Anderen Titel oder andere Gruppe suchen.	Probeer een andere titel of groep.
+Ajoutez une source ou choisissez un autre type de contenu.	Add a source or choose another media type.	Añade una fuente o elige otro tipo de contenido.	Aggiungi una sorgente o scegli un altro tipo di contenuto.	Quelle hinzufügen oder anderen Medientyp wählen.	Voeg een bron toe of kies een ander mediatype.
+Ajoutez une source pour découvrir son catalogue.	Add a source to browse its catalog.	Añade una fuente para explorar su catálogo.	Aggiungi una sorgente per sfogliarne il catalogo.	Quelle hinzufügen, um ihren Katalog zu durchsuchen.	Voeg een bron toe om de catalogus te bekijken.
+Utilisez le cœur d’un film ou d’une chaîne pour le retrouver ici.	Select the heart on a movie or channel to save it here.	Pulsa el corazón de una película o canal para guardarlo aquí.	Tocca il cuore su un film o canale per salvarlo qui.	Mit dem Herz bei einem Film oder Sender speicherst du ihn hier.	Tik op het hart bij een film of zender om deze hier te bewaren.
+Vos dernières lectures apparaîtront ici.	Your recently played titles will appear here.	Aquí aparecerán tus reproducciones recientes.	Qui appariranno gli ultimi titoli riprodotti.	Hier erscheinen zuletzt abgespielte Titel.	Hier verschijnen je recent afgespeelde titels.
+Les titres fournis uniquement par cette source seront retirés de la bibliothèque.	Titles available only from this source will be removed from the library.	Se quitarán de la biblioteca los títulos exclusivos de esta fuente.	I titoli disponibili solo da questa sorgente verranno rimossi dalla libreria.	Titel, die nur aus dieser Quelle stammen, werden aus der Mediathek entfernt.	Titels die alleen in deze bron staan worden uit de bibliotheek verwijderd.
+Ces sources figurent déjà dans votre bibliothèque.	These sources are already in your library.	Estas fuentes ya están en tu biblioteca.	Queste sorgenti sono già nella libreria.	Diese Quellen sind bereits in deiner Mediathek.	Deze bronnen staan al in je bibliotheek.
+Cette source figure déjà dans votre bibliothèque.	This source is already in your library.	Esta fuente ya está en tu biblioteca.	Questa sorgente è già nella libreria.	Diese Quelle ist bereits in deiner Mediathek.	Deze bron staat al in je bibliotheek.
+Cette source ne contient aucune chaîne lisible.	This source has no playable channels.	Esta fuente no contiene canales reproducibles.	Questa sorgente non contiene canali riproducibili.	Diese Quelle enthält keine abspielbaren Sender.	Deze bron bevat geen afspeelbare zenders.
+Aucun titre lisible dans cette source.	No playable titles in this source.	Esta fuente no contiene títulos reproducibles.	Nessun titolo riproducibile nella sorgente.	Keine abspielbaren Titel in dieser Quelle.	Geen afspeelbare titels in deze bron.
+Cette piste n’est pas disponible dans le lecteur.	This track is unavailable in this player.	Esta pista no está disponible en este reproductor.	Questa traccia non è disponibile nel lettore.	Diese Spur ist in diesem Player nicht verfügbar.	Dit spoor is niet beschikbaar in deze speler.
+Le lecteur VLC n’a pas pu ouvrir ce média.	VLC could not open this media.	VLC no pudo abrir este contenido.	VLC non ha potuto aprire il contenuto.	VLC konnte dieses Medium nicht öffnen.	VLC kon deze media niet openen.
+Ce média n’a pu être lu ni avec VLC ni avec le lecteur Android.	Both VLC and the Android player failed to play this media.	Ni VLC ni el reproductor Android pudieron reproducir este contenido.	Né VLC né il lettore Android sono riusciti a riprodurre il contenuto.	Weder VLC noch der Android-Player konnten dieses Medium wiedergeben.	Zowel VLC als de Android-speler konden deze media niet afspelen.
+Certaines rubriques n’ont pas pu être importées.	Some sections could not be imported.	No se pudieron importar algunas secciones.	Alcune sezioni non sono state importate.	Einige Bereiche konnten nicht importiert werden.	Sommige rubrieken konden niet worden geïmporteerd.
+Vérifiez le serveur et les identifiants.	Check the server and login details.	Comprueba el servidor y las credenciales.	Verifica il server e le credenziali.	Server und Zugangsdaten prüfen.	Controleer de server en inloggegevens.
+Vérifiez le fichier ou la connexion.	Check the file or connection.	Comprueba el archivo o la conexión.	Controlla il file o la connessione.	Datei oder Verbindung prüfen.	Controleer het bestand of de verbinding.
+Vérifiez la connexion et la disponibilité de la source.	Check the connection and source availability.	Comprueba la conexión y la disponibilidad de la fuente.	Controlla la connessione e la disponibilità della sorgente.	Verbindung und Verfügbarkeit der Quelle prüfen.	Controleer de verbinding en beschikbaarheid van de bron.
+Vérifiez la disponibilité du flux et son format.	Check the stream’s availability and format.	Comprueba la disponibilidad y el formato de la transmisión.	Controlla disponibilità e formato del flusso.	Verfügbarkeit und Format des Streams prüfen.	Controleer of de stream beschikbaar is en het formaat wordt ondersteund.
+Vérifiez le fichier, la connexion et l’espace disponible.	Check the file, connection and free space.	Comprueba el archivo, la conexión y el espacio libre.	Controlla il file, la connessione e lo spazio libero.	Datei, Verbindung und freien Speicherplatz prüfen.	Controleer het bestand, de verbinding en de vrije ruimte.
+Vérifiez le fichier, la connexion ou les identifiants.	Check the file, connection or login details.	Comprueba el archivo, la conexión o las credenciales.	Controlla il file, la connessione o le credenziali.	Datei, Verbindung oder Zugangsdaten prüfen.	Controleer het bestand, de verbinding of de inloggegevens.
+Vérifiez que le fichier est accessible et que son format est pris en charge.	Check that the file is accessible and its format is supported.	Comprueba que el archivo sea accesible y que el formato sea compatible.	Verifica che il file sia accessibile e il formato supportato.	Zugriff auf die Datei und Unterstützung des Formats prüfen.	Controleer of het bestand toegankelijk is en het formaat wordt ondersteund.
+Adresse HTTP ou HTTPS requise	HTTP or HTTPS address required	Se requiere una dirección HTTP o HTTPS	È richiesto un indirizzo HTTP o HTTPS	HTTP- oder HTTPS-Adresse erforderlich	HTTP- of HTTPS-adres vereist
+Adresse média non prise en charge	Unsupported media address	Dirección multimedia no compatible	Indirizzo multimediale non supportato	Medienadresse nicht unterstützt	Media-adres niet ondersteund
+Saisissez une adresse HTTP ou HTTPS valide.	Enter a valid HTTP or HTTPS address.	Introduce una dirección HTTP o HTTPS válida.	Inserisci un indirizzo HTTP o HTTPS valido.	Gültige HTTP- oder HTTPS-Adresse eingeben.	Voer een geldig HTTP- of HTTPS-adres in.
+Saisissez une adresse HTTP ou HTTPS.	Enter an HTTP or HTTPS address.	Introduce una dirección HTTP o HTTPS.	Inserisci un indirizzo HTTP o HTTPS.	HTTP- oder HTTPS-Adresse eingeben.	Voer een HTTP- of HTTPS-adres in.
+Fichier inaccessible.	File inaccessible.	Archivo inaccesible.	File inaccessibile.	Datei nicht zugänglich.	Bestand niet toegankelijk.
+Impossible de charger les épisodes.	Could not load episodes.	No se pudieron cargar los episodios.	Impossibile caricare gli episodi.	Folgen konnten nicht geladen werden.	Afleveringen laden mislukt.
+Impossible de lire la bibliothèque.	Could not read the library.	No se pudo leer la biblioteca.	Impossibile leggere la libreria.	Mediathek konnte nicht gelesen werden.	Bibliotheek lezen mislukt.
+Impossible de lire les catégories.	Could not read categories.	No se pudieron leer las categorías.	Impossibile leggere le categorie.	Kategorien konnten nicht gelesen werden.	Categorieën lezen mislukt.
+Impossible de préparer le catalogue temporaire.	Could not prepare the temporary catalog.	No se pudo preparar el catálogo temporal.	Impossibile preparare il catalogo temporaneo.	Temporärer Katalog konnte nicht vorbereitet werden.	Tijdelijke catalogus voorbereiden mislukt.
+Impossible de lire le catalogue temporaire. Vérifiez l’espace disque disponible.	Could not read the temporary catalog. Check available storage.	No se pudo leer el catálogo temporal. Comprueba el espacio libre.	Impossibile leggere il catalogo temporaneo. Controlla lo spazio libero.	Temporärer Katalog nicht lesbar. Freien Speicherplatz prüfen.	Tijdelijke catalogus niet leesbaar. Controleer de vrije ruimte.
+Impossible d’enregistrer le catalogue temporaire. Vérifiez l’espace disponible.	Could not save the temporary catalog. Check available storage.	No se pudo guardar el catálogo temporal. Comprueba el espacio libre.	Impossibile salvare il catalogo temporaneo. Controlla lo spazio libero.	Temporärer Katalog nicht gespeichert. Freien Speicherplatz prüfen.	Tijdelijke catalogus niet opgeslagen. Controleer de vrije ruimte.
+Impossible d’ouvrir la source. Vérifiez le fichier ou la connexion.	Could not open the source. Check the file or connection.	No se pudo abrir la fuente. Comprueba el archivo o la conexión.	Impossibile aprire la sorgente. Controlla il file o la connessione.	Quelle konnte nicht geöffnet werden. Datei oder Verbindung prüfen.	Bron openen mislukt. Controleer het bestand of de verbinding.
+Impossible de joindre la source. Vérifiez l’adresse et la connexion.	Could not reach the source. Check the address and connection.	No se pudo contactar con la fuente. Comprueba la dirección y la conexión.	Sorgente irraggiungibile. Verifica indirizzo e connessione.	Quelle nicht erreichbar. Adresse und Verbindung prüfen.	Bron niet bereikbaar. Controleer het adres en de verbinding.
+Connexion au serveur impossible. Vérifiez le port et la disponibilité du service.	Could not connect. Check the port and service availability.	No se pudo conectar. Comprueba el puerto y el servicio.	Connessione non riuscita. Controlla porta e servizio.	Verbindung fehlgeschlagen. Port und Verfügbarkeit prüfen.	Verbinding mislukt. Controleer de poort en de dienst.
+Le nom du serveur est introuvable. Vérifiez son adresse.	Server not found. Check its address.	Servidor no encontrado. Comprueba la dirección.	Server non trovato. Verifica l’indirizzo.	Server nicht gefunden. Adresse prüfen.	Server niet gevonden. Controleer het adres.
+Le serveur n’a pas répondu à temps. Réessayez plus tard.	The server timed out. Try again later.	El servidor tardó demasiado. Inténtalo más tarde.	Il server non ha risposto in tempo. Riprova più tardi.	Zeitüberschreitung. Später erneut versuchen.	De server reageerde niet op tijd. Probeer het later opnieuw.
+Le Mac est hors ligne. Vérifiez la connexion réseau.	Your Mac is offline. Check the network connection.	El Mac está sin conexión. Comprueba la red.	Il Mac è offline. Verifica la connessione di rete.	Der Mac ist offline. Netzwerkverbindung prüfen.	De Mac is offline. Controleer de netwerkverbinding.
+La connexion sécurisée a échoué. Vérifiez l’adresse HTTPS et le certificat du serveur.	Secure connection failed. Check the HTTPS address and server certificate.	Falló la conexión segura. Comprueba la dirección HTTPS y el certificado.	Connessione sicura non riuscita. Verifica l’indirizzo HTTPS e il certificato.	Sichere Verbindung fehlgeschlagen. HTTPS-Adresse und Zertifikat prüfen.	Beveiligde verbinding mislukt. Controleer het HTTPS-adres en certificaat.
+La bibliothèque enregistrée est illisible. Vos modifications seront limitées à cette session.	The saved library is unreadable. Changes will last only for this session.	No se puede leer la biblioteca guardada. Los cambios solo durarán esta sesión.	Libreria salvata illeggibile. Le modifiche dureranno solo per questa sessione.	Gespeicherte Mediathek unlesbar. Änderungen gelten nur für diese Sitzung.	De opgeslagen bibliotheek is onleesbaar. Wijzigingen gelden alleen voor deze sessie.
+L’enregistrement a échoué. Vérifiez l’espace disque et les permissions.	Save failed. Check storage and permissions.	Error al guardar. Comprueba el espacio y los permisos.	Salvataggio non riuscito. Controlla spazio e permessi.	Speichern fehlgeschlagen. Speicherplatz und Berechtigungen prüfen.	Opslaan mislukt. Controleer schijfruimte en machtigingen.
+La liste dépasse 2 Go. Importez une liste plus petite.	The playlist exceeds 2 GB. Import a smaller one.	La lista supera los 2 GB. Importa una más pequeña.	La playlist supera 2 GB. Importane una più piccola.	Liste über 2 GB. Kleinere Liste importieren.	De lijst is groter dan 2 GB. Importeer een kleinere lijst.
+Le fichier doit être une playlist M3U.	The file must be an M3U playlist.	El archivo debe ser una lista M3U.	Il file deve essere una playlist M3U.	Die Datei muss eine M3U-Liste sein.	Het bestand moet een M3U-afspeellijst zijn.
+Le fichier reçu ne ressemble pas à une liste M3U.	The file does not appear to be an M3U playlist.	El archivo no parece una lista M3U.	Il file non sembra una playlist M3U.	Die Datei scheint keine M3U-Liste zu sein.	Het bestand lijkt geen M3U-afspeellijst te zijn.
+Pour un flux HLS, utilisez l’adresse web du manifeste.	For HLS, use the manifest URL.	Para HLS, usa la URL del manifiesto.	Per HLS usa l’URL del manifesto.	Für HLS die Manifest-URL verwenden.	Gebruik voor HLS de URL van het manifest.
+Réponse Xtream inattendue. Vérifiez le serveur et les identifiants.	Unexpected Xtream response. Check the server and login details.	Respuesta Xtream inesperada. Comprueba servidor y credenciales.	Risposta Xtream inattesa. Verifica server e credenziali.	Unerwartete Xtream-Antwort. Server und Zugangsdaten prüfen.	Onverwacht Xtream-antwoord. Controleer server en inloggegevens.
+Réponse de catalogue inattendue.	Unexpected catalog response.	Respuesta inesperada del catálogo.	Risposta inattesa dal catalogo.	Unerwartete Katalogantwort.	Onverwacht catalogusantwoord.
+HTTP transmet les données en clair. Utilisez l’adresse HTTPS du fournisseur si elle est disponible.	HTTP sends data unencrypted. Use the provider’s HTTPS address if available.	HTTP envía datos sin cifrar. Usa la dirección HTTPS del proveedor si está disponible.	HTTP invia dati in chiaro. Usa l’indirizzo HTTPS del fornitore se disponibile.	HTTP überträgt Daten unverschlüsselt. Wenn möglich die HTTPS-Adresse des Anbieters verwenden.	HTTP verstuurt gegevens onversleuteld. Gebruik indien beschikbaar het HTTPS-adres van de aanbieder.
+Les identifiants sont enregistrés en clair dans la bibliothèque de ce Mac.	Login details are stored unencrypted in this Mac’s library.	Las credenciales se guardan sin cifrar en la biblioteca del Mac.	Le credenziali sono salvate in chiaro nella libreria del Mac.	Zugangsdaten werden unverschlüsselt in der Mediathek dieses Mac gespeichert.	Inloggegevens worden onversleuteld bewaard in de bibliotheek van deze Mac.
+Les adresses et identifiants sont conservés dans la bibliothèque de cet appareil. En HTTP, ils circulent en clair.	Addresses and login details are stored on this device. HTTP transmits them unencrypted.	Las direcciones y credenciales se guardan en este dispositivo. HTTP las transmite sin cifrar.	Indirizzi e credenziali restano sul dispositivo. HTTP li trasmette in chiaro.	Adressen und Zugangsdaten bleiben auf diesem Gerät. HTTP überträgt sie unverschlüsselt.	Adressen en inloggegevens worden op dit apparaat bewaard. HTTP verstuurt ze onversleuteld.
+macOS a bloqué la connexion HTTP à cette source ou à une adresse de redirection.	macOS blocked the HTTP connection to this source or a redirect.	macOS bloqueó la conexión HTTP a la fuente o a una redirección.	macOS ha bloccato la connessione HTTP alla sorgente o a un reindirizzamento.	macOS hat die HTTP-Verbindung zur Quelle oder einer Weiterleitung blockiert.	macOS blokkeerde de HTTP-verbinding naar de bron of een omleiding.
+Affiches indisponibles · Réessayez avec ⌘R	Posters unavailable · Try ⌘R	Carteles no disponibles · Reintenta con ⌘R	Locandine non disponibili · Riprova con ⌘R	Filmposter nicht verfügbar · Mit ⌘R erneut versuchen	Posters niet beschikbaar · Probeer ⌘R
+Éditions Trame	Trame Editions	Ediciones Trame	Edizioni Trame	Trame-Editionen	Trame-edities
+Études de mouvement	Motion studies	Estudios de movimiento	Studi sul movimento	Bewegungsstudien	Bewegingsstudies
+Les études de mouvement	Motion studies	Estudios de movimiento	Studi sul movimento	Bewegungsstudien	Bewegingsstudies
+Film court · 10 s	Short film · 10 s	Cortometraje · 10 s	Cortometraggio · 10 s	Kurzfilm · 10 s	Korte film · 10 s
+Années	Years	Años	Anni	Jahre	Jaren
+Éditions annoncées	Advertised editions	Ediciones anunciadas	Edizioni dichiarate	Angegebene Fassungen	Aangegeven edities
+Genres	Genres	Géneros	Generi	Genres	Genres
+Réalisation	Directors	Dirección	Regia	Regie	Regisseurs
+Distribution	Cast	Reparto	Cast	Besetzung	Cast
+Pays	Countries	Países	Paesi	Länder	Landen
+Plateformes	Platforms	Plataformas	Piattaforme	Plattformen	Platforms
+Jeunesse et animation	Kids and animation	Infantil y animación	Ragazzi e animazione	Kinder und Animation	Jeugd en animatie
+Documentaires	Documentaries	Documentales	Documentari	Dokumentationen	Documentaires
+Sport	Sports	Deportes	Sport	Sport	Sport
+Versions	Versions	Versiones	Versioni	Fassungen	Versies
+France	France	Francia	Francia	Frankreich	Frankrijk
+Allemagne	Germany	Alemania	Germania	Deutschland	Duitsland
+Belgique	Belgium	Bélgica	Belgio	Belgien	België
+Italie	Italy	Italia	Italia	Italien	Italië
+Espagne	Spain	España	Spagna	Spanien	Spanje
+États-Unis	United States	Estados Unidos	Stati Uniti	USA	Verenigde Staten
+Royaume-Uni	United Kingdom	Reino Unido	Regno Unito	Vereinigtes Königreich	Verenigd Koninkrijk
+Anglophone	English-speaking	Anglófono	Anglofono	Englischsprachig	Engelstalig
+Grèce	Greece	Grecia	Grecia	Griechenland	Griekenland
+Québec	Quebec	Quebec	Québec	Québec	Québec
+Pays-Bas	Netherlands	Países Bajos	Paesi Bassi	Niederlande	Nederland
+Piste	Track	Pista	Traccia	Spur	Spoor
+Saison	Season	Temporada	Stagione	Staffel	Seizoen
+Lire	Play	Reproducir	Riproduci	Abspielen	Afspelen
+titre	title	título	titolo	Titel	titel
+titres	titles	títulos	titoli	Titel	titels
+sur	of	de	di	von	van
+actualisées	refreshed	actualizadas	aggiornate	aktualisiert	vernieuwd
+Le dernier catalogue a été conservé.	The last catalog was kept.	Se conservó el último catálogo.	È stato mantenuto l’ultimo catalogo.	Der letzte Katalog wurde beibehalten.	De laatste catalogus is bewaard.
+Le dernier catalogue des sources indisponibles a été conservé.	The last catalog for unavailable sources was kept.	Se conservó el último catálogo de las fuentes no disponibles.	È stato conservato l’ultimo catalogo delle sorgenti non disponibili.	Der letzte Katalog nicht verfügbarer Quellen wurde beibehalten.	De laatste catalogus van onbereikbare bronnen is bewaard.
+Le serveur a répondu avec le code HTTP {0}.	The server returned HTTP {0}.	El servidor respondió con HTTP {0}.	Il server ha risposto con HTTP {0}.	Der Server antwortete mit HTTP {0}.	De server antwoordde met HTTP {0}.
+Le serveur a refusé l’accès (HTTP {0}). Vérifiez les droits du compte ou de la source.	Access denied (HTTP {0}). Check account or source permissions.	Acceso denegado (HTTP {0}). Comprueba los permisos.	Accesso negato (HTTP {0}). Verifica i permessi.	Zugriff verweigert (HTTP {0}). Berechtigungen prüfen.	Toegang geweigerd (HTTP {0}). Controleer de machtigingen.
+Retirer « {0} » de la bibliothèque ?	Remove “{0}” from the library?	¿Quitar «{0}» de la biblioteca?	Rimuovere «{0}» dalla libreria?	„{0}“ aus der Mediathek entfernen?	‘{0}’ uit de bibliotheek verwijderen?
+Ajouter {0} aux favoris	Add {0} to favorites	Añadir {0} a favoritos	Aggiungi {0} ai preferiti	{0} zu Favoriten hinzufügen	{0} aan favorieten toevoegen
+Retirer {0} des favoris	Remove {0} from favorites	Quitar {0} de favoritos	Rimuovi {0} dai preferiti	{0} aus Favoriten entfernen	{0} uit favorieten verwijderen
+« {0} » actualisée	“{0}” refreshed	«{0}» actualizada	«{0}» aggiornata	„{0}“ aktualisiert	‘{0}’ vernieuwd
+Épisodes de {0}	Episodes of {0}	Episodios de {0}	Episodi di {0}	Folgen von {0}	Afleveringen van {0}
+{0} sur {1} actualisées	{0} of {1} refreshed	{0} de {1} actualizadas	{0} di {1} aggiornate	{0} von {1} aktualisiert	{0} van {1} vernieuwd

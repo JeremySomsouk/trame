@@ -1,4 +1,5 @@
 mod bindings;
+mod catalog_groups;
 mod playlist;
 mod xtream;
 
@@ -42,6 +43,8 @@ pub struct MediaItem {
     pub kind: MediaKind,
     pub url: Url,
     pub opens_episodes: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub facets: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub poster_url: Option<Url>,
 }

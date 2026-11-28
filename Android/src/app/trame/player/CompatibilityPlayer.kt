@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -18,16 +19,17 @@ import org.videolan.libvlc.util.VLCVideoLayout
 
 internal class CompatibilityPlayer(
     context: Context,
-    private val screen: FrameLayout
+    private val screen: FrameLayout,
+    private val controls: SeekController,
+    private val choices: Bundle
 ) : MediaController.MediaPlayerControl {
     private val engine = LibVLC(context, arrayListOf("--quiet", "--no-video-title-show", "--no-metadata-network-access"))
     private val player = MediaPlayer(engine)
     private val surface = VLCVideoLayout(context)
-    private val controls = MediaController(context)
     private var descriptor: AssetFileDescriptor? = null
     private var closed = false
     private var ended = false
-    private var buffering = 0
+    private var pausable = true
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private var resumeOnGain = false
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -50,14 +52,18 @@ internal class CompatibilityPlayer(
     fun open(uri: Uri, position: Int, events: (MediaPlayer.Event) -> Unit) {
         screen.addView(surface, 0, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         player.attachViews(surface, null, true, false)
-        controls.setAnchorView(surface)
+        controls.setAnchorView(screen)
         controls.setMediaPlayer(this)
-        surface.setOnClickListener { if (controls.isShowing) controls.hide() else controls.show() }
+        controls.setEnabled(true)
         player.setEventListener { event ->
             if (closed) return@setEventListener
             when (event.type) {
-                MediaPlayer.Event.Buffering -> buffering = event.buffering.toInt()
-                MediaPlayer.Event.Playing -> ended = false
+                MediaPlayer.Event.PausableChanged -> pausable = event.pausable
+                MediaPlayer.Event.Playing -> {
+                    ended = false
+                    restoreTracks()
+                }
+                MediaPlayer.Event.ESAdded -> restoreTracks()
                 MediaPlayer.Event.EndReached -> ended = true
             }
             events(event)
@@ -93,7 +99,8 @@ internal class CompatibilityPlayer(
                     isChecked = selected == track.id
                     setOnMenuItemClickListener {
                         if (!closed) {
-                            if (audio) player.setAudioTrack(track.id) else player.setSpuTrack(track.id)
+                            val selected = if (audio) player.setAudioTrack(track.id) else player.setSpuTrack(track.id)
+                            if (selected) choices.putInt(if (audio) "audio" else "subtitles", track.id)
                         }
                         true
                     }
@@ -103,10 +110,24 @@ internal class CompatibilityPlayer(
         menu.show()
     }
 
-    fun showControls() = controls.show()
+    private fun restoreTracks() {
+        if (choices.containsKey("audio")) {
+            val id = choices.getInt("audio")
+            if (player.audioTrack != id && player.audioTracks.orEmpty().any { it.id == id }) {
+                player.setAudioTrack(id)
+            }
+        }
+        if (choices.containsKey("subtitles")) {
+            val id = choices.getInt("subtitles")
+            if (player.spuTrack != id && player.spuTracks.orEmpty().any { it.id == id }) {
+                player.setSpuTrack(id)
+            }
+        }
+    }
+
     override fun start() {
         if (audioManager.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            controls.show(0)
+            surface.post { if (!closed) controls.show(0) }
             return
         }
         if (ended) player.stop()
@@ -117,11 +138,13 @@ internal class CompatibilityPlayer(
         player.pause()
     }
     override fun isPlaying(): Boolean = player.isPlaying
-    override fun seekTo(pos: Int) { player.setTime(pos.toLong()) }
+    override fun seekTo(pos: Int) {
+        if (player.isSeekable) player.setTime(pos.toLong().coerceAtLeast(0L), true)
+    }
     override fun getDuration(): Int = player.length.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
-    override fun getCurrentPosition(): Int = player.time.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
-    override fun getBufferPercentage(): Int = buffering
-    override fun canPause(): Boolean = true
+    override fun getCurrentPosition(): Int = if (ended) 0 else player.time.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+    override fun getBufferPercentage(): Int = 0 // LibVLC reports startup buffering, not a fraction of the movie cached.
+    override fun canPause(): Boolean = pausable
     override fun canSeekBackward(): Boolean = player.isSeekable
     override fun canSeekForward(): Boolean = player.isSeekable
     override fun getAudioSessionId(): Int = 0

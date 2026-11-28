@@ -4,13 +4,15 @@ import Testing
 @testable import Trame
 
 @MainActor
-private func waitForPlaybackState(_ predicate: () -> Bool) async throws {
+private func waitForPlaybackState(
+  sourceLocation: SourceLocation = #_sourceLocation, _ predicate: () -> Bool
+) async throws {
   let clock = ContinuousClock()
   let deadline = clock.now.advanced(by: .seconds(8))
   while !predicate(), clock.now < deadline {
     try await Task.sleep(for: .milliseconds(20))
   }
-  try #require(predicate())
+  try #require(predicate(), sourceLocation: sourceLocation)
 }
 
 @MainActor
@@ -45,6 +47,36 @@ private func waitForPlaybackState(_ predicate: () -> Bool) async throws {
 }
 
 @MainActor
+@Test func nativeControlsKeepPositionAndSpeedAcrossPauseAndReplay() async throws {
+  let url = try #require(Film.editions.first?.url)
+  let transport = Transport()
+  defer { transport.stop() }
+  transport.start(url) {}
+  try await waitForPlaybackState {
+    transport.canPlay && transport.player.timeControlStatus == .playing
+      && transport.timeline.seekRange != nil
+  }
+  let duration = try #require(transport.timeline.duration)
+  transport.togglePlay()
+  try await waitForPlaybackState { !transport.playing }
+  transport.speed = 1.5
+  transport.volume = 0.25
+  transport.muted = true
+  #expect(transport.player.rate == 0)
+  #expect(transport.player.volume == 0.25 && transport.player.isMuted)
+  transport.seek(to: duration - 1)
+  try await waitForPlaybackState { abs(transport.timeline.elapsed - (duration - 1)) <= 0.4 }
+  transport.togglePlay()
+  try await waitForPlaybackState { transport.player.rate == 1.5 }
+  try await waitForPlaybackState {
+    !transport.playing && transport.timeline.elapsed >= duration - 0.1
+  }
+  transport.togglePlay()
+  try await waitForPlaybackState { transport.playing && transport.timeline.elapsed < duration - 1 }
+  #expect(transport.player.defaultRate == 1.5)
+}
+
+@MainActor
 @Test func audioOnlyFileUsesTheSameTransport() async throws {
   let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
   defer { try? FileManager.default.removeItem(at: url) }
@@ -61,6 +93,14 @@ private func waitForPlaybackState(_ predicate: () -> Bool) async throws {
   var started = false
   transport.start(url) { started = true }
   try await waitForPlaybackState { transport.audioOnly && started }
+  let item = try #require(transport.player.currentItem)
+  let choices = await NativeTrackChoices.load(.audible, for: item)
+  guard case .embedded(let tracks) = choices else {
+    Issue.record("A WAV has a standalone soundtrack without a media selection group")
+    return
+  }
+  #expect(tracks.count == 1)
+  #expect(tracks.first?.enabled == true)
   #expect(transport.phase == .available)
   transport.stop()
   #expect(!transport.audioOnly)

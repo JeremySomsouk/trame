@@ -70,7 +70,7 @@ public enum CatalogLoader {
 
   public static func posterData(at url: URL) async throws -> Data {
     guard webAddress(url) else { throw ImportError.invalidAddress }
-    let body = try await fetch(url, validator: nil, session: session, limit: 4 * 1024 * 1024)
+    let body = try await fetch(url, validator: nil, session: session, limit: 12 * 1024 * 1024)
     guard let data = body.data else { throw ImportError.invalidResponse }
     return data
   }

@@ -14,7 +14,6 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
     private var player: MediaPlayer? = null
     private var audioChoice = state?.getString("audioChoice")
     private var subtitleChoice = state?.getString("subtitleChoice")
-    val button = context.iconButton(R.drawable.ic_tracks, "Audio et sous-titres") { showMenu() }
     val caption = context.label("", 16f).apply {
         gravity = Gravity.CENTER
         setTextColor(android.graphics.Color.WHITE)
@@ -23,11 +22,8 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
         visibility = View.GONE
     }
 
-    init { button.isEnabled = false }
-
     fun attach(next: MediaPlayer?) {
         player = next
-        button.isEnabled = next != null
         caption.visibility = View.GONE
         if (next == null) return
         next.setOnTimedTextListener { sender, cue ->
@@ -63,11 +59,11 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
         caption.visibility = View.GONE
     }
 
-    private fun showMenu() {
+    fun showMenu(anchor: View) {
         val current = player ?: return
         try {
             val tracks = current.trackInfo
-            val menu = PopupMenu(context, button)
+            val menu = PopupMenu(context, anchor)
             for (audio in listOf(true, false)) {
                 val submenu = menu.menu.addSubMenu(if (audio) "Audio" else "Sous-titres")
                 val indices = tracks.indices.filter {

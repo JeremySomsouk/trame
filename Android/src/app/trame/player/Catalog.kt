@@ -16,6 +16,7 @@ import org.json.JSONObject
 internal open class SourceError(message: String) : IOException(message)
 private class HttpError(val status: Int) : SourceError("Le serveur a répondu avec le code HTTP $status.")
 internal data class Episode(val url: String, val title: String, val season: Long)
+internal typealias MediaRows = (MediaSink) -> Unit
 
 internal object Catalog {
     private const val byteLimit = 2L * 1024 * 1024 * 1024
@@ -72,12 +73,15 @@ internal object Catalog {
         }
     }
 
-    fun read(context: Context, source: Source, sink: MediaSink) {
+    // Fetch before the consumer opens a write transaction. Reading the file descriptors
+    // is synchronous and finishes before the downloaded files are closed.
+    fun <T> withRows(context: Context, source: Source, consume: (MediaRows) -> T): T {
         if (source.kind != "xtream" && !source.uri.lastPathSegment.equals("player_api.php", true)) {
-            open(context, source.uri).use { body ->
-                body.withFile(context) { NativeCore.playlist(body.origin.toString(), source.name, it, sink) }
+            return open(context, source.uri).use { body ->
+                body.withFile(context) { fd ->
+                    consume { sink -> NativeCore.playlist(body.origin.toString(), source.name, fd, sink) }
+                }
             }
-            return
         }
         val login = source.uri.toString()
         val plan = JSONObject(NativeCore.endpoints(login))
@@ -86,10 +90,12 @@ internal object Catalog {
             if (e.status != 404 && e.status != 405) throw e
             Body(groups, "[]".byteInputStream())
         }
-        categories.use { body ->
+        return categories.use { body ->
             body.withFile(context) { groupFile ->
                 open(context, Uri.parse(plan.getString("streams"))).use { streams ->
-                    streams.withFile(context) { NativeCore.catalog(login, it, groupFile, sink) }
+                    streams.withFile(context) { fd ->
+                        consume { sink -> NativeCore.catalog(login, fd, groupFile, sink) }
+                    }
                 }
             }
         }

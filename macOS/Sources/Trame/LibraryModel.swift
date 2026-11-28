@@ -33,6 +33,10 @@ final class Library: ObservableObject {
   }
 
   var all: [Film] { index.all }
+  func homeSelection() async throws -> HomeSelection {
+    try await HomeSelection.build(index: index, activity: activity)
+  }
+
   func favoriteFilms() async throws -> [Film] {
     try await index.favorites(for: activity.favorites)
   }
@@ -164,9 +168,16 @@ final class Library: ObservableObject {
 
   func cancelRefresh() { if !committing { refreshTask?.cancel() } }
 
+  func recoverPosterMetadata() {
+    refresh(sources.filter(\.needsPosterMetadata), postersOnly: true)
+  }
+
   func refreshSources() {
-    guard ready, !importing, !syncing, hasRefreshableSources else { return }
-    let pending = sources
+    refresh(sources, postersOnly: false)
+  }
+
+  private func refresh(_ pending: [LibrarySourceInfo], postersOnly: Bool) {
+    guard ready, !importing, !syncing, !pending.isEmpty else { return }
     syncing = true
     syncStatus = nil
     refreshTask = Task {
@@ -178,9 +189,9 @@ final class Library: ObservableObject {
         return
       }
       committing = true
-      store.refresh(results.updates) { [self] change in
+      store.refresh(results.updates, postersOnly: postersOnly) { [self] change in
         apply(change)
-        if !results.failed.isEmpty {
+        if !postersOnly && !results.failed.isEmpty {
           let errors = results.failed.prefix(3).joined(separator: "\n")
           let suffix = results.failed.count > 3 ? "\n…" : ""
           notice = [
@@ -189,10 +200,14 @@ final class Library: ObservableObject {
           ].compactMap { $0 }.joined(separator: "\n")
         }
         committing = false
-        syncStatus =
-          results.failed.isEmpty
-          ? (change.index == nil ? "Sources à jour" : "Catalogue actualisé")
-          : "\(results.updates.count) sur \(pending.count) actualisées"
+        if postersOnly {
+          syncStatus = results.failed.isEmpty ? nil : "Affiches indisponibles · Réessayez avec ⌘R"
+        } else {
+          syncStatus =
+            results.failed.isEmpty
+            ? (change.index == nil ? "Sources à jour" : "Catalogue actualisé")
+            : "\(results.updates.count) sur \(pending.count) actualisées"
+        }
         syncing = false
         refreshTask = nil
       }

@@ -1,65 +1,100 @@
 package app.trame.player
 
 import android.content.Context
-import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.util.TypedValue
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.*
 
 internal class FeaturePage(
     context: Context,
-    initial: Int,
-    private val watch: (Edition) -> Unit,
-    private val favorite: (Edition) -> Unit
+    private val watch: (Title) -> Unit,
+    private val favorite: (Title) -> Unit,
+    private val bindPoster: (ImageView, Title, Int) -> Unit,
+    private val cancelPoster: (ImageView) -> Unit
 ) : ScrollView(context) {
-    var featured = initial.coerceIn(editions.indices)
-        private set
-    private val poster = ImageView(context)
-    private val title = context.label("", 37f).apply { typeface = Typeface.SERIF }
-    private val heart = context.iconButton(R.drawable.ic_heart, "Favori") { favorite(editions[featured]) }
-    private val recent = context.action("") {}
-    private var favorites = emptySet<String>()
+    private val sections = context.column()
+    private val images = mutableListOf<ImageView>()
+    private var shown: HomeFeed? = null
 
     init {
         isFillViewport = true
         val body = context.column().apply { pad(16, 12) }
         addView(body)
         body.addView(context.label("À l’affiche", 27f, bold = true).apply { setPadding(0, 0, 0, context.dp(14)) })
+        body.addView(sections)
+    }
 
+    fun clear() {
+        images.forEach(cancelPoster)
+        images.clear()
+        sections.removeAllViews()
+        shown = null
+    }
+
+    fun render(feed: HomeFeed?) {
+        if (feed != null && feed == shown) return
+        clear()
+        shown = feed
+        val latest = feed?.recent?.firstOrNull()
+        val lead = latest ?: feed?.recommendations?.firstOrNull()
+        if (lead == null || feed == null) {
+            sections.addView(context.label(if (feed == null) "Impossible de lire la bibliothèque." else "Aucun titre disponible.", 15f, muted))
+            return
+        }
+
+        val demo = editions.any { it.url == lead.url }
+        sections.addView(hero(lead, when {
+            latest != null -> "DERNIÈRE LECTURE"
+            demo -> "ÉDITIONS TRAME"
+            else -> "À DÉCOUVRIR"
+        }))
+        rail("Autres lectures récentes", feed.recent.drop(1))
+        rail(if (demo) "Les études de mouvement" else "Recommandations",
+            if (latest == null) feed.recommendations.drop(1) else feed.recommendations)
+    }
+
+    private fun artwork(item: Title, pixels: Int) = ImageView(context).also { view ->
+        images.add(view)
+        bindPoster(view, item, pixels)
+    }
+
+    private fun hero(item: Title, eyebrow: String): View {
         val hero = RelativeLayout(context).apply {
             background = context.shape(panel, 8)
             clipToOutline = true
         }
-        body.addView(hero, -1, -2)
-        val captionId = View.generateViewId()
-        fun backdrop() = RelativeLayout.LayoutParams(-1, -1).apply {
-            addRule(RelativeLayout.ALIGN_TOP, captionId)
-            addRule(RelativeLayout.ALIGN_BOTTOM, captionId)
+        val caption = context.column().apply {
+            id = View.generateViewId()
+            gravity = Gravity.BOTTOM
+            minimumHeight = context.dp(300)
+            setPadding(context.dp(18), context.dp(96), context.dp(18), context.dp(18))
         }
-        poster.scaleType = ImageView.ScaleType.CENTER_CROP
-        hero.addView(poster, backdrop())
+        fun backdrop() = RelativeLayout.LayoutParams(-1, -1).apply {
+            addRule(RelativeLayout.ALIGN_TOP, caption.id)
+            addRule(RelativeLayout.ALIGN_BOTTOM, caption.id)
+        }
+        hero.addView(artwork(item, 960), backdrop())
         hero.addView(View(context).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(0x08000000, 0x22000000, 0xef09090b.toInt()))
         }, backdrop())
-        val caption = context.column().apply {
-            id = captionId
-            gravity = Gravity.BOTTOM
-            minimumHeight = context.dp(316)
-            setPadding(context.dp(18), context.dp(96), context.dp(18), context.dp(18))
-        }
         hero.addView(caption, RelativeLayout.LayoutParams(-1, -2))
-        caption.addView(context.label("ÉDITIONS TRAME", 11f, coral, true).apply { letterSpacing = 0.18f })
-        title.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
-            if (right - left != oldRight - oldLeft) fitTitle()
-        }
-        caption.addView(title)
-        caption.addView(context.label("Étude de mouvement  /  10 s", 14f).apply { setPadding(0, 0, 0, context.dp(12)) })
+        caption.addView(context.label(eyebrow, 11f, coral, true).apply { letterSpacing = 0.18f })
+        caption.addView(context.label(item.name, 34f).apply {
+            typeface = Typeface.SERIF
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        caption.addView(context.label(item.subtitle, 14f).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, context.dp(12))
+        })
         val controls = context.row()
-        val play = context.action("Regarder") { watch(editions[featured]) }.apply {
+        val play = context.action(if (item.episodes) "Épisodes" else "Regarder") { watch(item) }.apply {
             surface(coral, 6)
             setTextColor(ink)
             pad(15, 0)
@@ -71,71 +106,52 @@ internal class FeaturePage(
             compoundDrawablePadding = context.dp(8)
         }
         controls.addView(play)
+        val heart = context.iconButton(if (item.favorite) R.drawable.ic_heart_on else R.drawable.ic_heart,
+            item.favoriteAction) { favorite(item) }
         controls.addView(heart, LinearLayout.LayoutParams(context.dp(48), context.dp(48)).apply {
             marginStart = context.dp(8)
         })
         caption.addView(controls)
+        return hero
+    }
 
-        val heading = context.row().apply { setPadding(0, context.dp(24), 0, context.dp(10)) }
-        heading.addView(context.label("Les études de mouvement", 18f, bold = true), weight())
-        heading.addView(context.label("${editions.size} films", 13f, muted))
-        body.addView(heading)
+    private fun rail(heading: String, items: List<Title>) {
+        if (items.isEmpty()) return
+        sections.addView(context.label(heading, 18f, bold = true).apply {
+            setPadding(0, context.dp(24), 0, context.dp(10))
+        })
         val rail = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
-        val cards = context.row()
-        for ((index, item) in editions.withIndex()) {
+        val cards = context.row().apply { gravity = Gravity.TOP }
+        val personal = items.any { item -> editions.none { it.url == item.url } }
+        val height = if (personal) 138 else 87
+        for ((index, item) in items.withIndex()) {
+            val portrait = personal && (item.category == Category.MOVIES || item.category == Category.SERIES)
+            val width = if (portrait) height * 2 / 3 else height * 16 / 9
             val card = context.column().apply {
                 surface(ink, 5)
                 isFocusable = true
-                contentDescription = "Lire ${item.title}, film court, 10 secondes"
-                setOnClickListener { featured = index; update(); watch(item) }
+                contentDescription = if (item.episodes) "Épisodes de ${item.name}" else "Lire ${item.name}"
+                setOnClickListener { watch(item) }
             }
-            val image = ImageView(context).apply {
-                setImageResource(item.poster)
-                scaleType = ImageView.ScaleType.CENTER_CROP
+            val image = artwork(item, 384).apply {
                 background = context.shape(panel, 5)
                 clipToOutline = true
             }
-            card.addView(image, -1, context.dp(87))
-            card.addView(context.label(item.title, 15f, bold = true).apply { setPadding(0, context.dp(6), 0, 0) })
-            card.addView(context.label("Film court · 10 s", 12f, muted))
-            cards.addView(card, LinearLayout.LayoutParams(context.dp(154), -2).apply {
-                if (index < editions.lastIndex) marginEnd = context.dp(12)
+            card.addView(image, -1, context.dp(height))
+            card.addView(context.label(item.name, 15f, bold = true).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, context.dp(6), 0, 0)
+            })
+            card.addView(context.label(item.subtitle, 12f, muted).apply {
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            cards.addView(card, LinearLayout.LayoutParams(context.dp(width), -2).apply {
+                if (index < items.lastIndex) marginEnd = context.dp(12)
             })
         }
         rail.addView(cards)
-        body.addView(rail)
-        recent.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        recent.visibility = GONE
-        body.addView(recent, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(20) })
-        update()
-    }
-
-    fun activity(favoriteUrls: Set<String>, last: String?, resume: () -> Unit) {
-        favorites = favoriteUrls
-        recent.visibility = if (last == null) GONE else VISIBLE
-        recent.text = "Dernière lecture  ·  ${last.orEmpty()}"
-        recent.setOnClickListener { resume() }
-        update()
-    }
-
-    private fun fitTitle() {
-        if (title.width <= 0) return
-        fun sp(size: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, resources.displayMetrics)
-        val maximum = sp(37f)
-        val measure = Paint(title.paint).apply { textSize = maximum }
-        val longest = editions[featured].title.split(' ').maxOf { measure.measureText(it) }
-        val size = (maximum * title.width * 0.95f / longest).coerceIn(sp(26f), maximum)
-        if (title.textSize != size) title.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
-    }
-
-    private fun update() {
-        val item = editions[featured]
-        poster.setImageResource(item.poster)
-        title.text = item.title
-        fitTitle()
-        val saved = item.url in favorites
-        heart.setImageResource(if (saved) R.drawable.ic_heart_on else R.drawable.ic_heart)
-        heart.contentDescription = if (saved) "Retirer ${item.title} des favoris" else "Ajouter ${item.title} aux favoris"
-        heart.tooltipText = heart.contentDescription
+        sections.addView(rail)
     }
 }

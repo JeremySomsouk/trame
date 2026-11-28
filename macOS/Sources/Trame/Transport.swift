@@ -8,12 +8,23 @@ final class Transport: ObservableObject {
     case failed(String)
   }
 
+  struct Timeline: Equatable {
+    var elapsed = 0.0
+    var duration: Double?
+    var seekRange: ClosedRange<Double>?
+  }
+
+  @Published private(set) var timeline = Timeline()
+  @Published private(set) var playing = false
   @Published private(set) var player = AVPlayer()
   @Published private(set) var phase: Phase = .idle
   @Published private(set) var audioOnly = false
 
   private var observations: [NSKeyValueObservation] = []
   private var failureObserver: AnyCancellable?
+  private var endObserver: AnyCancellable?
+  private var timeObserver: Any?
+  private var reachedEnd = false
   private var onFirstPlayback: (@MainActor () -> Void)?
   private var url: URL?
   private var resumeTime: CMTime?
@@ -43,6 +54,7 @@ final class Transport: ObservableObject {
       let replacement = AVPlayer()
       replacement.volume = player.volume
       replacement.isMuted = player.isMuted
+      replacement.defaultRate = player.defaultRate
       player = replacement
     }
     phase = .opening
@@ -51,7 +63,18 @@ final class Transport: ObservableObject {
     let refresh: @Sendable () -> Void = { [weak self] in
       Task { @MainActor in self?.refresh(item) }
     }
+    let settingsChanged: @Sendable () -> Void = { [weak self] in
+      Task { @MainActor in
+        guard let self, self.player.currentItem === item else { return }
+        self.objectWillChange.send()
+      }
+    }
     observations = [
+      player.observe(\.volume, options: [.new]) { _, _ in settingsChanged() },
+      player.observe(\.isMuted, options: [.new]) { _, _ in settingsChanged() },
+      player.observe(\.defaultRate, options: [.new]) { _, _ in settingsChanged() },
+      item.observe(\.duration, options: [.new]) { _, _ in refresh() },
+      item.observe(\.seekableTimeRanges, options: [.new]) { _, _ in refresh() },
       item.observe(\.status, options: [.initial, .new]) { _, _ in refresh() },
       player.observe(\.timeControlStatus, options: [.new]) { _, _ in refresh() },
       player.observe(\.status, options: [.new]) { _, _ in refresh() },
@@ -59,6 +82,20 @@ final class Transport: ObservableObject {
         Task { @MainActor in self?.updateTracks(item) }
       },
     ]
+    timeObserver = player.addPeriodicTimeObserver(
+      forInterval: CMTime(value: 1, timescale: 2), queue: .main
+    ) { @Sendable [weak self] _ in
+      MainActor.assumeIsolated { self?.updateTimeline(item) }
+    }
+    endObserver = NotificationCenter.default.publisher(
+      for: AVPlayerItem.didPlayToEndTimeNotification, object: item
+    ).sink { @Sendable [weak self] _ in
+      Task { @MainActor in
+        guard let self, self.player.currentItem === item else { return }
+        self.reachedEnd = true
+        self.refresh(item)
+      }
+    }
     failureObserver = NotificationCenter.default.publisher(
       for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item
     ).sink { @Sendable [weak self] notification in
@@ -78,7 +115,10 @@ final class Transport: ObservableObject {
       fail(item, error: (item.error ?? player.error) as NSError?)
       return
     }
+    let active = player.timeControlStatus != .paused
+    if active != playing { playing = active }
     guard item.status == .readyToPlay else { return }
+    updateTimeline(item)
     if seekOnReady, let resumeTime {
       seekOnReady = false
       let tolerance = CMTime(value: 1, timescale: 2)
@@ -96,6 +136,74 @@ final class Transport: ObservableObject {
     }
   }
 
+  private func updateTimeline(_ item: AVPlayerItem) {
+    guard player.currentItem === item, item.status == .readyToPlay else { return }
+    let elapsed = item.currentTime().seconds
+    let duration = item.duration.seconds
+    let length = duration.isFinite && duration > 0 ? duration : nil
+    let position = elapsed.isFinite ? max(0, elapsed) : 0
+    let ranges = item.seekableTimeRanges.compactMap { value -> ClosedRange<Double>? in
+      let start = value.timeRangeValue.start.seconds
+      let end = value.timeRangeValue.end.seconds
+      guard start.isFinite, end.isFinite, end > start else { return nil }
+      return start...end
+    }
+    // A live stream can advertise a moving, discontinuous DVR window.
+    let range = ranges.first { $0.contains(position) } ?? ranges.last
+    let fileRange = url?.isFileURL == true ? length.map { 0...$0 } : nil
+    let next = Timeline(elapsed: position, duration: length, seekRange: range ?? fileRange)
+    if next != timeline { timeline = next }
+  }
+
+  var canPlay: Bool { phase == .available || phase == .buffering }
+
+  var volume: Double {
+    get { Double(player.volume) }
+    set { player.volume = Float(max(0, min(1, newValue))) }
+  }
+
+  var muted: Bool {
+    get { player.isMuted }
+    set { player.isMuted = newValue }
+  }
+
+  var speed: Double {
+    get { Double(player.defaultRate) }
+    set {
+      player.defaultRate = Float(newValue)
+      if player.timeControlStatus != .paused { player.play() }
+    }
+  }
+
+  func seek(to seconds: Double) {
+    guard seconds.isFinite, canPlay, let range = timeline.seekRange,
+      let item = player.currentItem
+    else { return }
+    let target = min(range.upperBound, max(range.lowerBound, seconds))
+    reachedEnd = false
+    let tolerance = CMTime(value: 1, timescale: 4)
+    player.seek(
+      to: CMTime(seconds: target, preferredTimescale: 600),
+      toleranceBefore: tolerance, toleranceAfter: tolerance
+    ) { @Sendable [weak self] finished in
+      guard finished else { return }
+      // A paused timebase may not tick again after the seek completes.
+      Task { @MainActor in self?.updateTimeline(item) }
+    }
+  }
+
+  func togglePlay() {
+    guard canPlay else { return }
+    if player.timeControlStatus != .paused {
+      player.pause()
+    } else {
+      let atEnd =
+        timeline.duration.map { player.currentTime().seconds >= $0 - 1.0 / 600 } ?? reachedEnd
+      if atEnd, let start = timeline.seekRange?.lowerBound { seek(to: start) }
+      player.play()
+    }
+  }
+
   private func updateTracks(_ item: AVPlayerItem) {
     guard player.currentItem === item else { return }
     let tracks = item.tracks
@@ -109,6 +217,7 @@ final class Transport: ObservableObject {
     guard player.currentItem === item else { return }
     if case .failed = phase { return }
     player.pause()
+    if playing { playing = false }
     if error?.domain == NSURLErrorDomain {
       phase = .failed("Vérifiez la connexion et la disponibilité de la source.")
     } else if url?.isFileURL == true {
@@ -131,6 +240,14 @@ final class Transport: ObservableObject {
   private func detach() {
     observations.removeAll()
     failureObserver = nil
+    endObserver = nil
+    if let timeObserver {
+      player.removeTimeObserver(timeObserver)
+      self.timeObserver = nil
+    }
+    reachedEnd = false
+    if playing { playing = false }
+    if timeline != Timeline() { timeline = Timeline() }
     if let item = player.currentItem {
       item.cancelPendingSeeks()
       player.pause()

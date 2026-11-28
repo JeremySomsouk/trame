@@ -23,6 +23,50 @@ struct LibraryTests {
     try content.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
   }
 
+  @Test func homeUsesImportsAndUpdatesAfterFavoritesPlaybackAndRemoval() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let library = Library(directory: directory)
+    try await waitFor { library.ready }
+    let empty = try await library.homeSelection()
+    #expect(empty.demosOnly)
+    #expect(empty.recommendations == Film.editions)
+    library.played(try #require(Film.editions.first))
+
+    let source = directory.appending(path: "channels.m3u")
+    try """
+    #EXTM3U
+    #EXTINF:-1 group-title="Sports",Arena
+    https://stream.test/live/1
+    #EXTINF:-1 group-title="News",Local
+    https://stream.test/live/2
+    #EXTINF:-1 group-title="News",National
+    https://stream.test/live/3
+    """.write(to: source, atomically: true, encoding: .utf8)
+    try await add(source, to: library)
+    var home = try await library.homeSelection()
+    #expect(!home.demosOnly)
+    #expect(home.recent.isEmpty)
+    #expect(home.recommendations.map(\.title) == ["Arena", "Local", "National"])
+    let local = try #require(home.recommendations.first { $0.title == "Local" })
+    library.toggle(local)
+    home = try await library.homeSelection()
+    #expect(home.recommendations.map(\.title) == ["Local", "National", "Arena"])
+    library.played(local)
+    home = try await library.homeSelection()
+    #expect(home.recent == [local])
+    #expect(home.recommendations.map(\.title) == ["National", "Arena"])
+    let national = try #require(home.recommendations.first)
+    library.played(national)
+    #expect(try await library.homeSelection().recent == [national, local])
+    library.clearHistory()
+    #expect(try await library.homeSelection().recent.isEmpty)
+    library.removeSource(source)
+    try await waitFor { library.sources.isEmpty }
+    #expect(try await library.homeSelection().demosOnly)
+  }
+
   @Test func oldPlaylistRecoversTypesAndPostersEvenWhenItsContentHasNotChanged() async throws {
     let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -44,6 +88,7 @@ struct LibraryTests {
       JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: [[String: Any]]])
     var record = try #require(saved["sources"]?.first)
     record.removeValue(forKey: "hasMediaMetadata")
+    record.removeValue(forKey: "hasPosterMetadata")
     var films = try #require(record["films"] as? [[String: Any]])
     for i in films.indices {
       films[i].removeValue(forKey: "kind")
@@ -66,6 +111,55 @@ struct LibraryTests {
     #expect(direct.films.map(\.title) == ["Channel"])
     let movies = try await BrowserCollection.build(films: reopened.all, kind: .movies)
     #expect(movies.films == Film.editions)
+  }
+
+  @Test func posterRecoveryRetainsSavedTitlesAndHistoryAndRunsOnlyOnce() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let source = directory.appending(path: "catalog.m3u")
+    try playlist([("Film", "1"), ("Archived", "2")], at: source)
+    let original = Library(directory: directory)
+    try await waitFor { original.ready }
+    try await add(source, to: original)
+    let archived = try #require(original.all.first { $0.title == "Archived" })
+    original.played(archived)
+    original.toggle(archived)
+    try await waitFor {
+      (try? JSONDecoder().decode(
+        LibraryActivity.self, from: Data(contentsOf: directory.appending(path: "activity.json"))))?
+        .favorites.contains(archived.libraryKey) == true
+    }
+
+    let file = directory.appending(path: "library.json")
+    var saved = try #require(
+      JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: [[String: Any]]])
+    saved["sources"]?[0].removeValue(forKey: "hasPosterMetadata")
+    try JSONSerialization.data(withJSONObject: saved).write(to: file)
+    let library = Library(directory: directory)
+    try await waitFor { library.ready }
+    #expect(library.sources.first?.needsPosterMetadata == true)
+    try FileManager.default.removeItem(at: source)
+    library.recoverPosterMetadata()
+    try await waitFor { !library.syncing }
+    #expect(library.sources.first?.needsPosterMetadata == true)
+
+    try """
+    #EXTM3U
+    #EXTINF:-1 tvg-logo="https://image.test/film.jpg",Renamed
+    https://stream.test/1
+    """.write(to: source, atomically: true, encoding: .utf8)
+    library.recoverPosterMetadata()
+    try await waitFor { !library.syncing }
+    #expect(library.sources.first?.needsPosterMetadata == false)
+    #expect(library.all.first { $0.title == "Film" }?.posterURL?.host == "image.test")
+    #expect(library.recent == [archived])
+    #expect(library.favorite(archived))
+    let reopened = Library(directory: directory)
+    try await waitFor { reopened.ready }
+    reopened.recoverPosterMetadata()
+    #expect(!reopened.syncing)
+    #expect(reopened.all.first { $0.title == "Film" }?.posterURL?.host == "image.test")
   }
 
   @Test func bulkImportKeepsAvailableSectionsAndCanRetryWithoutDuplicates() async throws {
@@ -103,7 +197,13 @@ struct LibraryTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let a = directory.appending(path: "a.m3u")
     let b = directory.appending(path: "b.m3u")
-    try playlist([("Shared A", "shared"), ("Removed", "removed")], at: a)
+    try """
+    #EXTM3U
+    #EXTINF:-1 tvg-logo="https://images.test/shared.jpg",Shared A
+    https://stream.test/shared
+    #EXTINF:-1,Removed
+    https://stream.test/removed
+    """.write(to: a, atomically: true, encoding: .utf8)
     try playlist([("Shared B", "shared"), ("Offline", "offline")], at: b)
     let library = Library(directory: directory)
     try await waitFor { library.ready }
@@ -111,6 +211,7 @@ struct LibraryTests {
     try await add(b, to: library)
     #expect(library.sources.count == 2)
     let shared = try #require(library.all.first { $0.title == "Shared B" })
+    #expect(shared.posterURL?.host == "images.test")
     library.toggle(shared)
     library.played(shared)
     library.remove(try #require(library.all.first { $0.title == "Removed" }))

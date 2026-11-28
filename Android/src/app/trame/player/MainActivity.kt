@@ -32,6 +32,8 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private val db by lazy { Library.open(this) }
     private val posters = Posters()
+    private val posterRecovery = Executors.newSingleThreadExecutor()
+    private var recovering: java.util.concurrent.Future<*>? = null
     private val preferences by lazy { getSharedPreferences("display", MODE_PRIVATE) }
     private var loadPosters = true
     private val reads = Executors.newSingleThreadExecutor()
@@ -96,8 +98,7 @@ class MainActivity : Activity() {
         root.addView(loadingSignal)
         val body = FrameLayout(this)
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
-        home = FeaturePage(this, state?.getInt("featured") ?: 0,
-            { play(it.url, it.title, it.url, false, "Éditions Trame") }, { mutate { db.toggle(it.url) } })
+        home = FeaturePage(this, ::open, { item -> mutate { db.toggle(item.url) } }, ::bindPoster, posters::cancel)
         body.addView(home)
         list = ListView(this).apply {
             divider = null
@@ -162,6 +163,22 @@ class MainActivity : Activity() {
             }
             override fun afterTextChanged(s: Editable?) {}
         })
+        if (loadPosters) recoverPosterMetadata()
+    }
+
+    private fun recoverPosterMetadata() {
+        recovering = posterRecovery.submit {
+            val pending = try { db.pendingPosters() } catch (_: Exception) { return@submit }
+            for (source in pending) {
+                if (Thread.currentThread().isInterrupted || !preferences.getBoolean("loadPosters", true)) break
+                try {
+                    db.recoverPosters(source)
+                    runOnUiThread { if (available && loadPosters) refresh() }
+                } catch (_: Exception) {
+                    // Keep the saved catalogue; retry on next launch or a manual refresh.
+                }
+            }
+        }
     }
 
     private fun browserHeader(term: String): View {
@@ -234,7 +251,10 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, enabled ->
                 loadPosters = enabled
                 preferences.edit().putBoolean("loadPosters", enabled).apply()
-                if (!enabled) posters.cancelAll()
+                if (enabled) recoverPosterMetadata() else {
+                    posters.cancelAll()
+                    recovering?.cancel(true)
+                }
                 films.notifyDataSetChanged()
             }
         }
@@ -253,6 +273,7 @@ class MainActivity : Activity() {
     private fun navigate(destination: Page) {
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
         search.clearFocus()
+        if (page == Page.HOME && destination != Page.HOME) home.clear()
         page = destination
         search.setText("")
         handler.removeCallbacks(delayed)
@@ -369,6 +390,7 @@ class MainActivity : Activity() {
         generation++
         handler.removeCallbacks(delayed)
         posters.close()
+        posterRecovery.shutdownNow()
         reads.shutdown()
         films.changeCursor(null)
         super.onDestroy()
@@ -379,14 +401,7 @@ class MainActivity : Activity() {
         state.putLong("source", sourceId ?: 0)
         state.putString("group", group)
         state.putString("search", search.text.toString())
-        state.putInt("featured", home.featured)
         super.onSaveInstanceState(state)
-    }
-
-    private data class Title(val url: String, val name: String, val episodes: Boolean, val xtream: Boolean, val source: String) {
-        companion object {
-            fun read(c: Cursor) = Title(c.getString(1), c.getString(2), c.getInt(6) != 0, c.getInt(7) != 0, c.getString(4))
-        }
     }
 
     private fun open(item: Title) {
@@ -404,17 +419,9 @@ class MainActivity : Activity() {
         val genre = if (library) group else ""
         reads.execute {
             if (section == Page.HOME) {
-                val result = runCatching {
-                    val favorites = db.list(Page.FAVORITES, sourceId = 1L).use { c ->
-                        buildSet { while (c.moveToNext()) add(c.getString(1)) }
-                    }
-                    val last = db.list(Page.RECENT, limit = 1).use { c -> if (c.moveToFirst()) Title.read(c) else null }
-                    favorites to last?.takeUnless { item -> editions.any { it.url == item.url } }
-                }
+                val feed = runCatching { db.home() }.getOrNull()
                 runOnUiThread {
-                    if (available && token == generation) result.onSuccess { (favorites, last) ->
-                        home.activity(favorites, last?.name) { last?.let(::open) }
-                    }
+                    if (available && token == generation) home.render(feed)
                 }
                 return@execute
             }
@@ -469,24 +476,24 @@ class MainActivity : Activity() {
         override fun newView(context: Context, cursor: Cursor, parent: ViewGroup): View = FilmRow()
         override fun bindView(view: View, context: Context, c: Cursor) = with(view as FilmRow) {
             val item = Title.read(c)
-            val genre = c.getString(3)
-            val source = item.source
-            val favorite = c.getInt(5) != 0
             title.text = item.name
-            subtitle.text = if (genre.isBlank()) source else "$genre · $source"
-            val edition = editions.find { it.url == item.url }
-            poster.scaleType = if (edition == null) ImageView.ScaleType.CENTER else ImageView.ScaleType.CENTER_CROP
-            poster.imageTintList = if (edition == null) ColorStateList.valueOf(coral) else null
-            val type = Category.entries.find { it.code == c.getInt(8) } ?: Category.ALL
-            poster.setImageResource(edition?.poster ?: type.icon)
-            posters.bind(poster, if (loadPosters && edition == null) c.getString(9) else null)
-            heart.setImageResource(if (favorite) R.drawable.ic_heart_on else R.drawable.ic_heart)
-            heart.imageTintList = ColorStateList.valueOf(if (favorite) coral else muted)
-            heart.contentDescription = if (favorite) "Retirer ${item.name} des favoris" else "Ajouter ${item.name} aux favoris"
+            subtitle.text = item.subtitle
+            bindPoster(poster, item, 384)
+            heart.setImageResource(if (item.favorite) R.drawable.ic_heart_on else R.drawable.ic_heart)
+            heart.imageTintList = ColorStateList.valueOf(if (item.favorite) coral else muted)
+            heart.contentDescription = item.favoriteAction
             heart.tooltipText = heart.contentDescription
             heart.setOnClickListener { mutate { db.toggle(item.url) } }
             setOnClickListener { open(item) }
         }
+    }
+
+    private fun bindPoster(view: ImageView, item: Title, pixels: Int) {
+        val edition = editions.find { it.url == item.url }
+        view.scaleType = if (edition == null) ImageView.ScaleType.CENTER else ImageView.ScaleType.CENTER_CROP
+        view.imageTintList = if (edition == null) ColorStateList.valueOf(coral) else null
+        view.setImageResource(edition?.poster ?: item.category.icon)
+        posters.bind(view, if (loadPosters && edition == null) item.poster else null, pixels)
     }
 
     private fun play(url: String, title: String, history: String, xtream: Boolean, source: String) {

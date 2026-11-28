@@ -71,7 +71,11 @@ fn group_path(label: &str) -> String {
 
 fn poster_url(origin: &Url, value: Option<&str>) -> Option<Url> {
     let value = value?.trim();
-    if value.is_empty() {
+    if value.is_empty()
+        || ["0", "null", "n/a"]
+            .iter()
+            .any(|s| value.eq_ignore_ascii_case(s))
+    {
         return None;
     }
     origin.join(value).ok().filter(is_web_address)

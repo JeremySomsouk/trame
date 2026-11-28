@@ -3,7 +3,7 @@ import SwiftUI
 
 private struct Screen: NSViewRepresentable {
   let player: AVPlayer
-  let audioOnly: Bool
+  let controls: AVPlayerViewControlsStyle
 
   func makeNSView(context: Context) -> AVPlayerView {
     let view = AVPlayerView()
@@ -15,8 +15,7 @@ private struct Screen: NSViewRepresentable {
 
   func updateNSView(_ view: AVPlayerView, context: Context) {
     if view.player !== player { view.player = player }
-    let style: AVPlayerViewControlsStyle = audioOnly ? .inline : .floating
-    if view.controlsStyle != style { view.controlsStyle = style }
+    if view.controlsStyle != controls { view.controlsStyle = controls }
   }
 
   static func dismantleNSView(_ view: AVPlayerView, coordinator: Void) {
@@ -59,10 +58,20 @@ struct Cinema: View {
   let film: Film
   let ready: @MainActor () -> Void
   let close: @MainActor () -> Void
-  @ViewState private var fallbackOffset: Double?
+  private struct Handoff {
+    let offset: Double
+    let volume: Double
+    let muted: Bool
+    let speed: Double
+    let autoplay: Bool
+  }
+
+  @ViewState private var fallback: Handoff?
   @ViewState private var recorded = false
   @ViewState private var choosingTracks = false
+  @ViewState private var appleControls = false
   @StateObject private var transport = Transport()
+
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 12) {
@@ -73,61 +82,82 @@ struct Cinema: View {
           Text(film.source).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         Spacer()
-        if fallbackOffset == nil {
+        if fallback == nil {
+          Menu {
+            Toggle("Commandes Apple (AirPlay, image dans l’image)", isOn: $appleControls)
+          } label: {
+            Image(systemName: "ellipsis.circle")
+          }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Options du lecteur Apple")
           if canUseVLC {
             Button("VLC", action: switchToVLC).help("Ouvrir avec le lecteur VLC")
-          }
-          Button {
-            choosingTracks.toggle()
-          } label: {
-            Label("Audio et sous-titres", systemImage: "captions.bubble").labelStyle(.iconOnly)
-          }
-          .help("Audio et sous-titres")
-          .disabled(transport.phase != .available && transport.phase != .buffering)
-          .popover(isPresented: $choosingTracks) {
-            if let item = transport.player.currentItem { PlaybackTracks(item: item).id(item) }
           }
         }
         Button("Fermer", action: close).keyboardShortcut(.cancelAction)
       }.padding(.horizontal, 18).padding(.vertical, 12)
       Divider()
-      ZStack(alignment: .bottom) {
-        if let offset = fallbackOffset {
-          CompatibilityPlayer(url: film.url, offset: offset, ready: recordPlayback)
-        } else {
-          if transport.audioOnly {
-            VStack {
-              Image(systemName: "hifispeaker.2")
-                .font(.system(size: 44, weight: .light)).foregroundStyle(coral).accessibilityHidden(
-                  true)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-              .padding(.bottom, 48)
-          }
-          Screen(player: transport.player, audioOnly: transport.audioOnly)
-            .frame(height: transport.audioOnly ? 48 : nil)
-          if case .failed(let detail) = transport.phase {
-            VStack(spacing: 10) {
-              Text("Lecture indisponible").font(.headline)
-              Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(
-                .center)
-              Button("Réessayer", action: transport.retry)
-            }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity).background(ink)
-          } else if transport.phase == .opening || transport.phase == .buffering {
-            WaitingIndicator(opening: transport.phase == .opening, retry: transport.retry)
-              .id(transport.player.currentItem)
-              .frame(maxWidth: .infinity, maxHeight: .infinity)
-          }
+      if let fallback {
+        CompatibilityPlayer(
+          url: film.url, offset: fallback.offset, volume: fallback.volume, muted: fallback.muted,
+          speed: fallback.speed, autoplay: fallback.autoplay, ready: recordPlayback)
+      } else {
+        nativeScreen
+        if !appleControls {
+          PlayerControls(
+            playing: transport.playing, canPlay: transport.canPlay,
+            elapsed: transport.timeline.elapsed, duration: transport.timeline.duration,
+            seekRange: transport.timeline.seekRange, volume: $transport.volume,
+            muted: $transport.muted, speed: $transport.speed, togglePlay: transport.togglePlay,
+            seek: transport.seek
+          ) { trackButton }
         }
-      }.frame(
-        minHeight: 140, idealHeight: transport.audioOnly ? 168 : 394, maxHeight: .infinity
-      )
-      .background(transport.audioOnly ? ink : .black)
+      }
     }.frame(minWidth: 360, idealWidth: 700, maxWidth: .infinity).background(panel)
       .onAppear { transport.start(film.url, ready: recordPlayback) }
       .onChange(of: transport.phase) {
         if case .failed = transport.phase { switchToVLC() }
       }
       .onDisappear { transport.stop() }
+  }
+
+  private var trackButton: some View {
+    Button {
+      choosingTracks.toggle()
+    } label: {
+      Label("Audio et sous-titres", systemImage: "captions.bubble").labelStyle(.iconOnly)
+    }
+    .help("Audio et sous-titres").disabled(!transport.canPlay)
+    .popover(isPresented: $choosingTracks) {
+      if let item = transport.player.currentItem {
+        PlaybackTracks(item: item, canUseVLC: canUseVLC, switchToVLC: switchToVLC).id(item)
+      }
+    }
+  }
+
+  private var nativeScreen: some View {
+    ZStack(alignment: .bottom) {
+      if transport.audioOnly {
+        Image(systemName: "hifispeaker.2")
+          .font(.system(size: 44, weight: .light)).foregroundStyle(coral).accessibilityHidden(true)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(.bottom, appleControls ? 48 : 0)
+      }
+      Screen(
+        player: transport.player,
+        controls: appleControls ? (transport.audioOnly ? .inline : .floating) : .none
+      )
+      .frame(height: transport.audioOnly ? (appleControls ? 48 : 0) : nil)
+      if case .failed(let detail) = transport.phase {
+        VStack(spacing: 10) {
+          Text("Lecture indisponible").font(.headline)
+          Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+          Button("Réessayer", action: transport.retry)
+        }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity).background(ink)
+      } else if transport.phase == .opening || transport.phase == .buffering {
+        WaitingIndicator(opening: transport.phase == .opening, retry: transport.retry)
+          .id(transport.player.currentItem).frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }.frame(minHeight: 100, idealHeight: transport.audioOnly ? 134 : 334, maxHeight: .infinity)
+      .background(transport.audioOnly ? ink : .black)
   }
 
   private var canUseVLC: Bool {
@@ -139,9 +169,12 @@ struct Cinema: View {
   }
 
   private func switchToVLC() {
-    guard canUseVLC, fallbackOffset == nil else { return }
+    guard canUseVLC, fallback == nil else { return }
     let seconds = transport.player.currentTime().seconds
-    fallbackOffset = seconds.isFinite ? max(0, seconds) : 0
+    fallback = Handoff(
+      offset: seconds.isFinite ? max(0, seconds) : 0, volume: transport.volume,
+      muted: transport.muted, speed: transport.speed,
+      autoplay: transport.phase != .available || transport.player.timeControlStatus != .paused)
     choosingTracks = false
     transport.stop()
   }

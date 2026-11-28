@@ -1,0 +1,110 @@
+import SwiftUI
+
+struct PlayerControls<Tracks: View>: View {
+  let playing: Bool
+  let canPlay: Bool
+  let elapsed: Double
+  let duration: Double?
+  let seekRange: ClosedRange<Double>?
+  @Binding var volume: Double
+  @Binding var muted: Bool
+  @Binding var speed: Double
+  let togglePlay: () -> Void
+  let seek: (Double) -> Void
+  @ViewBuilder let tracks: () -> Tracks
+
+  @ViewState private var preview: Double?
+  @ViewState private var dragging = false
+
+  var body: some View {
+    VStack(spacing: 6) {
+      HStack(spacing: 9) {
+        Text(Self.clock(preview ?? elapsed))
+        Slider(
+          value: Binding(
+            get: { bounded(preview ?? elapsed) },
+            set: { if dragging { preview = $0 } else { seek(bounded($0)) } }
+          ), in: seekRange ?? 0...1,
+          onEditingChanged: { editing in
+            dragging = editing
+            if !editing, let preview {
+              if seekRange != nil { seek(bounded(preview)) }
+              self.preview = nil
+            }
+          }
+        ).disabled(seekRange == nil)
+          .accessibilityLabel("Position de lecture")
+          .accessibilityValue(Self.clock(preview ?? elapsed))
+        if let duration { Text(Self.clock(duration)) }
+      }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+
+      HStack(spacing: 10) {
+        tool("Reculer de 10 secondes", "gobackward.10") { seek(bounded(elapsed - 10)) }
+          .keyboardShortcut(.leftArrow, modifiers: []).disabled(seekRange == nil)
+        tool(
+          playing ? "Pause" : "Lecture", playing ? "pause.fill" : "play.fill", action: togglePlay
+        )
+        .keyboardShortcut(.space, modifiers: []).disabled(!canPlay)
+        tool("Avancer de 10 secondes", "goforward.10") { seek(bounded(elapsed + 10)) }
+          .keyboardShortcut(.rightArrow, modifiers: []).disabled(seekRange == nil)
+        Divider().frame(height: 16)
+        tool(
+          muted ? "Rétablir le son" : "Couper le son",
+          muted || volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"
+        ) { muted.toggle() }
+        Slider(
+          value: Binding(
+            get: { muted ? 0 : volume },
+            set: {
+              volume = $0
+              muted = false
+            }), in: 0...1
+        )
+        .frame(minWidth: 34, maxWidth: 78).accessibilityLabel("Volume")
+        Spacer(minLength: 0)
+        Menu {
+          ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
+            Button {
+              speed = rate
+            } label: {
+              if rate == speed {
+                Label(Self.rateLabel(rate), systemImage: "checkmark")
+              } else {
+                Text(Self.rateLabel(rate))
+              }
+            }
+          }
+        } label: {
+          Text(Self.rateLabel(speed)).font(.caption.monospacedDigit())
+        }.menuStyle(.borderlessButton).fixedSize()
+          .accessibilityLabel("Vitesse de lecture").help("Vitesse de lecture")
+        tracks()
+        tool("Plein écran", "arrow.up.left.and.arrow.down.right") {
+          NSApp.keyWindow?.toggleFullScreen(nil)
+        }
+      }.controlSize(.small)
+    }
+    .padding(.horizontal, 12).padding(.vertical, 8).background(panel)
+  }
+
+  private func tool(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol).frame(minWidth: 18, minHeight: 20).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityLabel(title).help(title)
+  }
+
+  private func bounded(_ seconds: Double) -> Double {
+    guard let seekRange else { return 0 }
+    return max(seekRange.lowerBound, min(seekRange.upperBound, seconds))
+  }
+
+  static func clock(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds >= 0 else { return "–:––" }
+    let time = Duration.seconds(seconds.rounded(.down))
+    return time.formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+  }
+
+  private static func rateLabel(_ rate: Double) -> String {
+    rate.formatted(.number.locale(Locale(identifier: "fr"))) + "×"
+  }
+}

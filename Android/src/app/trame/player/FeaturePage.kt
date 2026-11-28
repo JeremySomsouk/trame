@@ -23,7 +23,7 @@ internal class FeaturePage(
         isFillViewport = true
         val body = context.column().apply { pad(16, 12) }
         addView(body)
-        body.addView(context.label("À l’affiche", 27f, bold = true).apply { setPadding(0, 0, 0, context.dp(14)) })
+        body.addView(context.label(tr("À l’affiche"), 27f, bold = true).apply { setPadding(0, 0, 0, context.dp(14)) })
         body.addView(sections)
     }
 
@@ -41,18 +41,18 @@ internal class FeaturePage(
         val latest = feed?.recent?.firstOrNull()
         val lead = latest ?: feed?.recommendations?.firstOrNull()
         if (lead == null || feed == null) {
-            sections.addView(context.label(if (feed == null) "Impossible de lire la bibliothèque." else "Aucun titre disponible.", 15f, muted))
+            sections.addView(context.label(if (feed == null) tr("Impossible de lire la bibliothèque.") else tr("Aucun titre disponible."), 15f, muted))
             return
         }
 
         val demo = editions.any { it.url == lead.url }
         sections.addView(hero(lead, when {
-            latest != null -> "DERNIÈRE LECTURE"
-            demo -> "ÉDITIONS TRAME"
-            else -> "À DÉCOUVRIR"
+            latest != null -> tr("Dernière lecture").uppercase(InterfaceLanguage.locale)
+            demo -> tr("Éditions Trame").uppercase(InterfaceLanguage.locale)
+            else -> tr("À découvrir").uppercase(InterfaceLanguage.locale)
         }))
-        rail("Autres lectures récentes", feed.recent.drop(1))
-        rail(if (demo) "Les études de mouvement" else "Recommandations",
+        rail(tr("Autres lectures récentes"), feed.recent.drop(1))
+        rail(if (demo) tr("Les études de mouvement") else tr("Recommandations"),
             if (latest == null) feed.recommendations.drop(1) else feed.recommendations)
     }
 
@@ -94,7 +94,7 @@ internal class FeaturePage(
             setPadding(0, 0, 0, context.dp(12))
         })
         val controls = context.row()
-        val play = context.action(if (item.episodes) "Épisodes" else "Regarder") { watch(item) }.apply {
+        val play = context.action(if (item.episodes) tr("Épisodes") else tr("Regarder")) { watch(item) }.apply {
             surface(coral, 6)
             setTextColor(ink)
             pad(15, 0)
@@ -130,7 +130,7 @@ internal class FeaturePage(
             val card = context.column().apply {
                 surface(ink, 5)
                 isFocusable = true
-                contentDescription = if (item.episodes) "Épisodes de ${item.name}" else "Lire ${item.name}"
+                contentDescription = if (item.episodes) tr("Épisodes de {0}", item.name) else tr("Lire") + " " + item.name
                 setOnClickListener { watch(item) }
             }
             val image = artwork(item, 384).apply {

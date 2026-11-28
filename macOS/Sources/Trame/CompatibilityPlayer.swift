@@ -1,3 +1,4 @@
+import TrameMedia
 import SwiftUI
 @preconcurrency import VLCKit
 
@@ -90,6 +91,7 @@ private struct VLCDisplay: NSViewRepresentable {
 }
 
 struct CompatibilityPlayer: View {
+  @AppStorage("interfaceLanguage") private var language = "fr"
   let url: URL
   let offset: Double
   let volume: Double
@@ -107,13 +109,13 @@ struct CompatibilityPlayer: View {
         VLCDisplay(session: session)
         if session.state == .error {
           VStack {
-            Text("Le lecteur VLC n’a pas pu ouvrir ce média.")
-            Button("Réessayer") { restart(at: session.elapsed) }
+            Text(tr("Le lecteur VLC n’a pas pu ouvrir ce média."))
+            Button(tr("Réessayer")) { restart(at: session.elapsed) }
           }.padding().background(panel)
         } else if session.state == .opening
           || (session.state == .buffering && session.wantsPlayback)
         {
-          LoadingSignal(label: "Chargement avec VLC…").padding(8).background(panel)
+          LoadingSignal(label: tr("Chargement avec VLC…")).padding(8).background(panel)
         }
       }.frame(
         minWidth: 0, maxWidth: .infinity, minHeight: 100, idealHeight: 334, maxHeight: .infinity)
@@ -128,26 +130,10 @@ struct CompatibilityPlayer: View {
           session.elapsed = seconds
         }
       ) {
-        Menu {
-          trackMenu(
-            "Audio", ids: player.audioTrackIndexes, names: player.audioTrackNames,
-            selected: player.currentAudioTrackIndex
-          ) {
-            player.currentAudioTrackIndex = $0
-            session.objectWillChange.send()
-          }
-          trackMenu(
-            "Sous-titres", ids: player.videoSubTitlesIndexes, names: player.videoSubTitlesNames,
-            selected: player.currentVideoSubTitleIndex
-          ) {
-            player.currentVideoSubTitleIndex = $0
-            session.objectWillChange.send()
-          }
-        } label: {
-          Image(systemName: "captions.bubble")
-        }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Audio et sous-titres")
+        VLCTrackButton(player: player).fixedSize()
       }
     }
+    .environment(\.locale, Locale(identifier: language))
     .onAppear {
       session.volume = volume
       session.muted = muted
@@ -170,25 +156,61 @@ struct CompatibilityPlayer: View {
     session.open(url, offset: seconds, autoplay: true, ready: ready)
   }
 
-  private func trackMenu(
-    _ title: String, ids: [Any], names: [Any], selected: Int32,
-    choose: @escaping (Int32) -> Void
-  ) -> some View {
-    Menu(title) {
-      if ids.isEmpty { Text("Aucune piste disponible") }
-      ForEach(Array(ids.indices), id: \.self) { i in
-        if let id = (ids[i] as? NSNumber)?.int32Value {
-          let name =
-            id == -1
-            ? "Désactivé"
-            : (names.indices.contains(i) ? names[i] as? String : nil) ?? "Piste \(i + 1)"
-          Button {
-            choose(id)
-          } label: {
-            if id == selected { Label(name, systemImage: "checkmark") } else { Text(name) }
-          }
+}
+
+private struct VLCTrackButton: NSViewRepresentable {
+  let player: VLCMediaPlayer
+
+  func makeCoordinator() -> Coordinator { Coordinator(player: player) }
+
+  func makeNSView(context: Context) -> NSButton {
+    let button = NSButton(
+      image: NSImage(systemSymbolName: "captions.bubble", accessibilityDescription: tr("Audio et sous-titres"))!,
+      target: context.coordinator, action: #selector(Coordinator.showTracks(_:)))
+    button.isBordered = false
+    button.toolTip = tr("Audio et sous-titres")
+    return button
+  }
+
+  func updateNSView(_ button: NSButton, context: Context) {}
+
+  @MainActor
+  final class Coordinator: NSObject {
+    let player: VLCMediaPlayer
+    init(player: VLCMediaPlayer) { self.player = player }
+
+    @objc func showTracks(_ button: NSButton) {
+      let menu = NSMenu()
+      for audio in [true, false] {
+        let title = audio ? tr("Audio") : tr("Sous-titres")
+        let ids = audio ? player.audioTrackIndexes : player.videoSubTitlesIndexes
+        let names = audio ? player.audioTrackNames : player.videoSubTitlesNames
+        let selected = audio ? player.currentAudioTrackIndex : player.currentVideoSubTitleIndex
+        let group = NSMenu(title: title)
+        menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = group
+        for (index, value) in ids.enumerated() {
+          guard let id = value as? NSNumber else { continue }
+          let name = names.indices.contains(index) ? names[index] as? String : nil
+          let item = group.addItem(
+            withTitle: id.int32Value == -1 ? tr("Désactivé") : name ?? tr("Piste") + " \(index + 1)",
+            action: audio ? #selector(selectAudio(_:)) : #selector(selectSubtitle(_:)), keyEquivalent: "")
+          item.target = self
+          item.tag = id.intValue
+          item.state = id.int32Value == selected ? .on : .off
+        }
+        if group.items.isEmpty {
+          group.addItem(withTitle: tr("Aucune piste disponible"), action: nil, keyEquivalent: "")
         }
       }
+      menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+    }
+
+    @objc func selectAudio(_ item: NSMenuItem) {
+      if player.currentAudioTrackIndex != Int32(item.tag) { player.currentAudioTrackIndex = Int32(item.tag) }
+    }
+
+    @objc func selectSubtitle(_ item: NSMenuItem) {
+      if player.currentVideoSubTitleIndex != Int32(item.tag) { player.currentVideoSubTitleIndex = Int32(item.tag) }
     }
   }
 }

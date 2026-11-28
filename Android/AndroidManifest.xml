@@ -1,8 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.trame.player"
-    android:versionCode="3" android:versionName="0.1.1">
+    android:versionCode="4" android:versionName="0.2.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="Trame" android:icon="@drawable/trame" android:theme="@style/Trame"
+    <application android:name=".TrameApplication" android:label="Trame" android:icon="@drawable/trame" android:theme="@style/Trame"
         android:resizeableActivity="true" android:allowBackup="false" android:usesCleartextTraffic="true">
         <activity android:name=".PlayerActivity" android:exported="false"
             android:configChanges="keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize" />

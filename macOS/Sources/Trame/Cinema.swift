@@ -1,3 +1,4 @@
+import TrameMedia
 import AVKit
 import SwiftUI
 
@@ -33,9 +34,9 @@ private struct WaitingIndicator: View {
     ZStack {
       if visible {
         HStack(spacing: 9) {
-          LoadingSignal(label: opening ? "Ouverture…" : "Mise en mémoire tampon…")
+          LoadingSignal(label: opening ? tr("Ouverture…") : tr("Mise en mémoire tampon…"))
           if showRetry {
-            Button("Réessayer", action: retry)
+            Button(tr("Réessayer"), action: retry)
           }
         }
         .font(.callout)
@@ -55,6 +56,7 @@ private struct WaitingIndicator: View {
 }
 
 struct Cinema: View {
+  @AppStorage("interfaceLanguage") private var language = "fr"
   let film: Film
   let ready: @MainActor () -> Void
   let close: @MainActor () -> Void
@@ -79,20 +81,20 @@ struct Cinema: View {
           .foregroundStyle(coral).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 3) {
           Text(film.title).font(.headline).lineLimit(1)
-          Text(film.source).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+          Text(InterfaceLanguage.sourceName(film.source)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         Spacer()
         if fallback == nil {
           Menu {
-            Toggle("Commandes Apple (AirPlay, image dans l’image)", isOn: $appleControls)
+            Toggle(tr("Commandes Apple (AirPlay, image dans l’image)"), isOn: $appleControls)
           } label: {
             Image(systemName: "ellipsis.circle")
-          }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Options du lecteur Apple")
+          }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel(tr("Options du lecteur Apple"))
           if canUseVLC {
-            Button("VLC", action: switchToVLC).help("Ouvrir avec le lecteur VLC")
+            Button("VLC", action: switchToVLC).help(tr("Ouvrir avec le lecteur VLC"))
           }
         }
-        Button("Fermer", action: close).keyboardShortcut(.cancelAction)
+        Button(tr("Fermer"), action: close).keyboardShortcut(.cancelAction)
       }.padding(.horizontal, 18).padding(.vertical, 12)
       Divider()
       if let fallback {
@@ -112,6 +114,7 @@ struct Cinema: View {
         }
       }
     }.frame(minWidth: 360, idealWidth: 700, maxWidth: .infinity).background(panel)
+    .environment(\.locale, Locale(identifier: language))
       .onAppear { transport.start(film.url, ready: recordPlayback) }
       .onChange(of: transport.phase) {
         if case .failed = transport.phase { switchToVLC() }
@@ -123,9 +126,9 @@ struct Cinema: View {
     Button {
       choosingTracks.toggle()
     } label: {
-      Label("Audio et sous-titres", systemImage: "captions.bubble").labelStyle(.iconOnly)
+      Label(tr("Audio et sous-titres"), systemImage: "captions.bubble").labelStyle(.iconOnly)
     }
-    .help("Audio et sous-titres").disabled(!transport.canPlay)
+    .help(tr("Audio et sous-titres")).disabled(!transport.canPlay)
     .popover(isPresented: $choosingTracks) {
       if let item = transport.player.currentItem {
         PlaybackTracks(item: item, canUseVLC: canUseVLC, switchToVLC: switchToVLC).id(item)
@@ -148,9 +151,9 @@ struct Cinema: View {
       .frame(height: transport.audioOnly ? (appleControls ? 48 : 0) : nil)
       if case .failed(let detail) = transport.phase {
         VStack(spacing: 10) {
-          Text("Lecture indisponible").font(.headline)
+          Text(tr("Lecture indisponible")).font(.headline)
           Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-          Button("Réessayer", action: transport.retry)
+          Button(tr("Réessayer"), action: transport.retry)
         }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity).background(ink)
       } else if transport.phase == .opening || transport.phase == .buffering {
         WaitingIndicator(opening: transport.phase == .opening, retry: transport.retry)

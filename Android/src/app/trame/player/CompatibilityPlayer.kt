@@ -24,6 +24,7 @@ internal class CompatibilityPlayer(
     private val choices: Bundle
 ) : MediaController.MediaPlayerControl {
     private val engine = LibVLC(context, arrayListOf("--quiet", "--no-video-title-show", "--no-metadata-network-access"))
+    private val pendingChoices = Bundle(choices)
     private val player = MediaPlayer(engine)
     private val surface = VLCVideoLayout(context)
     private var descriptor: AssetFileDescriptor? = null
@@ -75,7 +76,7 @@ internal class CompatibilityPlayer(
                 if (file.declaredLength < 0) Media(engine, file.fileDescriptor) else Media(engine, file)
             }
             "file", "http", "https" -> Media(engine, uri)
-            else -> throw IllegalArgumentException("Adresse média non prise en charge")
+            else -> throw IllegalArgumentException(tr("Adresse média non prise en charge"))
         }
         try {
             if (position > 0) media.addOption(":start-time=" + position / 1000.0)
@@ -89,18 +90,20 @@ internal class CompatibilityPlayer(
     fun tracks(anchor: View) {
         val menu = PopupMenu(anchor.context, anchor)
         for (audio in listOf(true, false)) {
-            val sub = menu.menu.addSubMenu(if (audio) "Audio" else "Sous-titres")
+            val sub = menu.menu.addSubMenu(if (audio) tr("Audio") else tr("Sous-titres"))
             val tracks = (if (audio) player.audioTracks else player.spuTracks).orEmpty()
-            if (tracks.isEmpty()) sub.add("Aucune piste disponible").isEnabled = false
+            if (tracks.isEmpty()) sub.add(tr("Aucune piste disponible")).isEnabled = false
             val selected = if (audio) player.audioTrack else player.spuTrack
             for (track in tracks) {
-                sub.add(if (track.id == -1) "Désactivé" else track.name).apply {
+                sub.add(if (track.id == -1) tr("Désactivé") else track.name).apply {
                     isCheckable = true
                     isChecked = selected == track.id
                     setOnMenuItemClickListener {
                         if (!closed) {
+                            val key = if (audio) "audio" else "subtitles"
+                            pendingChoices.remove(key)
                             val selected = if (audio) player.setAudioTrack(track.id) else player.setSpuTrack(track.id)
-                            if (selected) choices.putInt(if (audio) "audio" else "subtitles", track.id)
+                            if (selected) choices.putInt(key, track.id)
                         }
                         true
                     }
@@ -111,16 +114,15 @@ internal class CompatibilityPlayer(
     }
 
     private fun restoreTracks() {
-        if (choices.containsKey("audio")) {
-            val id = choices.getInt("audio")
-            if (player.audioTrack != id && player.audioTracks.orEmpty().any { it.id == id }) {
-                player.setAudioTrack(id)
-            }
-        }
-        if (choices.containsKey("subtitles")) {
-            val id = choices.getInt("subtitles")
-            if (player.spuTrack != id && player.spuTracks.orEmpty().any { it.id == id }) {
-                player.setSpuTrack(id)
+        for (key in listOf("audio", "subtitles")) {
+            if (!pendingChoices.containsKey(key)) continue
+            val id = pendingChoices.getInt(key)
+            val audio = key == "audio"
+            val tracks = if (audio) player.audioTracks else player.spuTracks
+            if (tracks.orEmpty().none { it.id == id }) continue
+            val current = if (audio) player.audioTrack else player.spuTrack
+            if (current == id || (if (audio) player.setAudioTrack(id) else player.setSpuTrack(id))) {
+                pendingChoices.remove(key)
             }
         }
     }

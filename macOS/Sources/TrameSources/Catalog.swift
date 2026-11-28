@@ -1,3 +1,4 @@
+import TrameMedia
 import CTrameCore
 import Foundation
 
@@ -16,6 +17,7 @@ public enum MediaKind: String, CaseIterable, Codable, Sendable {
 
 public struct Channel: Identifiable, Sendable {
   public let id: Int
+  public let facets: [String]?
   public let posterUrl: URL?
   public let kind: MediaKind
   public let opensEpisodes: Bool
@@ -29,6 +31,7 @@ public struct Catalog: Sendable, Decodable {
     let name: String
     let group: String
     let url: URL
+    let facets: [String]?
     let posterUrl: URL?
     let kind: MediaKind
     let opensEpisodes: Bool
@@ -51,7 +54,7 @@ public struct Catalog: Sendable, Decodable {
       let item = try items.decode(Item.self)
       result.append(
         Channel(
-          id: result.count, posterUrl: item.posterUrl, kind: item.kind,
+          id: result.count, facets: item.facets, posterUrl: item.posterUrl, kind: item.kind,
           opensEpisodes: item.opensEpisodes,
           name: item.name, group: item.group, url: item.url))
     }
@@ -76,32 +79,40 @@ public enum ImportError: LocalizedError, Equatable {
 
   public var errorDescription: String? {
     switch self {
-    case .invalidAddress: "Saisissez une adresse HTTP ou HTTPS valide."
-    case .invalidPlaylist: "Le fichier reçu ne ressemble pas à une liste M3U."
-    case .emptyPlaylist: "Cette source ne contient aucune chaîne lisible."
-    case .tooLarge: "La liste dépasse 2 Go. Importez une liste plus petite."
+    case .invalidAddress: tr("Saisissez une adresse HTTP ou HTTPS valide.")
+    case .invalidPlaylist: tr("Le fichier reçu ne ressemble pas à une liste M3U.")
+    case .emptyPlaylist: tr("Cette source ne contient aucune chaîne lisible.")
+    case .tooLarge: tr("La liste dépasse 2 Go. Importez une liste plus petite.")
     case .temporaryStorage:
-      "Impossible de lire le catalogue temporaire. Vérifiez l’espace disque disponible."
-    case .invalidResponse: "Réponse Xtream inattendue. Vérifiez le serveur et les identifiants."
+      tr("Impossible de lire le catalogue temporaire. Vérifiez l’espace disque disponible.")
+    case .invalidResponse: tr("Réponse Xtream inattendue. Vérifiez le serveur et les identifiants.")
     case .transport(.appTransportSecurityRequiresSecureConnection):
-      "macOS a bloqué la connexion HTTP à cette source ou à une adresse de redirection."
+      tr("macOS a bloqué la connexion HTTP à cette source ou à une adresse de redirection.")
     case .transport(.cannotFindHost), .transport(.dnsLookupFailed):
-      "Le nom du serveur est introuvable. Vérifiez son adresse."
+      tr("Le nom du serveur est introuvable. Vérifiez son adresse.")
     case .transport(.cannotConnectToHost):
-      "Connexion au serveur impossible. Vérifiez le port et la disponibilité du service."
-    case .transport(.timedOut): "Le serveur n’a pas répondu à temps. Réessayez plus tard."
-    case .transport(.notConnectedToInternet): "Le Mac est hors ligne. Vérifiez la connexion réseau."
+      tr("Connexion au serveur impossible. Vérifiez le port et la disponibilité du service.")
+    case .transport(.timedOut): tr("Le serveur n’a pas répondu à temps. Réessayez plus tard.")
+    case .transport(.notConnectedToInternet): tr("Le Mac est hors ligne. Vérifiez la connexion réseau.")
     case .transport(.secureConnectionFailed), .transport(.serverCertificateHasBadDate),
       .transport(.serverCertificateUntrusted), .transport(.serverCertificateHasUnknownRoot),
       .transport(.serverCertificateNotYetValid):
-      "La connexion sécurisée a échoué. Vérifiez l’adresse HTTPS et le certificat du serveur."
+      tr("La connexion sécurisée a échoué. Vérifiez l’adresse HTTPS et le certificat du serveur.")
     case .transport, .network:
-      "Impossible de joindre la source. Vérifiez l’adresse et la connexion."
+      tr("Impossible de joindre la source. Vérifiez l’adresse et la connexion.")
     case .httpStatus(let status) where status == 401 || status == 403:
-      "Le serveur a refusé l’accès (HTTP \(status)). Vérifiez les droits du compte ou de la source."
-    case .httpStatus(let status): "Le serveur a répondu avec le code HTTP \(status)."
+      tr("Le serveur a refusé l’accès (HTTP {0}). Vérifiez les droits du compte ou de la source.", String(status))
+    case .httpStatus(let status): tr("Le serveur a répondu avec le code HTTP {0}.", String(status))
     }
   }
+}
+
+public func advertisedFormats(_ label: String) -> [String] {
+  (try? decodeCoreResponse(trame_catalog_formats(label))) ?? []
+}
+
+public func organizedXtreamGroup(_ label: String) -> String {
+  (try? decodeCoreResponse(trame_catalog_group(label))) ?? label
 }
 
 public enum PlaylistParser {

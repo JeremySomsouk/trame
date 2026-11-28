@@ -20,7 +20,7 @@ let package = Package(
     .binaryTarget(name: "VLCKit", path: ".build/vlc/macos-3.7.3/VLCKit.xcframework"),
     .systemLibrary(name: "CTrameCore", path: "Core/include"),
     .target(
-      name: "TrameSources", dependencies: ["CTrameCore"], path: "macOS/Sources/TrameSources",
+      name: "TrameSources", dependencies: ["CTrameCore", "TrameMedia"], path: "macOS/Sources/TrameSources",
       linkerSettings: [.unsafeFlags([rustLibrary + "/libtrame_core.a"])]),
     .target(
       name: "TrameMedia", path: "Shared", exclude: ["Licenses"], resources: [.process("Resources")]),

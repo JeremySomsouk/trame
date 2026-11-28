@@ -13,6 +13,7 @@ struct Film: Identifiable, Codable, Hashable, Sendable {
   var opensEpisodes: Bool?
   var kind: MediaKind?
   var posterURL: URL?
+  var facets: [String]?
   var id: URL { url }
 
   var symbol: String {

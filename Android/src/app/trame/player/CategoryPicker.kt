@@ -31,7 +31,7 @@ internal class CategoryIndex(groups: List<String>) {
             for (part in path.split(" › ")) {
                 if (part.isEmpty()) continue
                 val node = if (parent.isEmpty()) part else "$parent › $part"
-                if (children.getOrPut(parent) { linkedSetOf() }.add(node)) searchKeys[node] = searchable(node)
+                if (children.getOrPut(parent) { linkedSetOf() }.add(node)) searchKeys[node] = searchable(node + " " + InterfaceLanguage.path(node))
                 parent = node
             }
         }
@@ -47,17 +47,19 @@ internal fun Context.showCategoryPicker(index: CategoryIndex, selected: String, 
     val body = column().apply { isFocusableInTouchMode = true }
     val search = SearchView(this).apply {
         setIconifiedByDefault(false)
-        queryHint = "Rechercher une catégorie…"
+        queryHint = tr("Rechercher une catégorie…")
     }
     body.addView(search)
     val list = ListView(this)
-    val empty = label("Aucune catégorie trouvée", 14f, muted).apply { gravity = Gravity.CENTER }
+    val empty = label(tr("Aucune catégorie trouvée"), 14f, muted).apply { gravity = Gravity.CENTER }
     val results = FrameLayout(this).apply { addView(list); addView(empty) }
     list.emptyView = empty
     body.addView(results, LinearLayout.LayoutParams(-1, dp(320), 1f))
-    val dialog = AlertDialog.Builder(this).setTitle("Catégories").setView(body)
-        .setNeutralButton("Retour", null).setNegativeButton("Fermer", null).create()
-    var parent = ""
+    val dialog = AlertDialog.Builder(this).setTitle(tr("Catégories")).setView(body)
+        .setPositiveButton(tr("Agrandir"), null)
+        .setNeutralButton(tr("Retour"), null).setNegativeButton(tr("Fermer"), null).create()
+    var expanded = false
+    var parent = selected.takeIf { it in index.children } ?: selected.substringBeforeLast(" › ", "")
     var term = ""
     fun choose(path: String) {
         dialog.dismiss()
@@ -66,17 +68,17 @@ internal fun Context.showCategoryPicker(index: CategoryIndex, selected: String, 
     fun render() {
         val browsing = term.isEmpty()
         val paths = if (browsing) listOf(parent) + index.children[parent].orEmpty() else index.matches(term)
-        dialog.setTitle(if (browsing && parent.isNotEmpty()) parent else "Catégories")
+        dialog.setTitle(if (browsing && parent.isNotEmpty()) InterfaceLanguage.path(parent) else tr("Catégories"))
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).visibility = if (browsing && parent.isNotEmpty()) View.VISIBLE else View.GONE
         list.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, paths) {
             override fun getView(position: Int, convertView: View?, container: ViewGroup): View {
                 val row = super.getView(position, convertView, container) as TextView
                 val path = paths[position]
                 row.text = when {
-                    !browsing -> path
-                    position == 0 -> if (parent.isEmpty()) "Toutes les catégories" else "Tous les titres de cette catégorie"
-                    path in index.children -> path.substringAfterLast(" › ") + "  ›"
-                    else -> path.substringAfterLast(" › ")
+                    !browsing -> InterfaceLanguage.path(path)
+                    position == 0 -> if (parent.isEmpty()) tr("Toutes les catégories") else tr("Tous les titres de cette catégorie")
+                    path in index.children -> tr(path.substringAfterLast(" › ")) + "  ›"
+                    else -> tr(path.substringAfterLast(" › "))
                 }
                 row.isSelected = path == selected
                 row.setTextColor(if (row.isSelected) coral else paper)
@@ -89,13 +91,30 @@ internal fun Context.showCategoryPicker(index: CategoryIndex, selected: String, 
     }
     list.setOnItemClickListener { _, _, position, _ ->
         val path = list.getItemAtPosition(position) as String
-        if (term.isEmpty() && position > 0 && path in index.children) {
+        if ((term.isEmpty() && position > 0 || expanded && term.isNotEmpty()) && path in index.children) {
             parent = path
+            if (term.isNotEmpty()) search.setQuery("", false)
             render()
         } else choose(path)
     }
     dialog.show()
     dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        expanded = true
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        results.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        body.layoutParams = body.layoutParams.apply { height = ViewGroup.LayoutParams.MATCH_PARENT }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).visibility = View.GONE
+    }
+    dialog.setOnKeyListener { _, code, event ->
+        if (expanded && code == android.view.KeyEvent.KEYCODE_BACK && (term.isNotEmpty() || parent.isNotEmpty())) {
+            if (event.action == android.view.KeyEvent.ACTION_UP) {
+                if (term.isNotEmpty()) search.setQuery("", false)
+                else { parent = parent.substringBeforeLast(" › ", ""); render() }
+            }
+            true
+        } else false
+    }
     dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
         parent = parent.substringBeforeLast(" › ", "")
         render()

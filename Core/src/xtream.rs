@@ -213,7 +213,7 @@ impl Server {
                 next = ancestor.as_ref();
             }
             names.reverse();
-            groups.insert(id, names.join(" › "));
+            groups.insert(id, crate::catalog_groups::organize(&names.join(" › ")));
         }
         let mut seen = HashSet::new();
         let count = visit_rows(streams, |program: Program| {
@@ -248,7 +248,61 @@ impl Server {
                 .and_then(|id| groups.get(&id.key()))
                 .cloned()
                 .unwrap_or_default();
+            let mut facets = crate::catalog_groups::formats(&group);
+            for id in program.category_ids.unwrap_or_default() {
+                if let Some(path) = groups.get(&id.key())
+                    && !path.is_empty()
+                    && path != &group
+                    && !facets.contains(path)
+                {
+                    facets.push(path.clone());
+                }
+            }
+            for (label, field) in [
+                ("Genres", program.genre),
+                ("Réalisation", program.director),
+                ("Distribution", program.cast),
+                ("Pays", program.country),
+            ] {
+                for value in field
+                    .as_deref()
+                    .unwrap_or("")
+                    .split([',', ';', '|'])
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !matches!(*s, "0" | "N/A" | "null" | "-"))
+                    .take(32)
+                {
+                    let path = format!("{label} › {value}");
+                    if !facets.contains(&path) {
+                        facets.push(path);
+                    }
+                }
+            }
             let name = program.name.as_deref().unwrap_or("").trim();
+            let year = program.year.map(Id::key);
+            let year = year
+                .as_deref()
+                .into_iter()
+                .chain(program.release_date.as_deref())
+                .filter_map(|s| s.trim().get(..4)?.parse::<u16>().ok())
+                .find(|y| (1880..=2100).contains(y))
+                .or_else(|| {
+                    if kind == MediaKind::Live {
+                        return None;
+                    }
+                    name.split('(')
+                        .skip(1)
+                        .filter_map(|s| {
+                            s.get(..4)
+                                .filter(|_| s.as_bytes().get(4) == Some(&b')'))?
+                                .parse::<u16>()
+                                .ok()
+                        })
+                        .find(|y| (1880..=2100).contains(y))
+                });
+            if let Some(y) = year {
+                facets.push(format!("Années › {} › {y}", y / 10 * 10));
+            }
             emit(MediaItem {
                 name: if name.is_empty() {
                     format!("Chaîne {id}")
@@ -256,6 +310,7 @@ impl Server {
                     name.to_owned()
                 },
                 group,
+                facets,
                 kind,
                 url,
                 opens_episodes: kind == MediaKind::Series,
@@ -439,6 +494,21 @@ where
 #[derive(Deserialize)]
 struct Program {
     #[serde(default, deserialize_with = "optional_field")]
+    genre: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    cast: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    director: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    country: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    year: Option<Id>,
+    #[serde(default, deserialize_with = "optional_field")]
+    release_date: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    category_ids: Option<Vec<Id>>,
+
+    #[serde(default, deserialize_with = "optional_field")]
     cover: Option<String>,
     #[serde(default, deserialize_with = "optional_field")]
     cover_big: Option<String>,
@@ -527,6 +597,27 @@ pub struct Episode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imports_secondary_categories_people_genres_and_title_year() {
+        let server = Server::new("https://example.test", "user", "pass").unwrap();
+        let result = server.catalog(MediaKind::Movies,
+            br#"[{"stream_id":1,"name":"FR - Film (2025)","category_id":"1","category_ids":[1,2],"genre":"Action, Aventure","director":"A","cast":"B, C"}]"#,
+            br#"[{"category_id":1,"category_name":"FR - ACTION"},{"category_id":2,"category_name":"Festival"}]"#).unwrap();
+        assert_eq!(result.items[0].group, "France › Genres › FR - ACTION");
+        assert_eq!(
+            result.items[0].facets,
+            [
+                "Festival",
+                "Genres › Action",
+                "Genres › Aventure",
+                "Réalisation › A",
+                "Distribution › B",
+                "Distribution › C",
+                "Années › 2020 › 2025"
+            ]
+        );
+    }
 
     #[test]
     fn percent_encodes_credentials_for_query_and_playback_path() {

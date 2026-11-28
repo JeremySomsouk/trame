@@ -1,3 +1,4 @@
+import TrameMedia
 import SwiftUI
 
 struct HomePage: View {
@@ -11,17 +12,17 @@ struct HomePage: View {
       if let selection {
         if let recent = selection.recent.first {
           feed(
-            hero: recent, heading: "Dernière lecture", recent: selection.recent.dropFirst(),
+            hero: recent, heading: tr("Dernière lecture"), recent: selection.recent.dropFirst(),
             recommendations: selection.recommendations[...], demosOnly: selection.demosOnly)
         } else if let first = selection.recommendations.first {
           feed(
-            hero: first, heading: selection.demosOnly ? "Éditions Trame" : "À découvrir",
+            hero: first, heading: selection.demosOnly ? tr("Éditions Trame") : tr("À découvrir"),
             recent: [], recommendations: selection.recommendations.dropFirst(),
             demosOnly: selection.demosOnly)
         } else {
           ContentUnavailableView(
-            "Aucun titre", systemImage: "rectangle.stack",
-            description: Text("Ajoutez une source pour découvrir son catalogue."))
+            tr("Aucun titre"), systemImage: "rectangle.stack",
+            description: Text(tr("Ajoutez une source pour découvrir son catalogue.")))
         }
       } else {
         ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -49,7 +50,7 @@ struct HomePage: View {
                 play(film)
               } label: {
                 Label(
-                  film.opensEpisodes == true ? "Voir les épisodes" : "Regarder",
+                  film.opensEpisodes == true ? tr("Voir les épisodes") : tr("Regarder"),
                   systemImage: film.opensEpisodes == true ? "list.bullet" : "play.fill"
                 )
                 .font(.headline).foregroundStyle(.black)
@@ -65,9 +66,9 @@ struct HomePage: View {
             .frame(maxWidth: 325, maxHeight: 204, alignment: .trailing)
         }.padding(24).background(panel, in: RoundedRectangle(cornerRadius: 9))
 
-        if !recent.isEmpty { shelf("Autres lectures récentes", films: recent) }
+        if !recent.isEmpty { shelf(tr("Autres lectures récentes"), films: recent) }
         if !recommendations.isEmpty {
-          shelf(demosOnly ? "Les études de mouvement" : "Recommandations", films: recommendations)
+          shelf(demosOnly ? tr("Les études de mouvement") : tr("Recommandations"), films: recommendations)
         }
       }.padding(32)
     }
@@ -92,7 +93,7 @@ struct HomePage: View {
               .frame(width: portrait(film) ? 108 : 208, alignment: .leading)
               .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(
-              (film.opensEpisodes == true ? "Voir les épisodes de " : "Lire ") + film.title)
+              film.opensEpisodes == true ? tr("Épisodes de {0}", film.title) : tr("Lire") + " " + film.title)
           }
         }.padding(.bottom, 5)
       }
@@ -104,7 +105,7 @@ struct HomePage: View {
   }
 
   private func detail(_ film: Film) -> String {
-    if film.artwork != nil { return "Film court · 10 s" }
-    return film.group.isEmpty ? film.source : film.group + " · " + film.source
+    if film.artwork != nil { return tr("Film court · 10 s") }
+    return film.group.isEmpty ? InterfaceLanguage.sourceName(film.source) : InterfaceLanguage.path(film.group) + " · " + InterfaceLanguage.sourceName(film.source)
   }
 }

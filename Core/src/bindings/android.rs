@@ -63,6 +63,30 @@ fn reader(fd: jint) -> Result<std::io::BufReader<std::fs::File>> {
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_app_trame_player_NativeCore_catalogFormats(
+    mut env: JNIEnv,
+    _: JObject,
+    label: JString,
+) -> jstring {
+    call(&mut env, |env| {
+        let path = crate::catalog_groups::formats(&text(env, &label)?).join("\n");
+        Ok(env.new_string(path)?.into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_trame_player_NativeCore_catalogGroup(
+    mut env: JNIEnv,
+    _: JObject,
+    label: JString,
+) -> jstring {
+    call(&mut env, |env| {
+        let path = crate::catalog_groups::organize(&text(env, &label)?);
+        Ok(env.new_string(path)?.into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_app_trame_player_NativeCore_login(
     mut env: JNIEnv,
     _: JObject,
@@ -126,6 +150,7 @@ fn deliver(
         let url = env.new_string(item.url.as_str())?;
         let name = env.new_string(item.name)?;
         let group = env.new_string(item.group)?;
+        let facets = env.new_string(item.facets.join("\n"))?;
         let poster = match item.poster_url {
             Some(url) => JObject::from(env.new_string(url.as_str())?),
             None => JObject::null(),
@@ -133,7 +158,7 @@ fn deliver(
         env.call_method(
             sink,
             "item",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZLjava/lang/String;)V",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZLjava/lang/String;Ljava/lang/String;)V",
             &[
                 (&url).into(),
                 (&name).into(),
@@ -141,6 +166,7 @@ fn deliver(
                 JValue::Int(category(item.kind)),
                 JValue::Bool(item.opens_episodes.into()),
                 (&poster).into(),
+                (&facets).into(),
             ],
         )?;
         Ok(())

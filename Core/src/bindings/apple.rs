@@ -35,6 +35,16 @@ fn response<T: Serialize>(operation: impl FnOnce() -> Result<T, Error>) -> *mut 
 }
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn trame_catalog_formats(label: *const c_char) -> *mut c_char {
+    response(|| unsafe { Ok(crate::catalog_groups::formats(string(label)?)) })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn trame_catalog_group(label: *const c_char) -> *mut c_char {
+    response(|| unsafe { Ok(crate::catalog_groups::organize(string(label)?)) })
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn trame_media_kind(address: *const c_char) -> u8 {
     let Some(url) = (unsafe { string(address) })
         .ok()

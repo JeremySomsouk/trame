@@ -1,3 +1,4 @@
+import TrameMedia
 import AVFoundation
 import Combine
 
@@ -219,12 +220,12 @@ final class Transport: ObservableObject {
     player.pause()
     if playing { playing = false }
     if error?.domain == NSURLErrorDomain {
-      phase = .failed("Vérifiez la connexion et la disponibilité de la source.")
+      phase = .failed(tr("Vérifiez la connexion et la disponibilité de la source."))
     } else if url?.isFileURL == true {
       phase = .failed(
-        "Vérifiez que le fichier est accessible et que son format est pris en charge.")
+        tr("Vérifiez que le fichier est accessible et que son format est pris en charge."))
     } else {
-      phase = .failed("Vérifiez la disponibilité du flux et son format.")
+      phase = .failed(tr("Vérifiez la disponibilité du flux et son format."))
     }
   }
 

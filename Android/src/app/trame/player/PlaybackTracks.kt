@@ -65,21 +65,21 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
             val tracks = current.trackInfo
             val menu = PopupMenu(context, anchor)
             for (audio in listOf(true, false)) {
-                val submenu = menu.menu.addSubMenu(if (audio) "Audio" else "Sous-titres")
+                val submenu = menu.menu.addSubMenu(if (audio) tr("Audio") else tr("Sous-titres"))
                 val indices = tracks.indices.filter {
                     if (audio) tracks[it].trackType == TrackInfo.MEDIA_TRACK_TYPE_AUDIO else isSubtitle(tracks[it].trackType)
                 }
                 if (indices.isEmpty()) {
-                    submenu.add(if (audio) "Aucune piste audio détectée" else "Aucune piste de sous-titres détectée").isEnabled = false
+                    submenu.add(if (audio) tr("Aucune piste audio détectée") else tr("Aucune piste de sous-titres détectée")).isEnabled = false
                     continue
                 }
                 val names = indices.map { i ->
                     val lang = tracks[i].language
-                    if (lang.isNullOrBlank() || lang == "und") "" else Locale.forLanguageTag(lang).getDisplayLanguage(Locale.FRENCH)
+                    if (lang.isNullOrBlank() || lang == "und") "" else Locale.forLanguageTag(lang).getDisplayLanguage(InterfaceLanguage.locale)
                 }
                 val selected = indices.filter { current.getSelectedTrack(tracks[it].trackType) == it }
                 if (!audio) {
-                    submenu.add("Désactivés").apply {
+                    submenu.add(tr("Désactivés")).apply {
                         isCheckable = true
                         isChecked = selected.isEmpty()
                         setOnMenuItemClickListener { applyChoice(current) { disableSubtitles(current); subtitleChoice = "off" } }
@@ -89,9 +89,9 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
                     val info = tracks[index]
                     val name = names[pos]
                     val label = when {
-                        name.isBlank() -> "Piste ${pos + 1}"
+                        name.isBlank() -> tr("Piste") + " ${pos + 1}"
                         names.count { it == name } > 1 -> "$name · ${pos + 1}"
-                        else -> name.replaceFirstChar { it.titlecase(Locale.FRENCH) }
+                        else -> name.replaceFirstChar { it.titlecase(InterfaceLanguage.locale) }
                     }
                     submenu.add(label).apply {
                         isCheckable = true
@@ -118,6 +118,6 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
     }
 
     private fun unavailable() {
-        Toast.makeText(context, "Cette piste n’est pas disponible dans le lecteur.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, tr("Cette piste n’est pas disponible dans le lecteur."), Toast.LENGTH_SHORT).show()
     }
 }

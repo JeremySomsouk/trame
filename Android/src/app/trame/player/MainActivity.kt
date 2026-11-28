@@ -30,6 +30,8 @@ import android.widget.*
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
+    override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(InterfaceLanguage.context(base))
+
     private val db by lazy { Library.open(this) }
     private val posters = Posters()
     private val posterRecovery = Executors.newSingleThreadExecutor()
@@ -88,10 +90,10 @@ class MainActivity : Activity() {
             letterSpacing = -0.055f
             setPadding(dp(8), 0, 0, 0)
         }, weight())
-        sourceButton = action("+ Source") { sourceMenu() }.apply { setTextColor(coral) }
+        sourceButton = action(tr("+ Source")) { sourceMenu() }.apply { setTextColor(coral) }
         header.addView(sourceButton)
         root.addView(header)
-        loadingSignal = LoadingSignal(this, "Import en cours…").apply {
+        loadingSignal = LoadingSignal(this, tr("Import en cours…")).apply {
             pad(16, 6)
             visibility = View.GONE
         }
@@ -186,21 +188,21 @@ class MainActivity : Activity() {
         heading = label("", 27f, bold = true)
         header.addView(heading)
         selector = row().apply { setPadding(0, dp(8), 0, 0) }
-        playlist = action("Toutes les sources") { chooseSource() }.apply {
+        playlist = action(tr("Toutes les sources")) { chooseSource() }.apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
             setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_chevron, 0)
         }
         selector.addView(playlist, weight())
-        sync = iconButton(R.drawable.ic_refresh, "Actualiser la playlist") { selected?.let(::syncSource) }
+        sync = iconButton(R.drawable.ic_refresh, tr("Actualiser la playlist")) { selected?.let(::syncSource) }
         selector.addView(sync, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
         header.addView(selector)
         val searchBar = row().apply { background = shape(panel, 6) }
         val glass = ImageView(this).apply { setImageResource(R.drawable.ic_search); setColorFilter(muted); pad(8, 0) }
         searchBar.addView(glass, dp(36), dp(48))
         search = EditText(this).apply {
-            hint = "Rechercher…"
+            hint = tr("Rechercher…")
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
@@ -227,7 +229,7 @@ class MainActivity : Activity() {
             }.apply { pad(2, 0); categoryRow.addView(this, weight()) }
         }
         header.addView(categoryRow, header.indexOfChild(searchBar), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        groupButton = action("Catégories") { chooseGroup() }.apply {
+        groupButton = action(tr("Catégories")) { chooseGroup() }.apply {
             setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_filter, 0, R.drawable.ic_chevron, 0)
             compoundDrawablePadding = dp(8)
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -235,16 +237,16 @@ class MainActivity : Activity() {
             ellipsize = TextUtils.TruncateAt.END
         }
         header.addView(groupButton, -1, -2)
-        clearHistory = action("Effacer tout l’historique") { mutate { db.clearHistory() } }.apply { setTextColor(coral) }
+        clearHistory = action(tr("Effacer tout l’historique")) { mutate { db.clearHistory() } }.apply { setTextColor(coral) }
         header.addView(clearHistory, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
         val info = row()
         resultCount = label("", 13f, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         info.addView(resultCount)
         info.addView(View(this), weight())
         val posterSwitch = Switch(this).apply {
-            text = "Affiches"
+            text = tr("Affiches")
             textSize = 13f
-            contentDescription = "Charger les affiches"
+            contentDescription = tr("Charger les affiches")
             minHeight = dp(48)
             switchPadding = dp(6)
             isChecked = loadPosters
@@ -312,15 +314,15 @@ class MainActivity : Activity() {
         val library = page == Page.LIBRARY
         selector.visibility = if (library && !typing && sources.isNotEmpty()) View.VISIBLE else View.GONE
         groupButton.visibility = if (library && !typing) View.VISIBLE else View.GONE
-        groupButton.text = group.ifEmpty { "Catégories" }
+        groupButton.text = InterfaceLanguage.path(group).ifEmpty { tr("Catégories") }
         clearHistory.visibility = if (page == Page.RECENT && !typing) View.VISIBLE else View.GONE
-        playlist.text = selected?.name ?: "Toutes les sources"
+        playlist.text = selected?.let { InterfaceLanguage.sourceName(it.name) } ?: tr("Toutes les sources")
         sync.visibility = if (library && selected?.refreshable == true) View.VISIBLE else View.GONE
         sync.isEnabled = !busy
         sync.alpha = if (busy) 0.5f else 1f
         val updating = syncing != null && syncing == sourceId
-        if (updating) playlist.text = "Actualisation…"
-        sync.contentDescription = if (updating) "Actualisation en cours" else "Actualiser ${playlist.text}"
+        if (updating) playlist.text = tr("Actualisation…")
+        sync.contentDescription = if (updating) tr("Actualisation en cours") else tr("Actualiser") + " " + playlist.text
         sync.tooltipText = sync.contentDescription
         categoryRow.visibility = if (library && !typing) View.VISIBLE else View.GONE
         categories.forEachIndexed { i, tab ->
@@ -334,12 +336,12 @@ class MainActivity : Activity() {
 
     private fun chooseSource() {
         val choices = sources
-        val options = listOf("Toutes les sources") + choices.map { it.name }
-        AlertDialog.Builder(this).setTitle("Source").setSingleChoiceItems(options.toTypedArray(),
+        val options = listOf(tr("Toutes les sources")) + choices.map { InterfaceLanguage.sourceName(it.name) }
+        AlertDialog.Builder(this).setTitle(tr("Source")).setSingleChoiceItems(options.toTypedArray(),
             choices.indexOfFirst { it.id == sourceId } + 1) { dialog, i ->
             dialog.dismiss()
             openLibrary(choices.getOrNull(i - 1)?.id)
-        }.setNegativeButton("Annuler", null).show()
+        }.setNegativeButton(tr("Annuler"), null).show()
     }
 
     private fun selectGroup(path: String) {
@@ -356,7 +358,7 @@ class MainActivity : Activity() {
             val index = runCatching { CategoryIndex(db.groups(id, type)) }.getOrNull()
             runOnUiThread {
                 if (!available || page != Page.LIBRARY || id != sourceId || type != category) return@runOnUiThread
-                if (index == null) showError("Impossible de lire les catégories.")
+                if (index == null) showError(tr("Impossible de lire les catégories."))
                 else showCategoryPicker(index, group, ::selectGroup)
             }
         }
@@ -434,12 +436,12 @@ class MainActivity : Activity() {
                 if (!available || token != generation) { cursor?.close(); return@runOnUiThread }
                 val count = cursor?.count ?: 0
                 resultCount.text = when {
-                    cursor == null -> "Impossible de lire la bibliothèque."
-                    count > 0 -> "$count " + if (count == 1) "titre" else "titres"
-                    term.isNotBlank() || genre.isNotEmpty() || type != Category.ALL -> "Aucun résultat"
-                    section == Page.FAVORITES -> "Aucun favori"
-                    section == Page.RECENT -> "Aucune lecture récente"
-                    else -> "Aucun titre"
+                    cursor == null -> tr("Impossible de lire la bibliothèque.")
+                    count > 0 -> "$count " + if (count == 1) tr("titre") else tr("titres")
+                    term.isNotBlank() || genre.isNotEmpty() || type != Category.ALL -> tr("Aucun résultat")
+                    section == Page.FAVORITES -> tr("Aucun favori")
+                    section == Page.RECENT -> tr("Aucune lecture récente")
+                    else -> tr("Aucun titre")
                 }
                 films.changeCursor(cursor)
             }
@@ -450,7 +452,7 @@ class MainActivity : Activity() {
         val poster = ImageView(context)
         val title = context.label("", 16f, bold = true)
         val subtitle = context.label("", 13f, muted)
-        val heart = iconButton(R.drawable.ic_heart, "Favori") {}
+        val heart = iconButton(R.drawable.ic_heart, tr("Favori")) {}
         init {
             gravity = Gravity.CENTER_VERTICAL
             pad(16, 6)
@@ -503,19 +505,19 @@ class MainActivity : Activity() {
 
     private fun chooseEpisode(uri: Uri, title: String) {
         val loading = AlertDialog.Builder(this).setTitle(title)
-            .setView(LoadingSignal(this, "Chargement des épisodes…").apply { pad(24, 14) })
-            .setNegativeButton("Fermer", null).show()
+            .setView(LoadingSignal(this, tr("Chargement des épisodes…")).apply { pad(24, 14) })
+            .setNegativeButton(tr("Fermer"), null).show()
         reads.execute {
             val result = runCatching { Catalog.episodes(applicationContext, uri) }
             runOnUiThread {
                 if (!available || !loading.isShowing) return@runOnUiThread
                 loading.dismiss()
-                val dialog = AlertDialog.Builder(this).setTitle(title).setNegativeButton("Fermer", null)
+                val dialog = AlertDialog.Builder(this).setTitle(title).setNegativeButton(tr("Fermer"), null)
                 val episodes = result.getOrNull()
                 if (episodes == null) dialog.setMessage((result.exceptionOrNull() as? SourceError)?.message
-                    ?: "Impossible de charger les épisodes.")
-                else if (episodes.isEmpty()) dialog.setMessage("Aucun épisode disponible.")
-                else dialog.setItems(episodes.map { if (it.season > 0) "Saison ${it.season} · ${it.title}" else it.title }
+                    ?: tr("Impossible de charger les épisodes."))
+                else if (episodes.isEmpty()) dialog.setMessage(tr("Aucun épisode disponible."))
+                else dialog.setItems(episodes.map { if (it.season > 0) tr("Saison") + " ${it.season} · ${it.title}" else it.title }
                     .toTypedArray()) { _, index ->
                     val episode = episodes[index]
                     play(episode.url, episode.title, uri.toString(), xtream = true, source = title)
@@ -529,7 +531,7 @@ class MainActivity : Activity() {
         if (busy) return
         syncing = source.id
         mutate(true, done = {
-            Toast.makeText(this, "« ${source.name} » actualisée", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("« {0} » actualisée", source.name), Toast.LENGTH_SHORT).show()
         }) { db.load(source) }
     }
 
@@ -538,18 +540,18 @@ class MainActivity : Activity() {
         val failures = mutableListOf<String>()
         mutate(true, done = {
             openLibrary(imported.singleOrNull())
-            if (failures.isNotEmpty()) showError("Certaines rubriques n’ont pas pu être importées.\n" + failures.joinToString("\n"))
+            if (failures.isNotEmpty()) showError(tr("Certaines rubriques n’ont pas pu être importées.") + "\n" + failures.joinToString("\n"))
         }) {
             val pending = resolve()
             for ((index, source) in pending.withIndex()) {
                 runOnUiThread {
                     if (available) loadingSignal.message = if (pending.size > 1)
-                        "${source.name} · ${index + 1} sur ${pending.size}" else "Import en cours…"
+                        "${source.name} · ${index + 1} ${tr("sur")} ${pending.size}" else tr("Import en cours…")
                 }
                 try {
                     imported.add(db.load(source))
                 } catch (e: Exception) {
-                    val detail = (e as? SourceError)?.message ?: "Vérifiez le fichier, la connexion et l’espace disponible."
+                    val detail = (e as? SourceError)?.message ?: tr("Vérifiez le fichier, la connexion et l’espace disponible.")
                     failures.add(if (pending.size > 1) "${source.name} — $detail" else detail)
                 }
             }
@@ -562,13 +564,13 @@ class MainActivity : Activity() {
             if (busy) return
             busy = true
             sourceButton.isEnabled = false
-            loadingSignal.message = if (syncing == null) "Mise à jour…" else "Actualisation…"
+            loadingSignal.message = if (syncing == null) tr("Mise à jour…") else tr("Actualisation…")
             loadingSignal.visibility = View.VISIBLE
             showPage()
         }
         Library.writes.execute {
             val error = try { action(); null } catch (e: SourceError) { e.message }
-            catch (_: Exception) { "Vérifiez le fichier, la connexion ou les identifiants." }
+            catch (_: Exception) { tr("Vérifiez le fichier, la connexion ou les identifiants.") }
             runOnUiThread {
                 if (!available) return@runOnUiThread
                 if (sourceChange) {
@@ -578,9 +580,9 @@ class MainActivity : Activity() {
                     sourceButton.isEnabled = true
                     loadingSignal.visibility = View.GONE
                     if (error != null && wasSyncing) {
-                        AlertDialog.Builder(this).setTitle("Actualisation impossible")
-                            .setMessage("$error\nLe dernier catalogue a été conservé.")
-                            .setPositiveButton("Fermer", null).show()
+                        AlertDialog.Builder(this).setTitle(tr("Actualisation impossible"))
+                            .setMessage(error + "\n" + tr("Le dernier catalogue a été conservé."))
+                            .setPositiveButton(tr("Fermer"), null).show()
                     } else if (error != null) showError(error)
                     if (error == null) done()
                     reloadSources()
@@ -593,13 +595,13 @@ class MainActivity : Activity() {
     }
 
     private fun showError(message: String) {
-        AlertDialog.Builder(this).setMessage(message).setPositiveButton("Fermer", null).show()
+        AlertDialog.Builder(this).setMessage(message).setPositiveButton(tr("Fermer"), null).show()
     }
 
     private fun sourceMenu() {
-        val choices = arrayOf("Vidéo ou audio · fichier", "Vidéo ou audio · adresse", "Playlist M3U · fichier",
-            "Playlist M3U · adresse", "Compte Xtream", "Gérer les sources")
-        AlertDialog.Builder(this).setTitle("Sources").setItems(choices) { _, which ->
+        val choices = arrayOf(tr("Vidéo ou audio · fichier"), tr("Vidéo ou audio · adresse"), tr("Playlist M3U · fichier"),
+            tr("Playlist M3U · adresse"), tr("Compte Xtream"), tr("Gérer les sources"), tr("Langue"))
+        AlertDialog.Builder(this).setTitle(tr("Sources")).setItems(choices) { _, which ->
             when (which) {
                 0, 2 -> {
                     val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
@@ -610,6 +612,16 @@ class MainActivity : Activity() {
                 3 -> address("playlist")
                 4 -> address("xtream")
                 5 -> manage()
+                6 -> {
+                    val languages = InterfaceLanguage.options
+                    AlertDialog.Builder(this).setTitle(tr("Langue")).setSingleChoiceItems(
+                        languages.values.toTypedArray(), languages.keys.indexOf(InterfaceLanguage.tag)
+                    ) { dialog, index ->
+                        dialog.dismiss()
+                        InterfaceLanguage.choose(this, languages.keys.elementAt(index))
+                        recreate()
+                    }.show()
+                }
             }
         }.show()
     }
@@ -623,30 +635,30 @@ class MainActivity : Activity() {
             form.addView(this)
         }
         val url = field("https://…", InputType.TYPE_TEXT_VARIATION_URI)
-        val playlistName = if (kind == "playlist") field("Nom de la playlist (facultatif)", InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) else null
-        val user = if (kind == "xtream") field("Identifiant", InputType.TYPE_TEXT_VARIATION_NORMAL) else null
-        val pass = if (kind == "xtream") field("Mot de passe", InputType.TYPE_TEXT_VARIATION_PASSWORD) else null
+        val playlistName = if (kind == "playlist") field(tr("Nom de la playlist (facultatif)"), InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) else null
+        val user = if (kind == "xtream") field(tr("Identifiant"), InputType.TYPE_TEXT_VARIATION_NORMAL) else null
+        val pass = if (kind == "xtream") field(tr("Mot de passe"), InputType.TYPE_TEXT_VARIATION_PASSWORD) else null
         val sections = listOf("live", "movies", "series")
         val labels = listOf("Direct", "Films", "Séries")
         val picker = if (kind == "xtream") Spinner(this).also {
-            it.contentDescription = "Catalogue"
-            it.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("Tout le catalogue") + labels)
+            it.contentDescription = tr("Catalogue")
+            it.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf(tr("Tout le catalogue")) + labels.map { tr(it) })
             form.addView(it)
         } else null
         form.addView(TextView(this).apply {
-            text = "Les adresses et identifiants sont conservés dans la bibliothèque de cet appareil. En HTTP, ils circulent en clair."
+            text = tr("Les adresses et identifiants sont conservés dans la bibliothèque de cet appareil. En HTTP, ils circulent en clair.")
             setTextColor(muted)
             setPadding(0, dp(8), 0, 0)
         })
         val dialog = AlertDialog.Builder(this).setTitle(when (kind) {
-            "xtream" -> "Serveur Xtream"; "playlist" -> "Adresse de la playlist"; else -> "Adresse du média"
-        }).setView(ScrollView(this).apply { addView(form) }).setNegativeButton("Annuler", null).setPositiveButton("Ajouter", null).create()
+            "xtream" -> tr("Serveur Xtream"); "playlist" -> tr("Adresse de la playlist"); else -> tr("Adresse du média")
+        }).setView(ScrollView(this).apply { addView(form) }).setNegativeButton(tr("Annuler"), null).setPositiveButton(tr("Ajouter"), null).create()
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val base = Uri.parse(url.text.toString().trim())
-            if (!Catalog.web(base)) { url.error = "Adresse HTTP ou HTTPS requise"; return@setOnClickListener }
-            if (user != null && user.text.isBlank()) { user.error = "Identifiant requis"; return@setOnClickListener }
-            if (pass != null && pass.text.isEmpty()) { pass.error = "Mot de passe requis"; return@setOnClickListener }
+            if (!Catalog.web(base)) { url.error = tr("Adresse HTTP ou HTTPS requise"); return@setOnClickListener }
+            if (user != null && user.text.isBlank()) { user.error = tr("Identifiant requis"); return@setOnClickListener }
+            if (pass != null && pass.text.isEmpty()) { pass.error = tr("Mot de passe requis"); return@setOnClickListener }
             val pending = if (user != null && pass != null && picker != null) try {
                 val selection = picker.selectedItemPosition
                 val indices = if (selection == 0) sections.indices else (selection - 1)..(selection - 1)
@@ -675,7 +687,7 @@ class MainActivity : Activity() {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
-            } ?: "Fichier"
+            } ?: tr("Fichier")
             listOf(Source(uri, name, if (request == 10) "media" else "playlist"))
         }
     }
@@ -685,15 +697,15 @@ class MainActivity : Activity() {
             val sources = db.sources()
             runOnUiThread {
                 if (!available) return@runOnUiThread
-                val dialog = AlertDialog.Builder(this).setTitle("Mes sources").setNegativeButton("Fermer", null)
-                if (sources.isEmpty()) dialog.setMessage("Aucune source ajoutée.")
-                else dialog.setItems(sources.map { it.name }.toTypedArray()) { _, i ->
+                val dialog = AlertDialog.Builder(this).setTitle(tr("Mes sources")).setNegativeButton(tr("Fermer"), null)
+                if (sources.isEmpty()) dialog.setMessage(tr("Aucune source ajoutée."))
+                else dialog.setItems(sources.map { InterfaceLanguage.sourceName(it.name) }.toTypedArray()) { _, i ->
                     val source = sources[i]
-                    val actions = if (source.kind == "media") arrayOf("Retirer") else arrayOf("Actualiser", "Retirer")
-                    AlertDialog.Builder(this).setTitle(source.name).setItems(actions) { _, j ->
-                        if (actions[j] == "Actualiser") syncSource(source) else {
-                            AlertDialog.Builder(this).setMessage("Retirer « ${source.name} » de la bibliothèque ?")
-                                .setNegativeButton("Annuler", null).setPositiveButton("Retirer") { _, _ ->
+                    val actions = if (source.kind == "media") arrayOf(tr("Retirer")) else arrayOf(tr("Actualiser"), tr("Retirer"))
+                    AlertDialog.Builder(this).setTitle(InterfaceLanguage.sourceName(source.name)).setItems(actions) { _, j ->
+                        if (actions[j] == tr("Actualiser")) syncSource(source) else {
+                            AlertDialog.Builder(this).setMessage(tr("Retirer « {0} » de la bibliothèque ?", source.name))
+                                .setNegativeButton(tr("Annuler"), null).setPositiveButton(tr("Retirer")) { _, _ ->
                                     mutate(true) {
                                         db.remove(source)
                                         if (source.uri.scheme == "content") contentResolver.releasePersistableUriPermission(

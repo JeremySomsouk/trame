@@ -1,6 +1,8 @@
+import TrameMedia
 import SwiftUI
 
 struct PlayerControls<Tracks: View>: View {
+  @AppStorage("interfaceLanguage") private var language = "fr"
   let playing: Bool
   let canPlay: Bool
   let elapsed: Double
@@ -33,23 +35,23 @@ struct PlayerControls<Tracks: View>: View {
             }
           }
         ).disabled(seekRange == nil)
-          .accessibilityLabel("Position de lecture")
+          .accessibilityLabel(tr("Position de lecture"))
           .accessibilityValue(Self.clock(preview ?? elapsed))
         if let duration { Text(Self.clock(duration)) }
       }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
 
       HStack(spacing: 10) {
-        tool("Reculer de 10 secondes", "gobackward.10") { seek(bounded(elapsed - 10)) }
+        tool(tr("Reculer de 10 secondes"), "gobackward.10") { seek(bounded(elapsed - 10)) }
           .keyboardShortcut(.leftArrow, modifiers: []).disabled(seekRange == nil)
         tool(
-          playing ? "Pause" : "Lecture", playing ? "pause.fill" : "play.fill", action: togglePlay
+          playing ? tr("Pause") : tr("Lecture"), playing ? "pause.fill" : "play.fill", action: togglePlay
         )
         .keyboardShortcut(.space, modifiers: []).disabled(!canPlay)
-        tool("Avancer de 10 secondes", "goforward.10") { seek(bounded(elapsed + 10)) }
+        tool(tr("Avancer de 10 secondes"), "goforward.10") { seek(bounded(elapsed + 10)) }
           .keyboardShortcut(.rightArrow, modifiers: []).disabled(seekRange == nil)
         Divider().frame(height: 16)
         tool(
-          muted ? "Rétablir le son" : "Couper le son",
+          muted ? tr("Rétablir le son") : tr("Couper le son"),
           muted || volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"
         ) { muted.toggle() }
         Slider(
@@ -60,7 +62,7 @@ struct PlayerControls<Tracks: View>: View {
               muted = false
             }), in: 0...1
         )
-        .frame(minWidth: 34, maxWidth: 78).accessibilityLabel("Volume")
+        .frame(minWidth: 34, maxWidth: 78).accessibilityLabel(tr("Volume"))
         Spacer(minLength: 0)
         Menu {
           ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { rate in
@@ -77,13 +79,14 @@ struct PlayerControls<Tracks: View>: View {
         } label: {
           Text(Self.rateLabel(speed)).font(.caption.monospacedDigit())
         }.menuStyle(.borderlessButton).fixedSize()
-          .accessibilityLabel("Vitesse de lecture").help("Vitesse de lecture")
+          .accessibilityLabel(tr("Vitesse de lecture")).help(tr("Vitesse de lecture"))
         tracks()
-        tool("Plein écran", "arrow.up.left.and.arrow.down.right") {
+        tool(tr("Plein écran"), "arrow.up.left.and.arrow.down.right") {
           NSApp.keyWindow?.toggleFullScreen(nil)
         }
       }.controlSize(.small)
     }
+    .environment(\.locale, Locale(identifier: language))
     .padding(.horizontal, 12).padding(.vertical, 8).background(panel)
   }
 
@@ -105,6 +108,6 @@ struct PlayerControls<Tracks: View>: View {
   }
 
   private static func rateLabel(_ rate: Double) -> String {
-    rate.formatted(.number.locale(Locale(identifier: "fr"))) + "×"
+    rate.formatted(.number.locale(InterfaceLanguage.locale)) + "×"
   }
 }

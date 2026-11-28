@@ -51,7 +51,7 @@ private struct NavigationBar: View {
               .symbolVariant(active ? .fill : .none)
               .font(.system(size: 17, weight: active ? .semibold : .regular))
               .frame(height: 20)
-            Text(page.rawValue).font(.system(size: 12, weight: .medium))
+            Text(tr(page.rawValue)).font(.system(size: 12, weight: .medium))
           }
           .frame(maxWidth: .infinity).frame(height: 48)
           .foregroundStyle(active ? coral : Color.secondary)
@@ -66,7 +66,7 @@ private struct NavigationBar: View {
         }
         .buttonStyle(.plain)
         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
-        .help("\(page.rawValue) (⌘\(index + 1))")
+        .help("\(tr(page.rawValue)) (⌘\(index + 1))")
         .accessibilityAddTraits(active ? .isSelected : [])
       }
     }
@@ -79,7 +79,7 @@ private struct NavigationBar: View {
     }
     .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: selected)
     .accessibilityElement(children: .contain)
-    .accessibilityLabel("Navigation principale")
+    .accessibilityLabel(tr("Navigation principale"))
   }
 }
 
@@ -89,6 +89,7 @@ let coral = Color(red: 1, green: 0.59, blue: 0.48)
 
 struct Studio: View {
   @AppStorage("loadPosters") private var loadPosters = true
+  @AppStorage("interfaceLanguage") private var language = "fr"
   @ObservedObject var library: Library
   let playerWindow: PlaybackWindow
   @ViewState private var page = Page.home
@@ -96,6 +97,9 @@ struct Studio: View {
   @ViewState private var search = ""
   @ViewState private var group = ""
   @ViewState private var choosingCategory = false
+  @ViewState private var exploringFilters = false
+  @ViewState private var filterParent = ""
+  @ViewState private var filterQuery = ""
   @ViewState private var mediaKind: MediaKind?
   @FocusState private var searchFocus: Bool
   @ViewState private var sourceToRemove: LibrarySourceInfo?
@@ -131,13 +135,20 @@ struct Studio: View {
       HStack(spacing: 16) {
         brand
         Divider().frame(height: 28)
-        Text(page.rawValue).font(.system(size: 27, weight: .semibold))
+        Text(tr(page.rawValue)).font(.system(size: 27, weight: .semibold))
         Spacer()
         if let status = library.committing
-          ? "Enregistrement…" : library.syncing ? "Actualisation…" : library.syncStatus
+          ? tr("Enregistrement…") : library.syncing ? tr("Actualisation…") : library.syncStatus
         {
           Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
+        Menu {
+          Picker(tr("Langue"), selection: $language) {
+            ForEach(InterfaceLanguage.options, id: \.0) { tag, name in Text(name).tag(tag) }
+          }
+        } label: {
+          Image(systemName: "globe")
+        }.fixedSize().help(tr("Langue")).accessibilityLabel(tr("Langue"))
         if library.hasRefreshableSources {
           syncControls
         }
@@ -145,13 +156,13 @@ struct Studio: View {
           library.notice = nil
           adding = true
         } label: {
-          Label("Ajouter une source", systemImage: "plus")
+          Label(tr("Ajouter une source"), systemImage: "plus")
         }
         .keyboardShortcut("o").disabled(!library.ready || library.importing || library.syncing)
       }.padding(.horizontal, 32).frame(height: 84)
       Divider()
       if !library.ready {
-        ProgressView("Ouverture de la bibliothèque…").frame(
+        ProgressView(tr("Ouverture de la bibliothèque…")).frame(
           maxWidth: .infinity, maxHeight: .infinity)
       } else if page == .home {
         HomePage(library: library, loadPosters: loadPosters, play: play)
@@ -164,6 +175,7 @@ struct Studio: View {
       NavigationBar(selected: page, select: navigate)
         .frame(maxWidth: .infinity).padding(.vertical, 10)
     }
+    .id(language).environment(\.locale, Locale(identifier: language))
     .background(ink).tint(coral)
     .frame(minWidth: 760, minHeight: 540)
     .onChange(of: library.ready && loadPosters, initial: true) { _, enabled in
@@ -176,24 +188,24 @@ struct Studio: View {
       }
     }
     .alert(
-      "Bibliothèque",
+      tr("Bibliothèque"),
       isPresented: Binding(
         get: { !adding && library.notice != nil }, set: { if !$0 { library.notice = nil } })
     ) {
-      Button("Fermer") { library.notice = nil }
+      Button(tr("Fermer")) { library.notice = nil }
     } message: {
       Text(library.notice ?? "")
     }
     .confirmationDialog(
-      "Retirer cette source ?",
+      tr("Retirer cette source ?"),
       isPresented: Binding(
         get: { sourceToRemove != nil }, set: { if !$0 { sourceToRemove = nil } }
       ), presenting: sourceToRemove
     ) { source in
-      Button("Retirer " + source.name, role: .destructive) { library.removeSource(source.id) }
-      Button("Annuler", role: .cancel) {}
+      Button(tr("Retirer") + " " + InterfaceLanguage.sourceName(source.name), role: .destructive) { library.removeSource(source.id) }
+      Button(tr("Annuler"), role: .cancel) {}
     } message: { _ in
-      Text("Les titres fournis uniquement par cette source seront retirés de la bibliothèque.")
+      Text(tr("Les titres fournis uniquement par cette source seront retirés de la bibliothèque."))
     }
     .background {
       Button("") {
@@ -210,33 +222,33 @@ struct Studio: View {
   private var syncControls: some View {
     HStack(spacing: 3) {
       if library.syncing {
-        ProgressView().controlSize(.small).accessibilityLabel("Actualisation en cours")
+        ProgressView().controlSize(.small).accessibilityLabel(tr("Actualisation en cours"))
         Button {
           library.cancelRefresh()
         } label: {
           Image(systemName: "xmark")
-        }.disabled(library.committing).help("Annuler l’actualisation").accessibilityLabel(
-          "Annuler l’actualisation")
+        }.disabled(library.committing).help(tr("Annuler l’actualisation")).accessibilityLabel(
+          tr("Annuler l’actualisation"))
       } else {
         Button {
           library.refreshSources()
         } label: {
           Image(systemName: "arrow.clockwise")
-        }.keyboardShortcut("r").help("Actualiser les sources (⌘R)").accessibilityLabel(
-          "Actualiser les sources"
+        }.keyboardShortcut("r").help(tr("Actualiser les sources") + " (⌘R)").accessibilityLabel(
+          tr("Actualiser les sources")
         )
         .disabled(library.importing)
       }
       Menu {
-        Section("Retirer une source") {
+        Section(tr("Retirer une source")) {
           ForEach(library.sources) { source in
-            Button(source.name + " · " + String(source.count)) { sourceToRemove = source }
+            Button(InterfaceLanguage.sourceName(source.name) + " · " + String(source.count)) { sourceToRemove = source }
           }
         }
       } label: {
         Image(systemName: "ellipsis").frame(minWidth: 24)
-      }.menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize().help("Gérer les sources")
-        .accessibilityLabel("Gérer les sources").disabled(library.syncing || library.importing)
+      }.menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize().help(tr("Gérer les sources"))
+        .accessibilityLabel(tr("Gérer les sources")).disabled(library.syncing || library.importing)
     }
   }
 
@@ -247,6 +259,7 @@ struct Studio: View {
       displayedKey = nil
       matches = []
     }
+    exploringFilters = false
     page = destination
     group = ""
     search = ""
@@ -299,85 +312,119 @@ struct Studio: View {
     }
   }
 
+  private func startFilterBrowser(_ collection: BrowserCollection) {
+    filterQuery = ""
+    filterParent = collection.children[group] != nil ? group
+      : group.components(separatedBy: " › ").dropLast().joined(separator: " › ")
+  }
+
   private var browser: some View {
     let input = query
     return VStack(alignment: .leading, spacing: 16) {
       if page == .recent {
         HStack {
           Spacer()
-          Button("Effacer tout l’historique", role: .destructive) { library.clearHistory() }
+          Button(tr("Effacer tout l’historique"), role: .destructive) { library.clearHistory() }
             .disabled(library.recent.isEmpty)
         }
       }
       if page == .library {
         HStack {
-          Picker("Type de contenu", selection: $mediaKind) {
-            Text("Tous").tag(nil as MediaKind?)
-            Text("TV en direct").tag(MediaKind.live as MediaKind?)
-            Text("Films").tag(MediaKind.movies as MediaKind?)
-            Text("Séries").tag(MediaKind.series as MediaKind?)
+          Picker(tr("Type de contenu"), selection: $mediaKind) {
+            Text(tr("Tous")).tag(nil as MediaKind?)
+            Text(tr("TV en direct")).tag(MediaKind.live as MediaKind?)
+            Text(tr("Films")).tag(MediaKind.movies as MediaKind?)
+            Text(tr("Séries")).tag(MediaKind.series as MediaKind?)
           }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
-            .frame(maxWidth: 460).onChange(of: mediaKind) { group = "" }
+            .frame(maxWidth: 460).onChange(of: mediaKind) { group = ""; filterParent = ""; filterQuery = "" }
           Spacer()
-          Toggle("Charger les affiches", isOn: $loadPosters).toggleStyle(.switch).controlSize(
+          Toggle(tr("Charger les affiches"), isOn: $loadPosters).toggleStyle(.switch).controlSize(
             .small)
         }
       }
-      HStack {
-        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-        TextField("Rechercher un titre, une chaîne…", text: $search).textFieldStyle(.plain).focused(
-          $searchFocus)
-        if !search.isEmpty {
-          Button {
-            search = ""
-            searchFocus = true
-          } label: {
-            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-          }.buttonStyle(.plain).accessibilityLabel("Effacer la recherche").help(
-            "Effacer la recherche")
+      if exploringFilters, let collection, collectionKey == input.key {
+        HStack {
+          Text(tr("Explorer les filtres")).font(.title2.bold())
+          Spacer()
+          Button(tr("Revenir aux titres")) { exploringFilters = false }.keyboardShortcut(.cancelAction)
         }
-        if collectionKey == input.key, let collection, !collection.children.isEmpty {
-          Button {
-            choosingCategory.toggle()
-          } label: {
-            Label(group.isEmpty ? "Catégories" : group, systemImage: "folder").lineLimit(1)
-              .frame(maxWidth: 220, alignment: .leading).fixedSize(
-                horizontal: true, vertical: false)
-          }
-          .help(group.isEmpty ? "Choisir une catégorie ou une sous-catégorie" : group)
-          .popover(isPresented: $choosingCategory) {
-            CategoryPicker(collection: collection, selected: group) { path in
-              group = path
-              choosingCategory = false
-            }.id(input.key)
-          }
-        }
-      }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 6))
-      if displayedKey != input.key {
-        ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if matches.isEmpty {
-        ContentUnavailableView {
-          Label(
-            search.isEmpty && group.isEmpty && input.key.kind == nil
-              ? page.rawValue : "Aucun résultat",
-            systemImage: page.icon)
-        } description: {
-          Text(
-            !search.isEmpty || !group.isEmpty
-              ? "Essayez un autre titre ou groupe."
-              : page == .favorites
-                ? "Utilisez le cœur d’un film ou d’une chaîne pour le retrouver ici."
-                : page == .library
-                  ? "Ajoutez une source ou choisissez un autre type de contenu."
-                  : "Vos dernières lectures apparaîtront ici.")
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        CategoryPicker(collection: collection, selected: group, parent: $filterParent, query: $filterQuery, expanded: true) { path in
+          group = path
+          exploringFilters = false
+        }.id(input.key)
       } else {
-        Text(matches.count.formatted() + (matches.count == 1 ? " titre" : " titres"))
-          .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-        ScrollView {
-          LazyVStack(spacing: 0) {
-            ForEach(matches) { film in
-              row(film).overlay(alignment: .bottom) { Divider() }
+        HStack {
+          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+          TextField(tr("Rechercher un titre, une chaîne…"), text: $search).textFieldStyle(.plain).focused(
+            $searchFocus)
+          if !search.isEmpty {
+            Button {
+              search = ""
+              searchFocus = true
+            } label: {
+              Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }.buttonStyle(.plain).accessibilityLabel(tr("Effacer la recherche")).help(
+              tr("Effacer la recherche"))
+          }
+          if collectionKey == input.key, let collection, !collection.children.isEmpty {
+            Button {
+              startFilterBrowser(collection)
+              choosingCategory.toggle()
+            } label: {
+              Label(group.isEmpty ? tr("Catégories") : InterfaceLanguage.path(group), systemImage: "folder").lineLimit(1)
+                .frame(maxWidth: 220, alignment: .leading).fixedSize(
+                  horizontal: true, vertical: false)
+            }
+            .help(group.isEmpty ? tr("Choisir une catégorie ou une sous-catégorie") : group)
+            .popover(isPresented: $choosingCategory) {
+              VStack(alignment: .leading, spacing: 0) {
+                Button {
+                  choosingCategory = false
+                  exploringFilters = true
+                } label: {
+                  Label(tr("Explorer dans toute la fenêtre"), systemImage: "arrow.up.left.and.arrow.down.right")
+                }.buttonStyle(.borderless).padding(12)
+                Divider()
+                CategoryPicker(collection: collection, selected: group, parent: $filterParent, query: $filterQuery) { path in
+                  group = path
+                  choosingCategory = false
+                }
+              }.id(input.key)
+            }
+            Button {
+              startFilterBrowser(collection)
+              exploringFilters = true
+            } label: {
+              Label(tr("Explorer les filtres"), systemImage: "arrow.up.left.and.arrow.down.right")
+            }.help(tr("Parcourir les catégories dans toute la fenêtre"))
+          }
+        }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 6))
+        if displayedKey != input.key {
+          ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if matches.isEmpty {
+          ContentUnavailableView {
+            Label(
+              search.isEmpty && group.isEmpty && input.key.kind == nil
+                ? tr(page.rawValue) : tr("Aucun résultat"),
+              systemImage: page.icon)
+          } description: {
+            Text(
+              !search.isEmpty || !group.isEmpty
+                ? tr("Essayez un autre titre ou groupe.")
+                : page == .favorites
+                  ? tr("Utilisez le cœur d’un film ou d’une chaîne pour le retrouver ici.")
+                  : page == .library
+                    ? tr("Ajoutez une source ou choisissez un autre type de contenu.")
+                    : tr("Vos dernières lectures apparaîtront ici."))
+          }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+          Text(matches.count.formatted(.number.locale(InterfaceLanguage.locale)) + " " + tr(matches.count == 1 ? "titre" : "titres"))
+            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+          ScrollView {
+            LazyVStack(spacing: 0) {
+              ForEach(matches) { film in
+                row(film).overlay(alignment: .bottom) { Divider() }
+              }
             }
           }
         }
@@ -395,18 +442,18 @@ struct Studio: View {
             .frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 4))
           VStack(alignment: .leading, spacing: 4) {
             Text(film.title).font(.headline).lineLimit(1)
-            Text(film.group.isEmpty ? film.source : film.group + " · " + film.source).font(
+            Text(film.group.isEmpty ? InterfaceLanguage.sourceName(film.source) : InterfaceLanguage.path(film.group) + " · " + InterfaceLanguage.sourceName(film.source)).font(
               .caption
             ).foregroundStyle(.secondary).lineLimit(1)
           }
           Spacer()
           Image(systemName: "play.fill").font(.caption).foregroundStyle(.secondary)
         }.contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityLabel("Lire " + film.title)
+      }.buttonStyle(.plain).accessibilityLabel(tr("Lire") + " " + film.title)
       FavoriteButton(film: film, library: library)
     }.padding(.vertical, 7).contextMenu {
       if film.artwork == nil {
-        Button("Retirer de la bibliothèque") {
+        Button(tr("Retirer de la bibliothèque")) {
           library.remove(film)
         }
       }
@@ -426,9 +473,9 @@ struct FavoriteButton: View {
     } label: {
       Image(systemName: selected ? "heart.fill" : "heart").frame(width: 27, height: 26)
     }.buttonStyle(.borderless).foregroundStyle(selected ? coral : .secondary).help(
-      selected ? "Retirer des favoris" : "Ajouter aux favoris"
+      selected ? tr("Retirer des favoris") : tr("Ajouter aux favoris")
     )
-    .accessibilityLabel((selected ? "Retirer des favoris, " : "Ajouter aux favoris, ") + film.title)
+    .accessibilityLabel(tr(selected ? "Retirer {0} des favoris" : "Ajouter {0} aux favoris", film.title))
   }
 }
 

@@ -552,7 +552,7 @@ mod tests {
     fn poster_urls_follow_provider_metadata_and_ignore_unusable_schemes() {
         let server = Server::new("https://example.test/panel/", "u", "p").unwrap();
         let catalog = server.catalog(MediaKind::Movies,
-            br#"[{"stream_id":1,"cover":"file:///tmp/private","stream_icon":"art/poster.jpg"},{"stream_id":2,"cover":false},{"stream_id":3,"cover_big":"https://cdn.test/large.jpg"}]"#, b"[]").unwrap();
+            br#"[{"stream_id":1,"cover":"file:///tmp/private","stream_icon":"art/poster.jpg"},{"stream_id":2,"cover":false},{"stream_id":3,"cover":" NuLl ","cover_big":"https://cdn.test/large.jpg"},{"stream_id":4,"cover":"N/A","cover_big":"0","stream_icon":"//cdn.test/icon.png"}]"#, b"[]").unwrap();
         assert_eq!(
             catalog.items[0].poster_url.as_ref().unwrap().as_str(),
             "https://example.test/panel/art/poster.jpg"
@@ -561,6 +561,10 @@ mod tests {
         assert_eq!(
             catalog.items[2].poster_url.as_ref().unwrap().host_str(),
             Some("cdn.test")
+        );
+        assert_eq!(
+            catalog.items[3].poster_url.as_ref().unwrap().as_str(),
+            "https://cdn.test/icon.png"
         );
     }
 

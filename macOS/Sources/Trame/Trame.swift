@@ -97,7 +97,6 @@ struct Studio: View {
   @ViewState private var group = ""
   @ViewState private var choosingCategory = false
   @ViewState private var mediaKind: MediaKind?
-  @ViewState private var featured = 0
   @FocusState private var searchFocus: Bool
   @ViewState private var sourceToRemove: LibrarySourceInfo?
   @ViewState private var collection: BrowserCollection?
@@ -155,7 +154,7 @@ struct Studio: View {
         ProgressView("Ouverture de la bibliothèque…").frame(
           maxWidth: .infinity, maxHeight: .infinity)
       } else if page == .home {
-        home
+        HomePage(library: library, loadPosters: loadPosters, play: play)
       } else {
         browser
       }
@@ -167,6 +166,9 @@ struct Studio: View {
     }
     .background(ink).tint(coral)
     .frame(minWidth: 760, minHeight: 540)
+    .onChange(of: library.ready && loadPosters, initial: true) { _, enabled in
+      if enabled { library.recoverPosterMetadata() }
+    }
     .sheet(isPresented: $adding) {
       SourceSheet(library: library) {
         adding = false
@@ -261,73 +263,6 @@ struct Studio: View {
       }
       Text("Trame").font(.system(size: 19, weight: .bold))
     }.accessibilityElement(children: .combine)
-  }
-
-  private var home: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 24) {
-        if let last = library.recent.first, last.artwork == nil {
-          Text("Dernière lecture").font(.headline)
-          row(last)
-        }
-        if Film.editions.indices.contains(featured) {
-          let film = Film.editions[featured]
-          ZStack(alignment: .bottomLeading) {
-            Color(red: 0.073, green: 0.075, blue: 0.087)
-            GeometryReader { proxy in
-              Poster(film: film).aspectRatio(contentMode: .fit)
-                .frame(width: proxy.size.width * 0.78, height: proxy.size.height)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            LinearGradient(
-              stops: [
-                .init(color: .black.opacity(0.84), location: 0),
-                .init(color: .black.opacity(0.58), location: 0.36),
-                .init(color: .clear, location: 0.72),
-              ], startPoint: .leading, endPoint: .trailing)
-            VStack(alignment: .leading, spacing: 12) {
-              Text("ÉDITIONS TRAME").tracking(2.2).font(.caption.weight(.bold)).foregroundStyle(
-                coral)
-              Text(film.title).font(.system(size: 43, weight: .medium, design: .serif))
-              Text("Étude de mouvement  /  10 s").font(.callout).foregroundStyle(.secondary)
-              HStack(spacing: 10) {
-                Button {
-                  play(film)
-                } label: {
-                  Label("Regarder", systemImage: "play.fill")
-                    .font(.headline).foregroundStyle(.black)
-                    .padding(.horizontal, 16).frame(height: 34)
-                    .background(coral, in: RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(.plain)
-                heart(film)
-              }.padding(.top, 4)
-            }.padding(25)
-          }.frame(height: 260).clipShape(RoundedRectangle(cornerRadius: 9))
-          HStack {
-            Text("Les études de mouvement").font(.title3.weight(.semibold))
-            Spacer()
-            Text("\(Film.editions.count) films").foregroundStyle(.secondary)
-          }
-          HStack(alignment: .top, spacing: 14) {
-            ForEach(Array(Film.editions.enumerated()), id: \.element.id) { index, item in
-              Button {
-                featured = index
-                play(item)
-              } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                  Poster(film: item).aspectRatio(16 / 9, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                  Text(item.title).font(.headline)
-                  Text("Film court · 10 s").font(.caption).foregroundStyle(.secondary)
-                }.contentShape(Rectangle())
-              }.buttonStyle(.plain).accessibilityLabel("Lire " + item.title)
-            }
-          }
-        }
-
-      }.padding(32)
-    }
   }
 
   private func updateBrowser(_ input: Query) async {
@@ -456,18 +391,8 @@ struct Studio: View {
         play(film)
       } label: {
         HStack(spacing: 14) {
-          if film.artwork != nil {
-            Poster(film: film).aspectRatio(contentMode: .fill).frame(width: 64, height: 36)
-              .clipShape(RoundedRectangle(cornerRadius: 4))
-          } else {
-            Image(systemName: film.symbol)
-              .foregroundStyle(coral).frame(width: 64, height: 36)
-              .background(panel)
-              .overlay {
-                if loadPosters, let url = film.posterURL { RemotePoster(url: url).id(url) }
-              }
-              .clipShape(RoundedRectangle(cornerRadius: 4))
-          }
+          Poster(film: film, loadPosters: loadPosters)
+            .frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 4))
           VStack(alignment: .leading, spacing: 4) {
             Text(film.title).font(.headline).lineLimit(1)
             Text(film.group.isEmpty ? film.source : film.group + " · " + film.source).font(
@@ -478,7 +403,7 @@ struct Studio: View {
           Image(systemName: "play.fill").font(.caption).foregroundStyle(.secondary)
         }.contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityLabel("Lire " + film.title)
-      heart(film)
+      FavoriteButton(film: film, library: library)
     }.padding(.vertical, 7).contextMenu {
       if film.artwork == nil {
         Button("Retirer de la bibliothèque") {
@@ -488,7 +413,13 @@ struct Studio: View {
     }
   }
 
-  private func heart(_ film: Film) -> some View {
+}
+
+struct FavoriteButton: View {
+  let film: Film
+  @ObservedObject var library: Library
+
+  var body: some View {
     let selected = library.favorite(film)
     return Button {
       library.toggle(film)
@@ -503,6 +434,9 @@ struct Studio: View {
 
 struct Poster: View {
   let film: Film
+  let loadPosters: Bool
+  var maxPixelSize = 192
+
   private static let artwork = Dictionary(
     uniqueKeysWithValues: Film.editions.compactMap { film -> (String, NSImage)? in
       guard let key = film.artwork,
@@ -512,8 +446,20 @@ struct Poster: View {
       return (key, image)
     })
   var body: some View {
-    if let key = film.artwork, let image = Self.artwork[key] {
-      Image(nsImage: image).resizable().accessibilityHidden(true)
-    }
+    LinearGradient(colors: [panel, ink], startPoint: .topLeading, endPoint: .bottomTrailing).overlay
+    {
+      if let key = film.artwork, let image = Self.artwork[key] {
+        Image(nsImage: image).resizable().scaledToFill()
+      } else {
+        Image(systemName: film.symbol).font(maxPixelSize > 192 ? .largeTitle : .body)
+          .foregroundStyle(coral)
+        if loadPosters, let url = film.posterURL {
+          RemotePoster(
+            url: url, maxPixelSize: maxPixelSize, contentMode: film.kind == .live ? .fit : .fill
+          )
+          .id(url)
+        }
+      }
+    }.clipped().accessibilityHidden(true)
   }
 }

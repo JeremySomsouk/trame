@@ -2,7 +2,7 @@
 
 # Trame
 
-Play a local file, open an M3U playlist or browse an Xtream catalog. Trame pairs a shared Rust catalog engine with two native players, SwiftUI and AVKit on macOS and Kotlin and VideoView on Android. Both apps open with three silent, ten-second films you can watch offline. The interface is in French.
+Play a local file, open an M3U playlist or browse an Xtream catalog. Trame pairs a shared Rust catalog engine with a SwiftUI app on macOS and a Kotlin app on Android. Each includes the system player and VLC. Three silent, ten-second films are available offline on first launch. The interface is in French.
 
 [Download Trame 0.1.0](https://github.com/JeremySomsouk/trame/releases/tag/v0.1.0) · [Build from source](#build-from-source) · [Architecture](#architecture)
 
@@ -24,13 +24,15 @@ The Mac app has an ad-hoc signature and has not been notarized by Apple. If Gate
 
 - **Open a source.** Choose **+ Source** on Android or press **⌘O** on Mac. Open a video or audio file, paste a media URL, or import a local or remote playlist. HLS manifests open as one playable stream. For an HLS playlist with relative segments on Android, use its web address.
 - **Browse a subscription.** Enter the Xtream server address (including its port), username and password. **Tout le catalogue** imports live channels, movies and series in one go. For live channels alone, choose **Direct** on Android or **Toutes les chaînes en direct** on Mac. Both apps accept up to 2 GiB per playlist or Xtream response, including movies, series and episode lists. Open a series to load its episodes.
-- **Play older formats.** If the native player fails, Trame opens the same media with its bundled VLC engine. Choose **VLC** in the player to switch manually if playback stalls or only audio comes through. VLC includes its own audio and subtitle track controls.
+- **Choose a player.** Android opens imported media with its bundled VLC engine and uses the system player for the offline demos. Use **Système** or **VLC** to switch during playback. On Mac, playback starts with AVKit and switches to VLC if opening fails. You can also select **VLC** manually.
+- **Control playback.** On each platform the two engines share the main playback controls. On Mac, the space bar pauses or resumes and the arrow keys jump ten seconds. The footer includes the timeline, volume, speed, language tracks and full screen. With AVKit, open the player options to show Apple’s controls for AirPlay and Picture in Picture. Android shows the transport controls when you tap the video. Seeking is available when the source supports it.
 - **Move or resize the Mac player.** Drag its title bar to move it, drag an edge or corner to resize it, or use the green window button for full screen. Switching to VLC keeps the same window. On Android, resize the player using the system split-screen divider or the window edges in desktop mode.
 - If an Xtream account opens its catalog but playback fails, check for spaces at the edges of the username or password. On Android, the player retries once without those spaces after a playback I/O error, including for previously saved accounts.
-- **Browse on a phone.** **À l’affiche** features the three offline shorts. In **Bibliothèque**, choose a source, then **Tous**, **Direct**, **Films** or **Séries**. Open **Catégories** to browse or search every level of the selected type. Search results show the full category path. The bottom navigation opens **Favoris** and **Historique**.
+- **Find a film on the home screen.** **À l’affiche** features your most recent play and suggestions from your imports. It gives priority to categories and media types from your recent plays and favorites. Suggestions exclude the titles in your saved playback history. The demo selection appears when the library has no imports.
+- **Browse on a phone.** In **Bibliothèque**, choose a source, then **Tous**, **Direct**, **Films** or **Séries**. Open **Catégories** to browse or search every level of the selected type. Search results show the full category path. The bottom navigation opens **Favoris** and **Historique**.
 - **Filter the Mac library.** Choose **TV en direct**, **Films** or **Séries** above search. Open **Catégories** to browse the provider’s hierarchy or search it by name, including subcategories. Selecting a parent includes its descendants. Flat source groups appear as a single level. Use **⌘1** through **⌘4** to switch between the four main screens.
-- **Show posters.** Trame loads provider artwork for visible titles. Turn off **Charger les affiches** in the Mac library or **Affiches** on Android to skip image downloads. Refresh older sources once to retrieve their poster addresses.
-- **Choose audio and subtitles.** Open **Audio et sous-titres** (the caption icon) in the player to select one of the tracks exposed by the media and supported by the device. Choose **Désactivés** to turn off optional subtitles.
+- **Show posters.** Trame loads provider artwork for visible titles. Turn off **Charger les affiches** in the Mac library or **Affiches** on Android to skip image downloads. With posters enabled, Trame checks older playlists and subscriptions missing artwork and retrieves available poster addresses in the background. You can also refresh a source manually.
+- **Choose audio and subtitles.** Open **Audio et sous-titres** (the caption icon) in the player to select a track the active player recognizes. On Mac, **Chercher les pistes avec VLC** reopens the media with VLC at the current position. Choose **Désactivés** to turn off optional subtitles.
 - **Find a title.** Search by title, group or source. On Mac, **⌘F** focuses search. Mark a favorite or open the history to find a recent title again. In **Historique**, **Effacer tout l’historique** clears all playback history, including entries outside the current search. Favorites are preserved.
 - **Refresh or remove.** On Android, tap the refresh arrow beside the selected playlist or Xtream catalog. Refresh a previously imported M3U once to recover any explicit category tags the older Android app discarded. To remove a source, open **+ Source → Gérer les sources**. On Mac, press **⌘R** to refresh. If a refresh fails, the last imported catalog remains available. Removing an imported item from the library preserves the original media file.
 
@@ -38,7 +40,7 @@ Trame ships the three demo films. You supply any other media, playlists and subs
 
 ## Architecture
 
-Each app ships as one modular monolith. A change to a playlist rule or an Xtream response format belongs in the Rust crate and reaches both frontends. The native player receives the resulting media address and handles decoding, buffering and playback controls.
+Each app ships as one modular monolith. A change to a playlist rule or an Xtream response format belongs in the Rust crate and reaches both frontends. The selected playback engine receives the media address and handles decoding and buffering.
 
 [![Swift calls the Rust catalog engine through a C interface and Kotlin through JNI. Each app owns its networking, storage and media player.](docs/images/architecture.svg)](docs/images/architecture.svg)
 
@@ -46,8 +48,8 @@ Each app ships as one modular monolith. A change to a playlist rule or an Xtream
 | --- | --- |
 | [Rust engine](Core/src/) | Resolve playlist entries against their origin, recognize HLS, construct Xtream requests and parse live, movie, series and episode catalogs. |
 | [C and JNI bindings](Core/src/bindings/) | Expose the same engine as a static library for Swift and a shared library for Kotlin. The [C header](Core/include/trame_core.h) defines the Swift-facing interface. |
-| [macOS frontend](macOS/Sources/) | URLSession fetches catalogs, SwiftUI presents the library and AVKit plays media. |
-| [Android frontend](Android/src/app/trame/player/) | Kotlin opens documents and HTTP connections, indexes the library in SQLite and plays media with Android’s native VideoView. |
+| [macOS frontend](macOS/Sources/) | URLSession fetches catalogs, SwiftUI presents the library and AVKit or libVLC plays media. |
+| [Android frontend](Android/src/app/trame/player/) | Kotlin opens documents and HTTP connections, indexes the library in SQLite and plays media with libVLC or Android’s native VideoView. |
 | [Shared resources](Shared/Resources/) | Both builds package the same films, posters and Trame mark. |
 
 ## Privacy and network access

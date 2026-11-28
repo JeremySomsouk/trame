@@ -5,22 +5,21 @@ import Testing
 
 @testable import Trame
 
+private let windowScreen = ConditionTrait.enabled("Requires a display for window placement and resizing") {
+  await MainActor.run { !NSScreen.screens.isEmpty }
+}
+
 @MainActor
-@Test func playbackWindowResizesTheNativeVideo() async throws {
+@Test(windowScreen) func playbackWindowResizesTheNativeVideo() async throws {
   try await checkPlaybackWindow(film: #require(Film.editions.first), display: AVPlayerView.self)
 }
 
 @MainActor
-@Test func playbackWindowResizesAfterAutomaticVLCFallback() async throws {
+@Test(windowScreen) func playbackWindowResizesAfterAutomaticVLCFallback() async throws {
   // YUV4MPEG is readable by VLC and triggers the AVPlayer failure path offline.
   let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).y4m")
   defer { try? FileManager.default.removeItem(at: url) }
-  var media = Data("YUV4MPEG2 W32 H18 F10:1 Ip A1:1 C420jpeg\n".utf8)
-  for _ in 0..<100 {
-    media.append(contentsOf: "FRAME\n".utf8)
-    media.append(Data(repeating: 128, count: 32 * 18 * 3 / 2))
-  }
-  try media.write(to: url)
+  try writeVLCFixture(to: url)
   let film = Film(url: url, title: "Test VLC", group: "", source: "Test")
   try await checkPlaybackWindow(film: film, display: VLCVideoView.self)
 }
@@ -78,4 +77,95 @@ private func checkPlaybackWindow<Video: NSView>(film: Film, display: Video.Type)
   window.performClose(nil)
   #expect(playback.window == nil)
   #expect(surface.window == nil)
+}
+
+private func writeVLCFixture(to url: URL) throws {
+  var media = Data("YUV4MPEG2 W32 H18 F10:1 Ip A1:1 C420jpeg\n".utf8)
+  for _ in 0..<100 {
+    media.append(contentsOf: "FRAME\n".utf8)
+    media.append(Data(repeating: 128, count: 32 * 18 * 3 / 2))
+  }
+  try media.write(to: url)
+}
+
+@MainActor
+@Test(.serialized, arguments: ["wav", "y4m"])
+func playbackControlsPauseSeekAndResume(format: String) async throws {
+  let url = URL.temporaryDirectory.appending(path: UUID().uuidString + "." + format)
+  defer { try? FileManager.default.removeItem(at: url) }
+  if format == "y4m" {
+    try writeVLCFixture(to: url)
+  } else {
+    // PCM exercises AVPlayer on machines without a video decoder or a display.
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+    let samples = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 80_000))
+    samples.frameLength = samples.frameCapacity
+    samples.floatChannelData?[0].update(repeating: 0, count: Int(samples.frameLength))
+    try AVAudioFile(forWriting: url, settings: format.settings).write(from: samples)
+  }
+
+  // Request SwiftUI’s in-process accessibility tree, as an assistive client would.
+  NSApplication.shared.accessibilitySetValue(
+    true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+  let playback = PlaybackWindow()
+  var ready = false
+  playback.open(Film(url: url, title: "Test", group: "", source: "Test")) { ready = true }
+  let window = try #require(playback.window)
+  defer { window.close() }
+  window.setContentSize(CGSize(width: 360, height: 260))
+  let content = try #require(window.contentView)
+
+  func controls() -> [String: NSObject] {
+    var found: [String: NSObject] = [:]
+    func visit(_ element: NSObject) {
+      let node = element as AnyObject
+      if let label = node.accessibilityLabel?(), !label.isEmpty { found[label] = element }
+      // SwiftUI represents Menu with an AppKit menu-button cell and an attributed title.
+      if element.responds(to: #selector(NSAccessibilityProtocol.accessibilityTitle)),
+        let title = element.value(forKey: "accessibilityTitle") as? NSAttributedString
+      { found[title.string] = element }
+      for child in (node.accessibilityChildren?() ?? nil) as? [NSObject] ?? [] { visit(child) }
+    }
+    visit(content)
+    return found
+  }
+  func enabledControl(_ name: String) -> AnyObject? {
+    guard let element = controls()[name] else { return nil }
+    let node = element as AnyObject
+    return node.isAccessibilityEnabled?() == true ? node : nil
+  }
+  func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(6)
+    while ContinuousClock.now < deadline {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(30))
+    }
+    try #require(condition(), sourceLocation: sourceLocation)
+  }
+  try await waitUntil { ready && enabledControl("Pause") != nil }
+  func hasBackend(_ view: NSView) -> Bool {
+    (format == "y4m" ? view is VLCVideoView : view is AVPlayerView)
+      || view.subviews.contains(where: hasBackend)
+  }
+  #expect(hasBackend(content))
+  let actions = controls()
+  for name in ["Position de lecture", "Reculer de 10 secondes", "Avancer de 10 secondes",
+               "Couper le son", "Volume", "Vitesse de lecture", "Audio et sous-titres", "Plein écran"] {
+    let element = try #require(actions[name], "Missing control: \(name)")
+    let frame = try #require((element as AnyObject).accessibilityFrame?())
+    #expect(frame.width > 0 && frame.height > 0 && content.accessibilityFrame().contains(frame))
+  }
+  try await waitUntil { enabledControl("Pause")?.accessibilityPerformPress?() == true }
+  try await waitUntil { enabledControl("Lecture") != nil && enabledControl("Position de lecture") != nil }
+
+  let position = try #require(enabledControl("Position de lecture"))
+  position.setAccessibilityValue?(NSNumber(value: 6))
+  func seconds() -> Double {
+    (controls()["Position de lecture"]?.value(forKey: "accessibilityValue") as? NSNumber)?.doubleValue ?? -1
+  }
+  try await waitUntil { abs(seconds() - 6) < 0.3 }
+  let time = controls()["Position de lecture"]?.value(forKey: "accessibilityValueDescription") as? String
+  #expect(time == PlayerControls<EmptyView>.clock(6))
+  try await waitUntil { enabledControl("Lecture")?.accessibilityPerformPress?() == true }
+  try await waitUntil { controls()["Pause"] != nil && seconds() > 6.3 }
 }

@@ -133,50 +133,51 @@ pub(crate) fn visit(
 }
 
 fn metadata(value: &str) -> (&str, &str, Option<MediaKind>, Option<&str>) {
-    let mut quoted = false;
-    let delimiter = value.char_indices().find_map(|(index, c)| match c {
-        '"' => {
-            quoted = !quoted;
-            None
-        }
-        ',' if !quoted => Some(index),
-        _ => None,
-    });
-    let (attributes, title) =
-        delimiter.map_or((value, ""), |at| (&value[..at], value[at + 1..].trim()));
     let mut group = "";
     let mut logo = None;
     let mut tvg_name = "";
     let mut kind = None;
-    let mut rest = attributes
-        .find(char::is_whitespace)
-        .map_or("", |at| &attributes[at..]);
-    // The duration is followed by name="value" attributes. Consume entire quoted
-    // values so that commas, spaces, and text resembling attributes stay literal.
-    while let Some((key, value)) = rest.trim_start().split_once('=') {
-        let Some(value) = value.trim_start().strip_prefix('"') else {
-            rest = value
-                .find(char::is_whitespace)
-                .map_or("", |at| &value[at..]);
+    let mut title = "";
+    // The duration is followed by attributes and a comma before the display title.
+    let separator = |c: char| c.is_whitespace() || c == ',';
+    let mut rest = value.trim_start();
+    rest = &rest[rest.find(separator).unwrap_or(rest.len())..];
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if let Some(label) = rest.strip_prefix(',') {
+            title = label.trim();
+            break;
+        }
+        let key_end = rest
+            .find(|c| separator(c) || c == '=')
+            .unwrap_or(rest.len());
+        let key = &rest[..key_end];
+        rest = rest[key_end..].trim_start();
+        let Some(after_equals) = rest.strip_prefix('=') else {
             continue;
         };
-        let Some((value, tail)) = value.split_once('"') else {
-            break;
+        rest = after_equals.trim_start();
+        let (value, tail) = if rest.starts_with(['"', '\'']) {
+            let Some(pair) = rest[1..].split_once(&rest[..1]) else {
+                break;
+            };
+            pair
+        } else {
+            rest.split_at(rest.find(separator).unwrap_or(rest.len()))
         };
-        match key.trim() {
-            "group-title" => group = value.trim(),
-            "tvg-logo" => logo = Some(value),
-            "tvg-name" => tvg_name = value.trim(),
-            "type" | "tvg-type" => {
-                let parsed = match value.trim().to_ascii_lowercase().as_str() {
-                    "live" | "tv" => Some(MediaKind::Live),
-                    "movie" | "movies" | "vod" => Some(MediaKind::Movies),
-                    "series" | "episode" => Some(MediaKind::Series),
-                    _ => None,
-                };
-                kind = parsed.or(kind);
-            }
-            _ => {}
+        if key.eq_ignore_ascii_case("group-title") {
+            group = value.trim();
+        } else if key.eq_ignore_ascii_case("tvg-logo") {
+            logo = Some(value);
+        } else if key.eq_ignore_ascii_case("tvg-name") {
+            tvg_name = value.trim();
+        } else if key.eq_ignore_ascii_case("type") || key.eq_ignore_ascii_case("tvg-type") {
+            kind = match value.trim().to_ascii_lowercase().as_str() {
+                "live" | "tv" => Some(MediaKind::Live),
+                "movie" | "movies" | "vod" => Some(MediaKind::Movies),
+                "series" | "episode" => Some(MediaKind::Series),
+                _ => kind,
+            };
         }
         rest = tail;
     }
@@ -256,6 +257,37 @@ mod tests {
             "/art.jpg"
         );
         assert!(catalog.items[1].poster_url.is_none());
+    }
+
+    #[test]
+    fn accepts_provider_logo_attributes_without_splitting_quoted_values() {
+        let catalog = parse(
+            br#"#EXTM3U
+#EXTINF:-1 GROUP-TITLE="L'info, monde" TVG-LOGO = '//cdn.test/a,b.jpg',Titre, suite
+first
+#EXTINF:0 tvg-type=movie tvg-logo=images/movie.jpg?size=1 tvg-name="Film",
+second
+#EXTINF:-1 tvg-logo=0,Trois
+third"#,
+            "https://example.test/list/channels.m3u",
+            "Test",
+        )
+        .unwrap();
+        let first = &catalog.items[0];
+        assert_eq!(first.name, "Titre, suite");
+        assert_eq!(first.group, "L'info, monde");
+        assert_eq!(
+            first.poster_url.as_ref().unwrap().as_str(),
+            "https://cdn.test/a,b.jpg"
+        );
+        let second = &catalog.items[1];
+        assert_eq!(second.name, "Film");
+        assert_eq!(second.kind, MediaKind::Movies);
+        assert_eq!(
+            second.poster_url.as_ref().unwrap().as_str(),
+            "https://example.test/list/images/movie.jpg?size=1"
+        );
+        assert!(catalog.items[2].poster_url.is_none());
     }
 
     #[test]

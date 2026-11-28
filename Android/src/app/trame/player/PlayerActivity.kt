@@ -34,17 +34,22 @@ internal fun xtreamPlaybackFallback(uri: Uri): Uri? {
 
 class PlayerActivity : Activity() {
     private lateinit var screen: FrameLayout
-    private lateinit var switchPlayer: View
-    private lateinit var vlcTracks: View
+    private lateinit var switchPlayer: Button
+    private lateinit var trackButton: View
+    private lateinit var controls: SeekController
     private var compatibility: CompatibilityPlayer? = null
     private var useVLC = false
+    private var fallbackTried = false
+    private lateinit var vlcChoices: Bundle
     private var errorDialog: AlertDialog? = null
     private lateinit var video: VideoView
+    private var systemPlayer: MediaPlayer? = null
     private lateinit var tracks: PlaybackTracks
     private lateinit var progress: LoadingSignal
     private lateinit var uri: Uri
     private lateinit var playbackUri: Uri
     private var ready = false
+    private var needsOpen = true
     private var active = false
     private var playing = true
     private var recorded = false
@@ -54,7 +59,10 @@ class PlayerActivity : Activity() {
         super.onCreate(state)
         uri = intent.getStringExtra("uri")?.let(Uri::parse) ?: run { finish(); return }
         playbackUri = state?.getString("playbackUri")?.let(Uri::parse) ?: uri
-        useVLC = state?.getBoolean("useVLC") == true
+        val imported = uri.scheme != "android.resource"
+        useVLC = state?.getBoolean("useVLC", imported) ?: imported
+        fallbackTried = state?.getBoolean("fallbackTried") ?: false
+        vlcChoices = state?.getBundle("vlcChoices") ?: Bundle()
         position = state?.getInt("position") ?: 0
         playing = state?.getBoolean("playing", true) ?: true
         recorded = state?.getBoolean("recorded") ?: false
@@ -83,23 +91,44 @@ class PlayerActivity : Activity() {
         }
         bar.addView(details, weight())
         tracks = PlaybackTracks(this, state)
-        bar.addView(tracks.button, dp(48), dp(48))
-        switchPlayer = action("VLC") { switchToVLC() }.apply { contentDescription = "Ouvrir avec le lecteur VLC" }
+        trackButton = iconButton(R.drawable.ic_tracks, "Audio et sous-titres") {
+            if (useVLC) compatibility?.tracks(trackButton) else tracks.showMenu(trackButton)
+        }
+        bar.addView(trackButton, dp(48), dp(48))
+        switchPlayer = action("") {
+            if (ready) {
+                position = compatibility?.currentPosition ?: video.currentPosition.coerceAtLeast(0)
+                playing = compatibility?.isPlaying ?: video.isPlaying
+            }
+            fallbackTried = false
+            changePlayer()
+        }
         bar.addView(switchPlayer)
-        vlcTracks = iconButton(R.drawable.ic_tracks, "Audio et sous-titres") { compatibility?.tracks(vlcTracks) }
-        vlcTracks.visibility = View.GONE
-        bar.addView(vlcTracks, dp(48), dp(48))
         bar.addView(action("Fermer") { finish() }.apply { setTextColor(coral) })
         root.addView(bar)
         screen = FrameLayout(this)
         root.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
-        video = VideoView(this)
+        video = object : VideoView(this) {
+            override fun seekTo(msec: Int) {
+                val player = systemPlayer
+                if (player == null) super.seekTo(msec)
+                else player.seekTo(msec.toLong().coerceAtLeast(0L), MediaPlayer.SEEK_CLOSEST_SYNC)
+            }
+        }
         screen.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        controls = SeekController(this)
+        screen.addView(View(this).apply {
+            contentDescription = "Afficher ou masquer les commandes de lecture"
+            isFocusable = true
+            setOnClickListener {
+                if (ready) {
+                    if (controls.isShowing) controls.hide() else controls.show()
+                }
+            }
+        }, FrameLayout.LayoutParams(-1, -1))
         screen.addView(tracks.caption, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             setMargins(dp(8), 0, dp(8), dp(32))
         })
-        val controls = MediaController(this)
-        video.setMediaController(controls)
         progress = LoadingSignal(this, "Ouverture…").apply {
             pad(14, 9)
             background = shape(panel, 6)
@@ -109,13 +138,15 @@ class PlayerActivity : Activity() {
 
         video.setOnPreparedListener { player ->
             if (useVLC) return@setOnPreparedListener
+            systemPlayer = player
             tracks.attach(player)
             ready = true
+            trackButton.isEnabled = true
             progress.visibility = View.GONE
             if (position > 0) video.seekTo(position)
             if (playing && active) video.start()
             recordPlayback()
-            controls.show(2500)
+            controls.show()
         }
         video.setOnInfoListener { _, what, _ ->
             if (useVLC) return@setOnInfoListener false
@@ -137,25 +168,28 @@ class PlayerActivity : Activity() {
         }
         video.setOnErrorListener { _, _, extra ->
             if (useVLC || isFinishing) return@setOnErrorListener true
-            if (!ready && playbackUri == uri && extra == MediaPlayer.MEDIA_ERROR_IO &&
-                intent.getBooleanExtra("xtream", false)) {
-                xtreamPlaybackFallback(uri)?.let {
-                    playbackUri = it
-                    open()
-                    return@setOnErrorListener true
-                }
-            }
-            switchToVLC()
+            failed(retryXtream = extra == MediaPlayer.MEDIA_ERROR_IO)
             true
         }
     }
 
-    private fun switchToVLC() {
-        if (useVLC) return
-        if (ready) position = video.currentPosition.coerceAtLeast(0)
-        useVLC = true
-        video.stopPlayback()
+    private fun changePlayer() {
+        releasePlayer()
+        useVLC = !useVLC
         open()
+    }
+
+    private fun releasePlayer() {
+        ready = false
+        systemPlayer = null
+        tracks.attach(null)
+        trackButton.isEnabled = false
+        controls.hide()
+        video.setMediaController(null)
+        val old = compatibility
+        compatibility = null
+        old?.close()
+        if (!useVLC) video.stopPlayback()
     }
 
     private fun recordPlayback() {
@@ -165,36 +199,53 @@ class PlayerActivity : Activity() {
         Library.writes.execute { Library.open(applicationContext).played(key) }
     }
 
-    private fun failed() {
-        ready = false
-        progress.visibility = View.GONE
-        compatibility?.close()
-        compatibility = null
+    private fun failed(retryXtream: Boolean) {
         if (isFinishing || errorDialog?.isShowing == true) return
+        if (retryXtream && !ready && playbackUri == uri && intent.getBooleanExtra("xtream", false)) {
+            xtreamPlaybackFallback(uri)?.let { trimmed ->
+                releasePlayer()
+                playbackUri = trimmed
+                open()
+                return
+            }
+        }
+        if (!fallbackTried) {
+            if (ready) {
+                val current = compatibility?.currentPosition ?: video.currentPosition
+                if (current > 0) position = current
+            }
+            fallbackTried = true
+            changePlayer()
+            return
+        }
+        releasePlayer()
+        progress.visibility = View.GONE
         errorDialog = AlertDialog.Builder(this).setTitle("Lecture indisponible")
-            .setMessage("Le lecteur VLC n’a pas pu ouvrir ce média.")
-            .setPositiveButton("Réessayer") { _, _ -> open() }
+            .setMessage("Ce média n’a pu être lu ni avec VLC ni avec le lecteur Android.")
+            .setPositiveButton("Réessayer") { _, _ ->
+                fallbackTried = false
+                open()
+            }
             .setNegativeButton("Fermer") { _, _ -> finish() }
             .setOnCancelListener { finish() }.show()
     }
 
     private fun open() {
         ready = false
-        tracks.attach(null)
         progress.message = "Ouverture…"
         progress.visibility = View.VISIBLE
+        switchPlayer.text = if (useVLC) "Système" else "VLC"
+        switchPlayer.contentDescription = if (useVLC) "Passer au lecteur Android" else "Passer au lecteur VLC"
+        video.visibility = if (useVLC) View.GONE else View.VISIBLE
+        trackButton.isEnabled = false
         if (!useVLC) {
+            video.setMediaController(controls)
             video.setVideoURI(playbackUri)
             return
         }
-        switchPlayer.visibility = View.GONE
-        video.visibility = View.GONE
-        tracks.button.visibility = View.GONE
-        vlcTracks.visibility = View.VISIBLE
-        vlcTracks.isEnabled = false
         progress.message = "Chargement avec VLC…"
         try {
-            val next = CompatibilityPlayer(this, screen)
+            val next = CompatibilityPlayer(this, screen, controls, vlcChoices)
             compatibility = next
             next.open(playbackUri, position) eventListener@{ event ->
                 if (compatibility !== next) return@eventListener
@@ -204,30 +255,34 @@ class PlayerActivity : Activity() {
                         ready = true
                         if (first && (!active || !playing)) next.pause()
                         progress.visibility = View.GONE
-                        vlcTracks.isEnabled = true
+                        trackButton.isEnabled = true
                         recordPlayback()
-                        if (first) next.showControls()
+                        if (first) controls.show()
                     }
                     Event.Buffering -> {
+                        if (ready) progress.message = "Mise en mémoire tampon…"
                         progress.visibility = if (event.buffering < 100) View.VISIBLE else View.GONE
                     }
+                    Event.SeekableChanged, Event.PausableChanged -> if (ready) controls.setEnabled(true)
                     Event.EndReached -> {
                         position = 0
                         progress.visibility = View.GONE
-                        next.showControls()
+                        controls.show(0)
                     }
-                    Event.EncounteredError -> failed()
+                    Event.EncounteredError -> failed(retryXtream = true)
                 }
             }
-        } catch (_: Exception) { failed() }
+        } catch (_: Exception) { failed(retryXtream = false) }
     }
 
-    override fun onStart() { super.onStart(); open() }
     override fun onResume() {
         super.onResume()
-        if (active) return
+        if (active || isFinishing) return
         active = true
-        if (ready && playing) compatibility?.start() ?: video.start()
+        if (needsOpen) {
+            needsOpen = false
+            open()
+        } else if (ready && playing) compatibility?.start() ?: video.start()
     }
     override fun onPause() {
         if (!isInMultiWindowMode) pausePlayback()
@@ -251,18 +306,17 @@ class PlayerActivity : Activity() {
     }
     override fun onStop() {
         if (active) pausePlayback()
-        ready = false
-        tracks.attach(null)
         errorDialog?.dismiss()
         errorDialog = null
-        compatibility?.close()
-        compatibility = null
-        video.stopPlayback()
+        releasePlayer()
+        needsOpen = true
         super.onStop()
     }
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
         state.putBoolean("useVLC", useVLC)
+        state.putBoolean("fallbackTried", fallbackTried)
+        state.putBundle("vlcChoices", vlcChoices)
         state.putString("playbackUri", playbackUri.toString())
         tracks.save(state)
         state.putInt("position", position)

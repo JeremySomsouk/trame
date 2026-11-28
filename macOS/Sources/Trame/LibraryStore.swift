@@ -7,6 +7,7 @@ struct LibrarySourceInfo: Identifiable, Sendable {
   let name: String
   let count: Int
   let validators: CatalogValidators?
+  let needsPosterMetadata: Bool
 }
 
 struct LibraryActivity: Codable, Equatable, Sendable {
@@ -21,6 +22,7 @@ private struct SourceRecord: Codable {
   var validators: CatalogValidators?
   var legacy: Bool?
   var hasMediaMetadata: Bool?
+  var hasPosterMetadata: Bool?
 }
 
 private struct CatalogFile: Codable {
@@ -204,7 +206,11 @@ final class LibraryStore: NSObject, @unchecked Sendable {
           }
         }
         let key = film.libraryKey
-        guard index.byKey[key] == nil, !editionURLs.contains(film.url) else { continue }
+        if let position = index.byKey[key] {
+          if index.all[position].posterURL == nil { index.all[position].posterURL = film.posterURL }
+          continue
+        }
+        guard !editionURLs.contains(film.url) else { continue }
         index.byKey[key] = index.all.count
         index.all.append(film)
       }
@@ -214,7 +220,10 @@ final class LibraryStore: NSObject, @unchecked Sendable {
           LibrarySourceInfo(
             id: url, name: url.isFileURL ? url.lastPathComponent : Importer.sourceName(url),
             count: record.films.count,
-            validators: record.hasMediaMetadata == true ? record.validators : nil))
+            validators: record.hasMediaMetadata == true && record.hasPosterMetadata == true
+              ? record.validators : nil,
+            needsPosterMetadata: record.hasPosterMetadata != true && !record.films.isEmpty
+              && !record.films.contains { $0.posterURL != nil }))
       }
     }
     for film in Film.editions {
@@ -287,7 +296,9 @@ final class LibraryStore: NSObject, @unchecked Sendable {
       if catalog.sources[i].films.isEmpty { catalog.sources.remove(at: i) }
     }
     catalog.sources.insert(
-      SourceRecord(origin: origin, films: films, validators: validators, hasMediaMetadata: true),
+      SourceRecord(
+        origin: origin, films: films, validators: validators, hasMediaMetadata: true,
+        hasPosterMetadata: true),
       at: 0)
     return true
   }
@@ -296,8 +307,9 @@ final class LibraryStore: NSObject, @unchecked Sendable {
     let headersChanged = update.validators != record.validators
     record.validators = update.validators
     guard let films = update.films else { return headersChanged }
-    let metadataChanged = record.hasMediaMetadata != true
+    let metadataChanged = record.hasMediaMetadata != true || record.hasPosterMetadata != true
     record.hasMediaMetadata = true
+    record.hasPosterMetadata = true
     let visible =
       record.excluded.map { excluded in films.filter { !excluded.contains($0.url) } } ?? films
     guard visible != record.films else { return headersChanged || metadataChanged }
@@ -305,7 +317,9 @@ final class LibraryStore: NSObject, @unchecked Sendable {
     return true
   }
 
-  func refresh(_ updates: [URL: SourceUpdate], then completion: @escaping Completion) {
+  func refresh(
+    _ updates: [URL: SourceUpdate], postersOnly: Bool = false, then completion: @escaping Completion
+  ) {
     change(
       { catalog in
         var changed = false
@@ -313,7 +327,20 @@ final class LibraryStore: NSObject, @unchecked Sendable {
           guard let origin = catalog.sources[i].origin, let update = updates[origin] else {
             continue
           }
-          if Self.replace(&catalog.sources[i], update: update) { changed = true }
+          if postersOnly {
+            // The provider may have changed its lineup. Keep the saved titles, activity and
+            // validators until an explicit catalogue refresh.
+            guard catalog.sources[i].hasPosterMetadata != true, let films = update.films else { continue }
+            let posters = Dictionary(
+              films.lazy.compactMap { film in film.posterURL.map { (film.url, $0) } },
+              uniquingKeysWith: { first, _ in first })
+            for j in catalog.sources[i].films.indices {
+              let url = catalog.sources[i].films[j].url
+              if let poster = posters[url] { catalog.sources[i].films[j].posterURL = poster }
+            }
+            catalog.sources[i].hasPosterMetadata = true
+            changed = true
+          } else if Self.replace(&catalog.sources[i], update: update) { changed = true }
         }
         return changed
       }, then: completion)

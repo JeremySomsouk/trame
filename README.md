@@ -4,14 +4,14 @@
 
 Play a local file, open an M3U playlist or browse an Xtream catalog. Trame pairs a shared Rust catalog engine with a SwiftUI app on macOS and a Kotlin app on Android. Each includes the system player and VLC. Three silent, ten-second films are available offline on first launch. The interface is in French.
 
-[Download Trame 0.1.0](https://github.com/JeremySomsouk/trame/releases/tag/v0.1.0) · [Build from source](#build-from-source) · [Architecture](#architecture)
+[Download Trame 0.1.1](https://github.com/JeremySomsouk/trame/releases/tag/v0.1.1) · [Build from source](#build-from-source) · [Architecture](#architecture)
 
 ## Install
 
 | Platform | Release asset | First launch |
 | --- | --- | --- |
-| macOS 14+, Intel or Apple silicon | `Trame-v0.1.0-macOS-universal.zip` | Unzip in Finder, move **Trame.app** to **Applications**, then open it. |
-| Android 8+ | `Trame-v0.1.0-Android.apk` | Open the APK on your device and, if prompted, allow your file manager to install it. |
+| macOS 14+, Intel or Apple silicon | `Trame-v0.1.1-macOS-universal.zip` | Unzip in Finder, move **Trame.app** to **Applications**, then open it. |
+| Android 8+ | `Trame-v0.1.1-Android.apk` | Open the APK on your device and, if prompted, allow your file manager to install it. |
 
 The Mac app has an ad-hoc signature and has not been notarized by Apple. If Gatekeeper blocks the downloaded app, first try opening it from Applications. If you trust this copy, use **System Settings → Privacy & Security → Open Anyway**. [Apple’s instructions](https://support.apple.com/en-us/guide/mac-help/mh40616/mac)
 
@@ -106,14 +106,14 @@ The signed APK is written to `dist/Trame.apk` with libraries for arm64-v8a, arme
 
 ### Release builds
 
-A version tag such as `v0.1.0` triggers the GitHub Actions workflow that tests and packages the universal Mac ZIP. To reproduce the build locally from the tagged source, run:
+To reproduce the universal Mac ZIP locally from the tagged source, run:
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
-./scripts/build-app.sh --release v0.1.0
+./scripts/build-app.sh --release v0.1.1
 ```
 
-The output is `dist/Trame-v0.1.0-macOS-universal.zip`. CI builds an Android APK with a disposable key for validation. The maintainer builds the downloadable APK with the persistent release key.
+The output is `dist/Trame-v0.1.1-macOS-universal.zip`. The maintainer signs the downloadable Android APK with the persistent release key.
 
 ## License
 

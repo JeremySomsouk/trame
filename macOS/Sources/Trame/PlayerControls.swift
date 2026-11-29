@@ -1,11 +1,11 @@
-import TrameMedia
 import SwiftUI
+import TrameMedia
 
 struct PlayerControls<Tracks: View>: View {
   @AppStorage("interfaceLanguage") private var language = "fr"
   let playing: Bool
   let canPlay: Bool
-  let elapsed: Double
+  let timeline: PlaybackTimeline
   let duration: Double?
   let seekRange: ClosedRange<Double>?
   @Binding var volume: Double
@@ -15,39 +15,21 @@ struct PlayerControls<Tracks: View>: View {
   let seek: (Double) -> Void
   @ViewBuilder let tracks: () -> Tracks
 
-  @ViewState private var preview: Double?
-  @ViewState private var dragging = false
-
   var body: some View {
     VStack(spacing: 6) {
-      HStack(spacing: 9) {
-        Text(Self.clock(preview ?? elapsed))
-        Slider(
-          value: Binding(
-            get: { bounded(preview ?? elapsed) },
-            set: { if dragging { preview = $0 } else { seek(bounded($0)) } }
-          ), in: seekRange ?? 0...1,
-          onEditingChanged: { editing in
-            dragging = editing
-            if !editing, let preview {
-              if seekRange != nil { seek(bounded(preview)) }
-              self.preview = nil
-            }
-          }
-        ).disabled(seekRange == nil)
-          .accessibilityLabel(tr("Position de lecture"))
-          .accessibilityValue(Self.clock(preview ?? elapsed))
-        if let duration { Text(Self.clock(duration)) }
-      }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+      PlaybackScrubber(
+        timeline: timeline, duration: duration, seekRange: seekRange,
+        seek: seek, bounded: bounded, clock: Self.clock)
 
       HStack(spacing: 10) {
-        tool(tr("Reculer de 10 secondes"), "gobackward.10") { seek(bounded(elapsed - 10)) }
+        tool(tr("Reculer de 10 secondes"), "gobackward.10") { seek(bounded(timeline.elapsed - 10)) }
           .keyboardShortcut(.leftArrow, modifiers: []).disabled(seekRange == nil)
         tool(
-          playing ? tr("Pause") : tr("Lecture"), playing ? "pause.fill" : "play.fill", action: togglePlay
+          playing ? tr("Pause") : tr("Lecture"), playing ? "pause.fill" : "play.fill",
+          action: togglePlay
         )
         .keyboardShortcut(.space, modifiers: []).disabled(!canPlay)
-        tool(tr("Avancer de 10 secondes"), "goforward.10") { seek(bounded(elapsed + 10)) }
+        tool(tr("Avancer de 10 secondes"), "goforward.10") { seek(bounded(timeline.elapsed + 10)) }
           .keyboardShortcut(.rightArrow, modifiers: []).disabled(seekRange == nil)
         Divider().frame(height: 16)
         tool(
@@ -109,5 +91,38 @@ struct PlayerControls<Tracks: View>: View {
 
   private static func rateLabel(_ rate: Double) -> String {
     rate.formatted(.number.locale(InterfaceLanguage.locale)) + "×"
+  }
+}
+
+private struct PlaybackScrubber: View {
+  let timeline: PlaybackTimeline
+  let duration: Double?
+  let seekRange: ClosedRange<Double>?
+  let seek: (Double) -> Void
+  let bounded: (Double) -> Double
+  let clock: (Double) -> String
+  @ViewState private var preview: Double?
+  @ViewState private var dragging = false
+
+  var body: some View {
+    HStack(spacing: 9) {
+      Text(clock(preview ?? timeline.elapsed))
+      Slider(
+        value: Binding(
+          get: { bounded(preview ?? timeline.elapsed) },
+          set: { if dragging { preview = $0 } else { seek(bounded($0)) } }
+        ), in: seekRange ?? 0...1,
+        onEditingChanged: { editing in
+          dragging = editing
+          if !editing, let preview {
+            if seekRange != nil { seek(bounded(preview)) }
+            self.preview = nil
+          }
+        }
+      ).disabled(seekRange == nil)
+        .accessibilityLabel(tr("Position de lecture"))
+        .accessibilityValue(clock(preview ?? timeline.elapsed))
+      if let duration { Text(clock(duration)) }
+    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
   }
 }

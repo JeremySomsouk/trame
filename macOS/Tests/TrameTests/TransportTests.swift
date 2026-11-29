@@ -36,10 +36,10 @@ private func waitForPlaybackState(
   NotificationCenter.default.post(
     name: AVPlayerItem.failedToPlayToEndTimeNotification, object: oldItem)
   try await waitForPlaybackState {
-    transport.player.timeControlStatus == .playing && transport.player.currentTime().seconds >= 3
+    transport.phase == .available && transport.player.timeControlStatus == .playing
+      && transport.player.currentTime().seconds >= 3
   }
   #expect(transport.player.currentItem !== oldItem)
-  #expect(transport.phase == .available)
   #expect(starts == 1)
   transport.stop()
   #expect(transport.player.currentItem == nil)
@@ -119,4 +119,19 @@ private func waitForPlaybackState(
   #expect(transport.player.currentItem == nil)
   #expect(transport.phase == .idle)
   #expect(!started)
+}
+
+@MainActor
+@Test func playbackPositionFollowsDiscontinuousAndMovingLiveRanges() {
+  let timeline = PlaybackTimeline()
+  let ranges = [10.0...20, 30.0...40]
+  timeline.updatePosition(15, in: ranges)
+  #expect(timeline.seekRange == ranges.first)
+  timeline.updatePosition(31, in: ranges)
+  #expect(timeline.seekRange == ranges.last)
+  timeline.updatePosition(31, in: [32...42])
+  #expect(timeline.seekRange == 32...42)
+  #expect(timeline.elapsed == 31)
+  timeline.updatePosition(31, in: [])
+  #expect(timeline.seekRange == nil)
 }

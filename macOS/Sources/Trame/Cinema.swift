@@ -106,7 +106,7 @@ struct Cinema: View {
         if !appleControls {
           PlayerControls(
             playing: transport.playing, canPlay: transport.canPlay,
-            elapsed: transport.timeline.elapsed, duration: transport.timeline.duration,
+            timeline: transport.timeline, duration: transport.timeline.duration,
             seekRange: transport.timeline.seekRange, volume: $transport.volume,
             muted: $transport.muted, speed: $transport.speed, togglePlay: transport.togglePlay,
             seek: transport.seek

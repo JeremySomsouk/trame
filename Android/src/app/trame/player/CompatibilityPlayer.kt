@@ -7,11 +7,15 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.MediaController
 import android.widget.PopupMenu
+import java.util.concurrent.Executors
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -28,8 +32,10 @@ internal class CompatibilityPlayer(
     private val player = MediaPlayer(engine)
     private val surface = VLCVideoLayout(context)
     private var descriptor: AssetFileDescriptor? = null
+    private var pendingOpen: CancellationSignal? = null
     private var closed = false
     private var ended = false
+    private var pendingSeek = false
     private var pausable = true
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private var resumeOnGain = false
@@ -50,12 +56,10 @@ internal class CompatibilityPlayer(
             }
         }.build()
 
-    fun open(uri: Uri, position: Int, events: (MediaPlayer.Event) -> Unit) {
+    fun open(uri: Uri, position: Int, onOpenFailure: () -> Unit, events: (MediaPlayer.Event) -> Unit) {
         screen.addView(surface, 0, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         player.attachViews(surface, null, true, false)
-        controls.setAnchorView(screen)
-        controls.setMediaPlayer(this)
-        controls.setEnabled(true)
+        controls.bind(this)
         player.setEventListener { event ->
             if (closed) return@setEventListener
             when (event.type) {
@@ -65,19 +69,48 @@ internal class CompatibilityPlayer(
                     restoreTracks()
                 }
                 MediaPlayer.Event.ESAdded -> restoreTracks()
+                MediaPlayer.Event.TimeChanged -> if (pendingSeek) {
+                    pendingSeek = false
+                    controls.playbackChanged()
+                }
                 MediaPlayer.Event.EndReached -> ended = true
             }
             events(event)
         }
-        val media = when (uri.scheme) {
-            "content", "android.resource" -> {
-                val file = requireNotNull(screen.context.contentResolver.openAssetFileDescriptor(uri, "r"))
-                descriptor = file
-                if (file.declaredLength < 0) Media(engine, file.fileDescriptor) else Media(engine, file)
-            }
-            "file", "http", "https" -> Media(engine, uri)
+        when (uri.scheme) {
+            "content", "android.resource" -> openDescriptor(uri, position, onOpenFailure)
+            "file", "http", "https" -> playMedia(Media(engine, uri), position)
             else -> throw IllegalArgumentException(tr("Adresse média non prise en charge"))
         }
+    }
+
+    private fun openDescriptor(uri: Uri, position: Int, onFailure: () -> Unit) {
+        val resolver = screen.context.applicationContext.contentResolver
+        val signal = CancellationSignal()
+        pendingOpen = signal
+        descriptorWorkers.execute {
+            if (signal.isCanceled) return@execute
+            val file = try {
+                resolver.openAssetFileDescriptor(uri, "r", signal)
+            } catch (_: Exception) { null }
+            main.post {
+                pendingOpen = null
+                if (closed) {
+                    file?.close()
+                } else if (file == null) {
+                    onFailure()
+                } else {
+                    descriptor = file
+                    try {
+                        val media = if (file.declaredLength < 0) Media(engine, file.fileDescriptor) else Media(engine, file)
+                        playMedia(media, position)
+                    } catch (_: Exception) { onFailure() }
+                }
+            }
+        }
+    }
+
+    private fun playMedia(media: Media, position: Int) {
         try {
             if (position > 0) media.addOption(":start-time=" + position / 1000.0)
             player.media = media
@@ -141,7 +174,10 @@ internal class CompatibilityPlayer(
     }
     override fun isPlaying(): Boolean = player.isPlaying
     override fun seekTo(pos: Int) {
-        if (player.isSeekable) player.setTime(pos.toLong().coerceAtLeast(0L), true)
+        if (player.isSeekable) {
+            pendingSeek = true
+            player.setTime(pos.toLong().coerceAtLeast(0L))
+        }
     }
     override fun getDuration(): Int = player.length.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
     override fun getCurrentPosition(): Int = if (ended) 0 else player.time.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
@@ -154,6 +190,7 @@ internal class CompatibilityPlayer(
     fun close() {
         if (closed) return
         closed = true
+        pendingOpen?.cancel()
         controls.hide()
         audioManager.abandonAudioFocusRequest(focus)
         player.setEventListener(null)
@@ -163,5 +200,10 @@ internal class CompatibilityPlayer(
         player.release()
         engine.release()
         descriptor?.close()
+    }
+
+    private companion object {
+        val descriptorWorkers = Executors.newFixedThreadPool(2)
+        val main = Handler(Looper.getMainLooper())
     }
 }

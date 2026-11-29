@@ -1,6 +1,22 @@
-import TrameMedia
 import AVFoundation
 import Combine
+import Observation
+import TrameMedia
+
+@MainActor
+@Observable final class PlaybackTimeline {
+  var elapsed = 0.0
+  var duration: Double?
+  var seekRange: ClosedRange<Double>?
+
+  func updatePosition(_ seconds: Double, in ranges: [ClosedRange<Double>]) {
+    let position = seconds.isFinite ? max(0, seconds) : 0
+    // Playback can cross a discontinuity without a metadata change.
+    let range = ranges.first { $0.contains(position) } ?? ranges.last
+    if seekRange != range { seekRange = range }
+    if elapsed != position { elapsed = position }
+  }
+}
 
 @MainActor
 final class Transport: ObservableObject {
@@ -9,13 +25,8 @@ final class Transport: ObservableObject {
     case failed(String)
   }
 
-  struct Timeline: Equatable {
-    var elapsed = 0.0
-    var duration: Double?
-    var seekRange: ClosedRange<Double>?
-  }
-
-  @Published private(set) var timeline = Timeline()
+  let timeline = PlaybackTimeline()
+  private var seekableRanges: [ClosedRange<Double>] = []
   @Published private(set) var playing = false
   @Published private(set) var player = AVPlayer()
   @Published private(set) var phase: Phase = .idle
@@ -74,8 +85,12 @@ final class Transport: ObservableObject {
       player.observe(\.volume, options: [.new]) { _, _ in settingsChanged() },
       player.observe(\.isMuted, options: [.new]) { _, _ in settingsChanged() },
       player.observe(\.defaultRate, options: [.new]) { _, _ in settingsChanged() },
-      item.observe(\.duration, options: [.new]) { _, _ in refresh() },
-      item.observe(\.seekableTimeRanges, options: [.new]) { _, _ in refresh() },
+      item.observe(\.duration, options: [.new]) { [weak self] item, _ in
+        Task { @MainActor in self?.updateMetadata(item) }
+      },
+      item.observe(\.seekableTimeRanges, options: [.new]) { [weak self] item, _ in
+        Task { @MainActor in self?.updateMetadata(item) }
+      },
       item.observe(\.status, options: [.initial, .new]) { _, _ in refresh() },
       player.observe(\.timeControlStatus, options: [.new]) { _, _ in refresh() },
       player.observe(\.status, options: [.new]) { _, _ in refresh() },
@@ -119,7 +134,7 @@ final class Transport: ObservableObject {
     let active = player.timeControlStatus != .paused
     if active != playing { playing = active }
     guard item.status == .readyToPlay else { return }
-    updateTimeline(item)
+    if phase == .opening { updateMetadata(item) } else { updateTimeline(item) }
     if seekOnReady, let resumeTime {
       seekOnReady = false
       let tolerance = CMTime(value: 1, timescale: 2)
@@ -137,23 +152,26 @@ final class Transport: ObservableObject {
     }
   }
 
-  private func updateTimeline(_ item: AVPlayerItem) {
+  private func updateMetadata(_ item: AVPlayerItem) {
     guard player.currentItem === item, item.status == .readyToPlay else { return }
-    let elapsed = item.currentTime().seconds
     let duration = item.duration.seconds
-    let length = duration.isFinite && duration > 0 ? duration : nil
-    let position = elapsed.isFinite ? max(0, elapsed) : 0
-    let ranges = item.seekableTimeRanges.compactMap { value -> ClosedRange<Double>? in
-      let start = value.timeRangeValue.start.seconds
-      let end = value.timeRangeValue.end.seconds
+    timeline.duration = duration.isFinite && duration > 0 ? duration : nil
+    seekableRanges = item.seekableTimeRanges.compactMap { value in
+      let range = value.timeRangeValue
+      let start = range.start.seconds
+      let end = range.end.seconds
       guard start.isFinite, end.isFinite, end > start else { return nil }
       return start...end
     }
-    // A live stream can advertise a moving, discontinuous DVR window.
-    let range = ranges.first { $0.contains(position) } ?? ranges.last
-    let fileRange = url?.isFileURL == true ? length.map { 0...$0 } : nil
-    let next = Timeline(elapsed: position, duration: length, seekRange: range ?? fileRange)
-    if next != timeline { timeline = next }
+    if seekableRanges.isEmpty, url?.isFileURL == true, let length = timeline.duration {
+      seekableRanges = [0...length]
+    }
+    updateTimeline(item)
+  }
+
+  private func updateTimeline(_ item: AVPlayerItem) {
+    guard player.currentItem === item, item.status == .readyToPlay else { return }
+    timeline.updatePosition(item.currentTime().seconds, in: seekableRanges)
   }
 
   var canPlay: Bool { phase == .available || phase == .buffering }
@@ -248,7 +266,10 @@ final class Transport: ObservableObject {
     }
     reachedEnd = false
     if playing { playing = false }
-    if timeline != Timeline() { timeline = Timeline() }
+    seekableRanges.removeAll()
+    timeline.elapsed = 0
+    timeline.duration = nil
+    timeline.seekRange = nil
     if let item = player.currentItem {
       item.cancelPendingSeeks()
       player.pause()

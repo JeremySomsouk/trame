@@ -1,41 +1,164 @@
 package app.trame.player
 
 import android.content.Context
+import android.view.Gravity
 import android.view.MotionEvent
-import android.widget.MediaController
+import android.view.View
+import android.view.accessibility.AccessibilityManager
+import android.widget.LinearLayout
+import android.widget.MediaController.MediaPlayerControl
+import android.widget.SeekBar
+import java.util.Locale
 
-// MediaController calls seekTo for every movement of the thumb. Show its
-// preview time while dragging, then seek the stream once when the finger lifts.
-internal class SeekController(context: Context) : MediaController(context) {
+internal class SeekController(context: Context, private val onShown: (Boolean) -> Unit) : LinearLayout(context) {
     private var player: MediaPlayerControl? = null
-    private var touching = false
-    private var preview: Int? = null
-
-    override fun setMediaPlayer(next: MediaPlayerControl) {
-        player = next
-        touching = false
-        preview = null
-        super.setMediaPlayer(object : MediaPlayerControl by next {
-            override fun seekTo(pos: Int) {
-                if (touching) preview = pos else next.seekTo(pos)
+    private var dragging = false
+    private var cancelled = false
+    private var duration = 0
+    private var displayedSecond = -1
+    private var displayedDuration = -1
+    private val elapsed = context.label("0:00", 14f)
+    private val total = context.label("", 14f, muted)
+    private val bar = SeekBar(context)
+    private val play = context.iconButton(R.drawable.ic_play, tr("Lecture")) {
+        player?.let { if (it.isPlaying) it.pause() else it.start() }
+        show()
+    }
+    private val back = context.action("−10 s") { skip(-10000) }
+    private val ahead = context.action("+10 s") { skip(10000) }
+    private val accessibility = context.getSystemService(AccessibilityManager::class.java)
+    private val fade = Runnable { if (!dragging && player?.isPlaying == true && !hasFocus()) hide() }
+    private val tick = object : Runnable {
+        override fun run() {
+            if (visibility == View.VISIBLE && player != null) {
+                if (refresh()) postDelayed(this, 500)
             }
-            override fun getCurrentPosition(): Int = preview ?: next.currentPosition
+        }
+    }
+
+    init {
+        orientation = VERTICAL
+        visibility = View.GONE
+        setBackgroundColor(0xeb17181a.toInt())
+        isClickable = true
+        pad(12, 0)
+        val timeline = context.row()
+        timeline.addView(elapsed)
+        timeline.addView(bar, LayoutParams(0, context.dp(48), 1f))
+        timeline.addView(total)
+        addView(timeline)
+        val transport = context.row().apply { gravity = Gravity.CENTER }
+        back.contentDescription = tr("Reculer de 10 secondes")
+        ahead.contentDescription = tr("Avancer de 10 secondes")
+        for (button in listOf(back, play, ahead)) transport.addView(button)
+        addView(transport)
+        bar.contentDescription = tr("Position de lecture")
+        bar.max = 10000
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onStartTrackingTouch(view: SeekBar) {
+                dragging = true
+                removeCallbacks(fade)
+            }
+            override fun onProgressChanged(view: SeekBar, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val target = target()
+                showPosition(target)
+                if (!dragging) player?.seekTo(target) // Keyboard and accessibility actions.
+            }
+            override fun onStopTrackingTouch(view: SeekBar) {
+                dragging = false
+                if (!cancelled && bar.isEnabled) player?.seekTo(target())
+                if (cancelled) playbackChanged()
+                scheduleHide()
+            }
         })
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        val action = event.actionMasked
-        if (action == MotionEvent.ACTION_DOWN) {
-            touching = true
-            preview = null
+        cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun target() = (duration.toLong() * bar.progress / bar.max).toInt()
+
+    private fun skip(delta: Int) {
+        val current = player ?: return
+        val position = (current.currentPosition.toLong() + delta).coerceIn(0L, duration.toLong()).toInt()
+        current.seekTo(position)
+        showPosition(position)
+        if (duration > 0) bar.progress = (position.toLong() * bar.max / duration).toInt()
+        scheduleHide()
+    }
+
+    fun bind(next: MediaPlayerControl?) {
+        hide()
+        player = next
+    }
+
+    fun show(timeout: Int = 3500) {
+        if (player == null) return
+        visibility = View.VISIBLE
+        onShown(true)
+        playbackChanged()
+        scheduleHide(timeout)
+    }
+
+    private fun scheduleHide(timeout: Int = 3500) {
+        removeCallbacks(fade)
+        if (timeout > 0 && !accessibility.isTouchExplorationEnabled) postDelayed(fade, timeout.toLong())
+    }
+
+    fun hide() {
+        onShown(false)
+        visibility = View.GONE
+        dragging = false
+        removeCallbacks(tick)
+        removeCallbacks(fade)
+    }
+
+    fun playbackChanged() {
+        removeCallbacks(tick)
+        tick.run()
+    }
+
+    private fun refresh(): Boolean {
+        val current = player ?: return false
+        val playing = current.isPlaying
+        val description = tr(if (playing) "Pause" else "Lecture")
+        if (play.contentDescription != description) {
+            play.contentDescription = description
+            play.tooltipText = description
+            play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         }
-        val handled = super.dispatchTouchEvent(event)
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-            touching = false
-            val position = preview
-            preview = null
-            if (position != null && action == MotionEvent.ACTION_UP) player?.seekTo(position)
+        play.isEnabled = !playing || current.canPause()
+        duration = current.duration.coerceAtLeast(0)
+        val seekable = duration > 0 && (current.canSeekForward() || current.canSeekBackward())
+        bar.isEnabled = seekable
+        ahead.isEnabled = seekable && current.canSeekForward()
+        back.isEnabled = seekable && current.canSeekBackward()
+        if (duration != displayedDuration) {
+            total.text = if (duration > 0) time(duration) else "—"
+            displayedDuration = duration
         }
-        return handled
+        if (!dragging) {
+            val position = current.currentPosition.coerceAtLeast(0)
+            showPosition(position)
+            bar.progress = if (duration > 0) (position.toLong() * bar.max / duration).toInt() else 0
+        }
+        return playing
+    }
+
+    private fun showPosition(position: Int) {
+        val second = position / 1000
+        if (displayedSecond != second) {
+            elapsed.text = time(position)
+            displayedSecond = second
+        }
+    }
+
+    private fun time(ms: Int): String {
+        val sec = ms / 1000
+        return if (sec >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60)
+        else String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60)
     }
 }

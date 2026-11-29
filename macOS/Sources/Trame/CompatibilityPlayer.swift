@@ -8,7 +8,7 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
     "--quiet", "--no-video-title-show", "--no-metadata-network-access",
   ])
   @Published var state = VLCMediaPlayerState.opening
-  @Published var elapsed = 0.0
+  let timeline = PlaybackTimeline()
   @Published var volume = 1.0 { didSet { player.audio?.volume = Int32((volume * 100).rounded()) } }
   @Published var muted = false { didSet { player.audio?.isMuted = muted } }
   @Published var speed = 1.0 { didSet { player.rate = Float(speed) } }
@@ -31,7 +31,7 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
   func open(_ url: URL, offset: Double, autoplay: Bool, ready: @escaping () -> Void) {
     self.ready = ready
     state = .opening
-    elapsed = offset
+    timeline.elapsed = offset
     wantsPlayback = autoplay
     let media = VLCMedia(url: url)
     if offset.isFinite && offset > 0 { media.addOption(":start-time=\(offset)") }
@@ -56,7 +56,7 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
   }
 
   func mediaPlayerTimeChanged(_ notification: Notification) {
-    if let ms = player.time.value?.doubleValue { elapsed = max(0, ms / 1000) }
+    if let ms = player.time.value?.doubleValue { timeline.elapsed = max(0, ms / 1000) }
     if player.isPlaying {
       if state != .playing { state = .playing }
       started()
@@ -110,7 +110,7 @@ struct CompatibilityPlayer: View {
         if session.state == .error {
           VStack {
             Text(tr("Le lecteur VLC n’a pas pu ouvrir ce média."))
-            Button(tr("Réessayer")) { restart(at: session.elapsed) }
+            Button(tr("Réessayer")) { restart(at: session.timeline.elapsed) }
           }.padding().background(panel)
         } else if session.state == .opening
           || (session.state == .buffering && session.wantsPlayback)
@@ -121,13 +121,13 @@ struct CompatibilityPlayer: View {
         minWidth: 0, maxWidth: .infinity, minHeight: 100, idealHeight: 334, maxHeight: .infinity)
       PlayerControls(
         playing: session.wantsPlayback && session.state != .error, canPlay: session.canToggle,
-        elapsed: session.elapsed, duration: session.duration,
+        timeline: session.timeline, duration: session.duration,
         seekRange: player.isSeekable ? session.duration.map { 0...$0 } : nil,
         volume: $session.volume, muted: $session.muted, speed: $session.speed,
         togglePlay: togglePlay,
         seek: { seconds in
           player.time = VLCTime(number: NSNumber(value: seconds * 1000))
-          session.elapsed = seconds
+          session.timeline.elapsed = seconds
         }
       ) {
         VLCTrackButton(player: player).fixedSize()

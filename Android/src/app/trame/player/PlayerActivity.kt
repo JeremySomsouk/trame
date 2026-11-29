@@ -8,6 +8,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
+import android.view.KeyEvent
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -61,8 +62,7 @@ class PlayerActivity : Activity() {
         super.onCreate(state)
         uri = intent.getStringExtra("uri")?.let(Uri::parse) ?: run { finish(); return }
         playbackUri = state?.getString("playbackUri")?.let(Uri::parse) ?: uri
-        val imported = uri.scheme != "android.resource"
-        useVLC = state?.getBoolean("useVLC", imported) ?: imported
+        useVLC = state?.getBoolean("useVLC") ?: false
         fallbackTried = state?.getBoolean("fallbackTried") ?: false
         vlcChoices = state?.getBundle("vlcChoices") ?: Bundle()
         position = state?.getInt("position") ?: 0
@@ -107,40 +107,60 @@ class PlayerActivity : Activity() {
         }
         bar.addView(switchPlayer)
         bar.addView(action(tr("Fermer")) { finish() }.apply { setTextColor(coral) })
-        root.addView(bar)
         screen = FrameLayout(this)
         root.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
         video = object : VideoView(this) {
+            override fun start() {
+                super.start()
+                controls.playbackChanged()
+            }
+
+            override fun pause() {
+                super.pause()
+                controls.playbackChanged()
+            }
+
             override fun seekTo(msec: Int) {
                 val player = systemPlayer
                 if (player == null) super.seekTo(msec)
-                else player.seekTo(msec.toLong().coerceAtLeast(0L), MediaPlayer.SEEK_CLOSEST_SYNC)
+                else player.seekTo(msec.toLong().coerceAtLeast(0L), MediaPlayer.SEEK_CLOSEST)
             }
         }
         screen.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        controls = SeekController(this)
+        controls = SeekController(this) { showing ->
+            bar.visibility = if (!ready || showing) View.VISIBLE else View.GONE
+        }
         screen.addView(View(this).apply {
             contentDescription = tr("Afficher ou masquer les commandes de lecture")
             isFocusable = true
             setOnClickListener {
                 if (ready) {
-                    if (controls.isShowing) controls.hide() else controls.show()
+                    if (controls.visibility == View.VISIBLE) controls.hide() else controls.show()
                 }
             }
         }, FrameLayout.LayoutParams(-1, -1))
-        screen.addView(tracks.caption, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            setMargins(dp(8), 0, dp(8), dp(32))
-        })
         progress = LoadingSignal(this, tr("Ouverture…")).apply {
             pad(14, 9)
             background = shape(panel, 6)
         }
         screen.addView(progress, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        val footer = column().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(tracks.caption, LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(dp(8), 0, dp(8), dp(8))
+            })
+            addView(controls)
+        }
+        screen.addView(footer, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        screen.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         setContentView(root)
 
         video.setOnPreparedListener { player ->
             if (useVLC) return@setOnPreparedListener
             systemPlayer = player
+            player.setOnSeekCompleteListener { sender ->
+                if (systemPlayer === sender) controls.playbackChanged()
+            }
             tracks.attach(player)
             ready = true
             trackButton.isEnabled = true
@@ -148,6 +168,7 @@ class PlayerActivity : Activity() {
             if (position > 0) video.seekTo(position)
             if (playing && active) video.start()
             recordPlayback()
+            controls.bind(video)
             controls.show()
         }
         video.setOnInfoListener { _, what, _ ->
@@ -186,8 +207,7 @@ class PlayerActivity : Activity() {
         systemPlayer = null
         tracks.attach(null)
         trackButton.isEnabled = false
-        controls.hide()
-        video.setMediaController(null)
+        controls.bind(null)
         val old = compatibility
         compatibility = null
         old?.close()
@@ -241,7 +261,6 @@ class PlayerActivity : Activity() {
         video.visibility = if (useVLC) View.GONE else View.VISIBLE
         trackButton.isEnabled = false
         if (!useVLC) {
-            video.setMediaController(controls)
             video.setVideoURI(playbackUri)
             return
         }
@@ -249,7 +268,9 @@ class PlayerActivity : Activity() {
         try {
             val next = CompatibilityPlayer(this, screen, controls, vlcChoices)
             compatibility = next
-            next.open(playbackUri, position) eventListener@{ event ->
+            next.open(playbackUri, position, onOpenFailure = {
+                if (compatibility === next) failed(retryXtream = false)
+            }) eventListener@{ event ->
                 if (compatibility !== next) return@eventListener
                 when (event.type) {
                     Event.Playing -> {
@@ -259,13 +280,14 @@ class PlayerActivity : Activity() {
                         progress.visibility = View.GONE
                         trackButton.isEnabled = true
                         recordPlayback()
-                        if (first) controls.show()
+                        if (first) controls.show() else controls.playbackChanged()
                     }
+                    Event.Paused, Event.SeekableChanged, Event.PausableChanged, Event.LengthChanged ->
+                        controls.playbackChanged()
                     Event.Buffering -> {
                         if (ready) progress.message = tr("Mise en mémoire tampon…")
                         progress.visibility = if (event.buffering < 100) View.VISIBLE else View.GONE
                     }
-                    Event.SeekableChanged, Event.PausableChanged -> if (ready) controls.setEnabled(true)
                     Event.EndReached -> {
                         position = 0
                         progress.visibility = View.GONE
@@ -275,6 +297,27 @@ class PlayerActivity : Activity() {
                 }
             }
         } catch (_: Exception) { failed(retryXtream = false) }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (ready && event.keyCode in mediaKeys) {
+            val player: MediaController.MediaPlayerControl = compatibility ?: video
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> player.start()
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> if (player.canPause()) player.pause()
+                    else -> if (!player.isPlaying) player.start() else if (player.canPause()) player.pause()
+                }
+                controls.show()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private companion object {
+        val mediaKeys = setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK)
     }
 
     override fun onResume() {

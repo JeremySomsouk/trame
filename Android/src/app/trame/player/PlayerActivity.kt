@@ -14,6 +14,7 @@ import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -52,8 +53,8 @@ class PlayerActivity : Activity() {
     private var compatibility: CompatibilityPlayer? = null
     private var useVLC = true
     private var fullscreen = false
-    private var fullscreenFraming = VideoFraming.CROP
-    private val framing get() = if (fullscreen) fullscreenFraming else VideoFraming.FIT
+    private lateinit var picture: FrameLayout
+    private var framing = VideoFraming()
     private lateinit var framingButton: Button
     private lateinit var fullscreenButton: ImageButton
     private var fullscreenBack: OnBackInvokedCallback? = null
@@ -79,9 +80,10 @@ class PlayerActivity : Activity() {
         playbackUri = state?.getString("playbackUri")?.let(Uri::parse) ?: uri
         useVLC = state?.getBoolean("useVLC", true) ?: true
         fallbackTried = state?.getBoolean("fallbackTried") ?: false
-        val savedFraming = state?.getString("fullscreenFraming")
-            ?: getPreferences(MODE_PRIVATE).getString("fullscreenFraming", null)
-        fullscreenFraming = VideoFraming.restore(savedFraming)
+        if (state != null) {
+            framing = VideoFraming(state.getFloat("pictureScale", 1f),
+                state.getFloat("pictureX"), state.getFloat("pictureY"))
+        }
         vlcChoices = state?.getBundle("vlcChoices") ?: Bundle()
         position = state?.getInt("position") ?: 0
         playing = state?.getBoolean("playing", true) ?: true
@@ -123,11 +125,14 @@ class PlayerActivity : Activity() {
         }
         bar.addView(fullscreenButton, dp(48), dp(48))
         framingButton = action(tr("Format vidéo")) {
-            val modes = VideoFraming.entries
+            val options = arrayOf(tr("Afficher l’image entière"), tr("Zoomer et recadrer"))
             AlertDialog.Builder(this).setTitle(tr("Format vidéo"))
-                .setSingleChoiceItems(modes.map { tr(it.label) }.toTypedArray(), modes.indexOf(fullscreenFraming)) { dialog, index ->
-                    fullscreenFraming = modes[index]
-                    getPreferences(MODE_PRIVATE).edit().putString("fullscreenFraming", fullscreenFraming.name).apply()
+                .setItems(options) { dialog, index ->
+                    val aspect = if (useVLC) compatibility?.displayAspectRatio
+                        else if (video.height > 0) video.width.toFloat() / video.height else null
+                    framing = if (index == 1 && aspect != null && screen.height > 0) {
+                        VideoFraming.fill(aspect, screen.width.toFloat() / screen.height)
+                    } else VideoFraming()
                     applyFraming()
                     dialog.dismiss()
                 }.show()
@@ -146,19 +151,10 @@ class PlayerActivity : Activity() {
         bar.addView(action(tr("Fermer")) { finish() }.apply { setTextColor(coral) })
         screen = FrameLayout(this)
         root.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
+        picture = FrameLayout(this)
+        screen.addView(picture, FrameLayout.LayoutParams(-1, -1))
+        picture.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyFraming() }
         video = object : VideoView(this) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                if (!fullscreen) {
-                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-                    return
-                }
-                // Unconstrained VideoView measurement reports the current stream's display dimensions.
-                super.onMeasure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
-                val (width, height) = framing.surfaceSize(MeasureSpec.getSize(widthMeasureSpec),
-                    MeasureSpec.getSize(heightMeasureSpec), measuredWidth, measuredHeight)
-                setMeasuredDimension(width, height)
-            }
-
             override fun start() {
                 super.start()
                 controls.playbackChanged()
@@ -175,7 +171,7 @@ class PlayerActivity : Activity() {
                 else player.seekTo(msec.toLong().coerceAtLeast(0L), MediaPlayer.SEEK_CLOSEST)
             }
         }
-        screen.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        picture.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         controls = SeekController(this) { showing ->
             bar.visibility = if (!ready || showing) View.VISIBLE else View.GONE
         }
@@ -192,13 +188,37 @@ class PlayerActivity : Activity() {
 
                 override fun onSingleTapConfirmed(event: MotionEvent) = performClick()
 
-                override fun onDoubleTap(event: MotionEvent): Boolean {
-                    if (ready) controls.skip(if (event.x < width / 2f) -10_000 else 10_000)
+                override fun onDoubleTapEvent(event: MotionEvent): Boolean {
+                    if (ready && event.actionMasked == MotionEvent.ACTION_UP) {
+                        controls.skip(if (event.x < width / 2f) -10_000 else 10_000)
+                    }
                     return true
                 }
             })
+            val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    if (ready && width > 0 && height > 0) {
+                        framing = framing.pinch(detector.scaleFactor, detector.focusX / width, detector.focusY / height)
+                        applyFraming()
+                    }
+                    return true
+                }
+            }).apply {
+                isQuickScaleEnabled = false
+                isStylusScaleEnabled = false
+            }
+            var multiTouch = false
             setOnTouchListener { _, event ->
-                gestures.onTouchEvent(event)
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) multiTouch = false
+                if (!multiTouch && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                    multiTouch = true
+                    val cancel = MotionEvent.obtain(event)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    gestures.onTouchEvent(cancel)
+                    cancel.recycle()
+                }
+                pinch.onTouchEvent(event)
+                if (!multiTouch) gestures.onTouchEvent(event)
                 true
             }
         }, FrameLayout.LayoutParams(-1, -1))
@@ -318,8 +338,12 @@ class PlayerActivity : Activity() {
     }
 
     private fun applyFraming() {
-        video.requestLayout()
-        compatibility?.setFraming(framing)
+        picture.pivotX = 0f
+        picture.pivotY = 0f
+        picture.scaleX = framing.scale
+        picture.scaleY = framing.scale
+        picture.translationX = framing.offsetX * picture.width
+        picture.translationY = framing.offsetY * picture.height
     }
 
     private fun leaveFullscreen() {
@@ -403,9 +427,9 @@ class PlayerActivity : Activity() {
         }
         progress.message = tr("Chargement avec VLC…")
         try {
-            val next = CompatibilityPlayer(this, screen, controls, vlcChoices)
+            val next = CompatibilityPlayer(this, picture, controls, vlcChoices)
             compatibility = next
-            next.open(playbackUri, position, framing, onOpenFailure = {
+            next.open(playbackUri, position, onOpenFailure = {
                 if (compatibility === next) failed(retryXtream = false)
             }) eventListener@{ event ->
                 if (compatibility !== next) return@eventListener
@@ -498,7 +522,9 @@ class PlayerActivity : Activity() {
         super.onSaveInstanceState(state)
         state.putBoolean("useVLC", useVLC)
         state.putBoolean("fullscreen", fullscreen)
-        state.putString("fullscreenFraming", fullscreenFraming.name)
+        state.putFloat("pictureScale", framing.scale)
+        state.putFloat("pictureX", framing.offsetX)
+        state.putFloat("pictureY", framing.offsetY)
         state.putBoolean("fallbackTried", fallbackTried)
         state.putBundle("vlcChoices", vlcChoices)
         state.putString("playbackUri", playbackUri.toString())

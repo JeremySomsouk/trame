@@ -24,8 +24,10 @@ internal class SeekController(context: Context, private val onShown: (Boolean) -
         player?.let { if (it.isPlaying) it.pause() else it.start() }
         show()
     }
-    private val back = context.action("−10 s") { skip(-10000) }
-    private val ahead = context.action("+10 s") { skip(10000) }
+    private val backMinute = context.action("−1 min") { skip(-60_000) }
+    private val back = context.action("−10 s") { skip(-10_000) }
+    private val ahead = context.action("+10 s") { skip(10_000) }
+    private val aheadMinute = context.action("+1 min") { skip(60_000) }
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
     private val fade = Runnable { if (!dragging && player?.isPlaying == true && !hasFocus()) hide() }
     private val tick = object : Runnable {
@@ -48,9 +50,11 @@ internal class SeekController(context: Context, private val onShown: (Boolean) -
         timeline.addView(total)
         addView(timeline)
         val transport = context.row().apply { gravity = Gravity.CENTER }
+        backMinute.contentDescription = tr("Reculer d’une minute")
         back.contentDescription = tr("Reculer de 10 secondes")
         ahead.contentDescription = tr("Avancer de 10 secondes")
-        for (button in listOf(back, play, ahead)) transport.addView(button)
+        aheadMinute.contentDescription = tr("Avancer d’une minute")
+        for (button in listOf(backMinute, back, play, ahead, aheadMinute)) transport.addView(button)
         addView(transport)
         bar.contentDescription = tr("Position de lecture")
         bar.max = 10000
@@ -81,12 +85,16 @@ internal class SeekController(context: Context, private val onShown: (Boolean) -
 
     private fun target() = (duration.toLong() * bar.progress / bar.max).toInt()
 
-    private fun skip(delta: Int) {
+    fun skip(delta: Int) {
         val current = player ?: return
-        val position = (current.currentPosition.toLong() + delta).coerceIn(0L, duration.toLong()).toInt()
+        val length = current.duration
+        val canSkip = if (delta < 0) current.canSeekBackward() else current.canSeekForward()
+        if (length <= 0 || !canSkip) return
+        if (visibility != View.VISIBLE) show()
+        val position = (current.currentPosition.toLong() + delta).coerceIn(0L, length.toLong()).toInt()
         current.seekTo(position)
         showPosition(position)
-        if (duration > 0) bar.progress = (position.toLong() * bar.max / duration).toInt()
+        bar.progress = (position.toLong() * bar.max / length).toInt()
         scheduleHide()
     }
 
@@ -136,6 +144,8 @@ internal class SeekController(context: Context, private val onShown: (Boolean) -
         bar.isEnabled = seekable
         ahead.isEnabled = seekable && current.canSeekForward()
         back.isEnabled = seekable && current.canSeekBackward()
+        backMinute.isEnabled = back.isEnabled
+        aheadMinute.isEnabled = ahead.isEnabled
         if (duration != displayedDuration) {
             total.text = if (duration > 0) time(duration) else "—"
             displayedDuration = duration

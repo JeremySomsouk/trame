@@ -10,8 +10,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.TextUtils
+import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -50,7 +52,7 @@ class PlayerActivity : Activity() {
     private var compatibility: CompatibilityPlayer? = null
     private var useVLC = true
     private var fullscreen = false
-    private var fullscreenFraming = VideoFraming.STRETCH
+    private var fullscreenFraming = VideoFraming.CROP
     private val framing get() = if (fullscreen) fullscreenFraming else VideoFraming.FIT
     private lateinit var framingButton: Button
     private lateinit var fullscreenButton: ImageButton
@@ -79,7 +81,7 @@ class PlayerActivity : Activity() {
         fallbackTried = state?.getBoolean("fallbackTried") ?: false
         val savedFraming = state?.getString("fullscreenFraming")
             ?: getPreferences(MODE_PRIVATE).getString("fullscreenFraming", null)
-        fullscreenFraming = VideoFraming.entries.find { it.name == savedFraming } ?: VideoFraming.STRETCH
+        fullscreenFraming = VideoFraming.restore(savedFraming)
         vlcChoices = state?.getBundle("vlcChoices") ?: Bundle()
         position = state?.getInt("position") ?: 0
         playing = state?.getBoolean("playing", true) ?: true
@@ -184,6 +186,20 @@ class PlayerActivity : Activity() {
                 if (ready) {
                     if (controls.visibility == View.VISIBLE) controls.hide() else controls.show()
                 }
+            }
+            val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(event: MotionEvent) = true
+
+                override fun onSingleTapConfirmed(event: MotionEvent) = performClick()
+
+                override fun onDoubleTap(event: MotionEvent): Boolean {
+                    if (ready) controls.skip(if (event.x < width / 2f) -10_000 else 10_000)
+                    return true
+                }
+            })
+            setOnTouchListener { _, event ->
+                gestures.onTouchEvent(event)
+                true
             }
         }, FrameLayout.LayoutParams(-1, -1))
         progress = LoadingSignal(this, tr("Ouverture…")).apply {

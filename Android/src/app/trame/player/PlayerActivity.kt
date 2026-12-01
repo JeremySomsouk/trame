@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.*
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -49,6 +50,9 @@ class PlayerActivity : Activity() {
     private var compatibility: CompatibilityPlayer? = null
     private var useVLC = true
     private var fullscreen = false
+    private var fullscreenFraming = VideoFraming.STRETCH
+    private val framing get() = if (fullscreen) fullscreenFraming else VideoFraming.FIT
+    private lateinit var framingButton: Button
     private lateinit var fullscreenButton: ImageButton
     private var fullscreenBack: OnBackInvokedCallback? = null
     private var fallbackTried = false
@@ -73,6 +77,9 @@ class PlayerActivity : Activity() {
         playbackUri = state?.getString("playbackUri")?.let(Uri::parse) ?: uri
         useVLC = state?.getBoolean("useVLC", true) ?: true
         fallbackTried = state?.getBoolean("fallbackTried") ?: false
+        val savedFraming = state?.getString("fullscreenFraming")
+            ?: getPreferences(MODE_PRIVATE).getString("fullscreenFraming", null)
+        fullscreenFraming = VideoFraming.entries.find { it.name == savedFraming } ?: VideoFraming.STRETCH
         vlcChoices = state?.getBundle("vlcChoices") ?: Bundle()
         position = state?.getInt("position") ?: 0
         playing = state?.getBoolean("playing", true) ?: true
@@ -113,6 +120,18 @@ class PlayerActivity : Activity() {
             }
         }
         bar.addView(fullscreenButton, dp(48), dp(48))
+        framingButton = action(tr("Format vidéo")) {
+            val modes = VideoFraming.entries
+            AlertDialog.Builder(this).setTitle(tr("Format vidéo"))
+                .setSingleChoiceItems(modes.map { tr(it.label) }.toTypedArray(), modes.indexOf(fullscreenFraming)) { dialog, index ->
+                    fullscreenFraming = modes[index]
+                    getPreferences(MODE_PRIVATE).edit().putString("fullscreenFraming", fullscreenFraming.name).apply()
+                    applyFraming()
+                    dialog.dismiss()
+                }.show()
+        }
+        framingButton.visibility = View.GONE
+        bar.addView(framingButton)
         switchPlayer = action("") {
             if (ready) {
                 position = compatibility?.currentPosition ?: video.currentPosition.coerceAtLeast(0)
@@ -126,6 +145,18 @@ class PlayerActivity : Activity() {
         screen = FrameLayout(this)
         root.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
         video = object : VideoView(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                if (!fullscreen) {
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                    return
+                }
+                // Unconstrained VideoView measurement reports the current stream's display dimensions.
+                super.onMeasure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
+                val (width, height) = framing.surfaceSize(MeasureSpec.getSize(widthMeasureSpec),
+                    MeasureSpec.getSize(heightMeasureSpec), measuredWidth, measuredHeight)
+                setMeasuredDimension(width, height)
+            }
+
             override fun start() {
                 super.start()
                 controls.playbackChanged()
@@ -169,6 +200,20 @@ class PlayerActivity : Activity() {
         }
         screen.addView(footer, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         screen.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            if (fullscreen) {
+                view.setPadding(0, 0, 0, 0)
+                val cutout = if (Build.VERSION.SDK_INT >= 28) insets.displayCutout else null
+                bar.setPadding(dp(12) + (cutout?.safeInsetLeft ?: 0), dp(4) + (cutout?.safeInsetTop ?: 0),
+                    dp(12) + (cutout?.safeInsetRight ?: 0), dp(4))
+                footer.setPadding(cutout?.safeInsetLeft ?: 0, 0, cutout?.safeInsetRight ?: 0, cutout?.safeInsetBottom ?: 0)
+                insets
+            } else {
+                bar.pad(12, 4)
+                footer.setPadding(0, 0, 0, 0)
+                view.onApplyWindowInsets(insets)
+            }
+        }
         setContentView(root)
         if (state?.getBoolean("fullscreen") == true) setFullscreen(true)
 
@@ -216,6 +261,15 @@ class PlayerActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun setFullscreen(enabled: Boolean) {
         fullscreen = enabled
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (enabled) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
+        screen.rootView.requestApplyInsets()
+        framingButton.visibility = if (enabled) View.VISIBLE else View.GONE
+        applyFraming()
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.apply {
                 if (enabled) {
@@ -245,6 +299,11 @@ class PlayerActivity : Activity() {
                 fullscreenBack = null
             }
         }
+    }
+
+    private fun applyFraming() {
+        video.requestLayout()
+        compatibility?.setFraming(framing)
     }
 
     private fun leaveFullscreen() {
@@ -330,7 +389,7 @@ class PlayerActivity : Activity() {
         try {
             val next = CompatibilityPlayer(this, screen, controls, vlcChoices)
             compatibility = next
-            next.open(playbackUri, position, onOpenFailure = {
+            next.open(playbackUri, position, framing, onOpenFailure = {
                 if (compatibility === next) failed(retryXtream = false)
             }) eventListener@{ event ->
                 if (compatibility !== next) return@eventListener
@@ -423,6 +482,7 @@ class PlayerActivity : Activity() {
         super.onSaveInstanceState(state)
         state.putBoolean("useVLC", useVLC)
         state.putBoolean("fullscreen", fullscreen)
+        state.putString("fullscreenFraming", fullscreenFraming.name)
         state.putBoolean("fallbackTried", fallbackTried)
         state.putBundle("vlcChoices", vlcChoices)
         state.putString("playbackUri", playbackUri.toString())

@@ -56,9 +56,14 @@ internal class CompatibilityPlayer(
             }
         }.build()
 
-    fun open(uri: Uri, position: Int, onOpenFailure: () -> Unit, events: (MediaPlayer.Event) -> Unit) {
+    fun setFraming(framing: VideoFraming) {
+        player.videoScale = framing.vlcScale
+    }
+
+    fun open(uri: Uri, position: Int, framing: VideoFraming, onOpenFailure: () -> Unit, events: (MediaPlayer.Event) -> Unit) {
         screen.addView(surface, 0, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         player.attachViews(surface, null, true, false)
+        setFraming(framing)
         controls.bind(this)
         player.setEventListener { event ->
             if (closed) return@setEventListener

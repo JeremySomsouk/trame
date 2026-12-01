@@ -1,29 +1,22 @@
 package app.trame.player
 
 import kotlin.math.abs
-import org.videolan.libvlc.MediaPlayer.ScaleType
 
 fun main() {
-    for (saved in listOf(null, "STRETCH", "CROP", "unknown")) {
-        check(VideoFraming.restore(saved) == VideoFraming.CROP)
-    }
-    check(VideoFraming.restore("FIT") == VideoFraming.FIT)
-    check(VideoFraming.CROP.vlcScale == ScaleType.SURFACE_FIT_SCREEN)
-    check(VideoFraming.FIT.vlcScale == ScaleType.SURFACE_BEST_FIT)
-
-    val screens = listOf(2400 to 1080, 1920 to 1080, 1200 to 1600, 1080 to 1080)
-    val videos = listOf(1920 to 1080, 2520 to 1080, 640 to 480, 1080 to 1920)
-    for ((width, height) in screens) {
-        for ((videoWidth, videoHeight) in videos) {
-            for (mode in VideoFraming.entries) {
-                val (w, h) = mode.surfaceSize(width, height, videoWidth, videoHeight)
-                check(w == width || h == height)
-                if (mode == VideoFraming.CROP) check(w >= width && h >= height)
-                else check(w <= width && h <= height)
-                // Rounding the scaled edge to a whole pixel is the only allowed ratio error.
-                check(abs(w.toLong() * videoHeight - h.toLong() * videoWidth) < maxOf(videoWidth, videoHeight))
-            }
+    val fit = VideoFraming()
+    check(fit.scale == 1f && fit.offsetX == 0f && fit.offsetY == 0f)
+    val zoom = fit.pinch(2f, 0.75f, 0.25f)
+    check(zoom == VideoFraming(2f, -0.75f, -0.25f))
+    check(zoom.pinch(0.5f, 0.1f, 0.9f) == fit)
+    check(zoom.pinch(5f, 0.5f, 0.5f).scale == 4f)
+    check(fit.pinch(0.5f, 0f, 1f) == fit)
+    check(zoom.pinch(Float.NaN, 0.5f, 0.5f) == zoom)
+    for (screen in listOf(20f / 9, 16f / 9, 1f, 9f / 16)) {
+        for (video in listOf(21f / 9, 16f / 9, 4f / 3, 9f / 16)) {
+            val fill = VideoFraming.fill(video, screen)
+            check(abs(fill.scale - maxOf(screen / video, video / screen)) < 0.0001f)
+            check(fill.pinch(0.1f, 0.8f, 0.3f) == fit)
+            check(fill.offsetX == fill.offsetY)
         }
     }
-    check(VideoFraming.CROP.surfaceSize(2400, 1080, 1920, 1080) == 2400 to 1350)
 }

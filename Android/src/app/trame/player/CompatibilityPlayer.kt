@@ -20,6 +20,7 @@ import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
+import org.videolan.libvlc.interfaces.IMedia.VideoTrack.Orientation
 
 internal class CompatibilityPlayer(
     context: Context,
@@ -56,14 +57,19 @@ internal class CompatibilityPlayer(
             }
         }.build()
 
-    fun setFraming(framing: VideoFraming) {
-        player.videoScale = framing.vlcScale
-    }
+    val displayAspectRatio: Float?
+        get() {
+            val track = player.currentVideoTrack ?: return null
+            if (track.width <= 0 || track.height <= 0) return null
+            val pixels = if (track.sarNum > 0 && track.sarDen > 0) track.sarNum.toFloat() / track.sarDen else 1f
+            val ratio = track.width.toFloat() / track.height * pixels
+            return if (track.orientation in Orientation.LeftTop..Orientation.RightBottom) 1f / ratio else ratio
+        }
 
-    fun open(uri: Uri, position: Int, framing: VideoFraming, onOpenFailure: () -> Unit, events: (MediaPlayer.Event) -> Unit) {
+    fun open(uri: Uri, position: Int, onOpenFailure: () -> Unit, events: (MediaPlayer.Event) -> Unit) {
         screen.addView(surface, 0, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         player.attachViews(surface, null, true, false)
-        setFraming(framing)
+        player.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
         controls.bind(this)
         player.setEventListener { event ->
             if (closed) return@setEventListener

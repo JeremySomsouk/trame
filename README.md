@@ -6,7 +6,7 @@ Trame is an open-source IPTV and media player for macOS and Android. Open a loca
 
 Browse live channels, movies and episodes by provider category, save favorites and switch audio tracks or subtitles during playback. The interface supports English, French, Spanish, Italian, German and Dutch, including Belgian regional settings. Choose the globe menu on Mac or **+ Source → Language** on Android.
 
-On Android, playback starts with VLC and falls back to the system player if VLC reports a playback error. Tap the video to show the controls. The top bar lets you switch players or enter landscape full screen with either player. Full screen stretches the picture to the screen edges by default. Choose **Video size** to zoom and crop while keeping the original proportions, or to show the entire frame at its original proportions. Both players remember your choice. Press Back to leave full screen and keep watching. Tap or drag the timeline to choose a position, or use the ten-second skip buttons.
+On Android, playback starts with VLC and falls back to the system player if VLC reports a playback error. Tap the video to show the controls. The top bar lets you switch players or enter landscape full screen with either player. Full screen zooms evenly until the picture fills the display, cropping the overflow equally on opposite sides. To keep every edge of the picture visible, choose **Video size → Show entire frame**. Both modes preserve the original aspect ratio. Both players remember your choice. Press Back to leave full screen and keep watching. Double-tap the right half of the video to skip ahead ten seconds, or the left half to go back ten seconds. The playback bar also offers ten-second and one-minute skips in either direction.
 
 ## Install
 

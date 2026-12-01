@@ -2,16 +2,22 @@ package app.trame.player
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.*
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import org.videolan.libvlc.MediaPlayer.Event
 
 // Some Xtream panels accept surrounding whitespace in API logins but reject it in stream paths.
@@ -41,7 +47,10 @@ class PlayerActivity : Activity() {
     private lateinit var trackButton: View
     private lateinit var controls: SeekController
     private var compatibility: CompatibilityPlayer? = null
-    private var useVLC = false
+    private var useVLC = true
+    private var fullscreen = false
+    private lateinit var fullscreenButton: ImageButton
+    private var fullscreenBack: OnBackInvokedCallback? = null
     private var fallbackTried = false
     private lateinit var vlcChoices: Bundle
     private var errorDialog: AlertDialog? = null
@@ -62,7 +71,7 @@ class PlayerActivity : Activity() {
         super.onCreate(state)
         uri = intent.getStringExtra("uri")?.let(Uri::parse) ?: run { finish(); return }
         playbackUri = state?.getString("playbackUri")?.let(Uri::parse) ?: uri
-        useVLC = state?.getBoolean("useVLC") ?: false
+        useVLC = state?.getBoolean("useVLC", true) ?: true
         fallbackTried = state?.getBoolean("fallbackTried") ?: false
         vlcChoices = state?.getBundle("vlcChoices") ?: Bundle()
         position = state?.getInt("position") ?: 0
@@ -97,6 +106,13 @@ class PlayerActivity : Activity() {
             if (useVLC) compatibility?.tracks(trackButton) else tracks.showMenu(trackButton)
         }
         bar.addView(trackButton, dp(48), dp(48))
+        fullscreenButton = iconButton(R.drawable.ic_fullscreen, tr("Plein écran")) {
+            setFullscreen(!fullscreen)
+            if (ready) {
+                if (fullscreen) controls.hide() else controls.show()
+            }
+        }
+        bar.addView(fullscreenButton, dp(48), dp(48))
         switchPlayer = action("") {
             if (ready) {
                 position = compatibility?.currentPosition ?: video.currentPosition.coerceAtLeast(0)
@@ -154,6 +170,7 @@ class PlayerActivity : Activity() {
         screen.addView(footer, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         screen.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         setContentView(root)
+        if (state?.getBoolean("fullscreen") == true) setFullscreen(true)
 
         video.setOnPreparedListener { player ->
             if (useVLC) return@setOnPreparedListener
@@ -194,6 +211,51 @@ class PlayerActivity : Activity() {
             failed(retryXtream = extra == MediaPlayer.MEDIA_ERROR_IO)
             true
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setFullscreen(enabled: Boolean) {
+        fullscreen = enabled
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.apply {
+                if (enabled) {
+                    systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsets.Type.systemBars())
+                } else {
+                    show(WindowInsets.Type.systemBars())
+                }
+            }
+        } else {
+            window.decorView.systemUiVisibility = if (enabled) {
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            } else View.SYSTEM_UI_FLAG_VISIBLE
+        }
+        requestedOrientation = if (enabled) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        fullscreenButton.setImageResource(if (enabled) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
+        fullscreenButton.contentDescription = tr(if (enabled) "Quitter le plein écran" else "Plein écran")
+        fullscreenButton.tooltipText = fullscreenButton.contentDescription
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (enabled) {
+                fullscreenBack = OnBackInvokedCallback { leaveFullscreen() }.also {
+                    onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
+                }
+            } else {
+                fullscreenBack?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
+                fullscreenBack = null
+            }
+        }
+    }
+
+    private fun leaveFullscreen() {
+        setFullscreen(false)
+        if (ready) controls.show()
+    }
+
+    @Deprecated("Legacy Android back navigation")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (fullscreen) leaveFullscreen() else super.onBackPressed()
     }
 
     private fun changePlayer() {
@@ -360,6 +422,7 @@ class PlayerActivity : Activity() {
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
         state.putBoolean("useVLC", useVLC)
+        state.putBoolean("fullscreen", fullscreen)
         state.putBoolean("fallbackTried", fallbackTried)
         state.putBundle("vlcChoices", vlcChoices)
         state.putString("playbackUri", playbackUri.toString())

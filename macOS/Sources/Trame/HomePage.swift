@@ -5,6 +5,7 @@ struct HomePage: View {
   @ObservedObject var library: Library
   let loadPosters: Bool
   let play: (Film) -> Void
+  var explore: (String) -> Void = { _ in }
   @ViewState private var selection: HomeSelection?
 
   var body: some View {
@@ -13,12 +14,13 @@ struct HomePage: View {
         if let recent = selection.recent.first {
           feed(
             hero: recent, heading: tr("Dernière lecture"), recent: selection.recent.dropFirst(),
-            recommendations: selection.recommendations[...], demosOnly: selection.demosOnly)
+            recommendations: selection.recommendations[...], demosOnly: selection.demosOnly,
+            discover: selection.discover)
         } else if let first = selection.recommendations.first {
           feed(
             hero: first, heading: selection.demosOnly ? tr("Éditions Trame") : tr("À découvrir"),
             recent: [], recommendations: selection.recommendations.dropFirst(),
-            demosOnly: selection.demosOnly)
+            demosOnly: selection.demosOnly, discover: selection.discover)
         } else {
           ContentUnavailableView(
             tr("Aucun titre"), systemImage: "rectangle.stack",
@@ -36,7 +38,7 @@ struct HomePage: View {
 
   private func feed(
     hero film: Film, heading: String, recent: ArraySlice<Film>,
-    recommendations: ArraySlice<Film>, demosOnly: Bool
+    recommendations: ArraySlice<Film>, demosOnly: Bool, discover: [QuickFilter]
   ) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
@@ -65,6 +67,27 @@ struct HomePage: View {
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .frame(maxWidth: 325, maxHeight: 204, alignment: .trailing)
         }.padding(24).background(panel, in: RoundedRectangle(cornerRadius: 9))
+
+        if !discover.isEmpty {
+          VStack(alignment: .leading, spacing: 10) {
+            Text(tr("Explorer")).font(.title3.weight(.semibold))
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 8) {
+                ForEach(discover, id: \.path) { chip in
+                  Button {
+                    explore(chip.path)
+                  } label: {
+                    Text(tr(chip.rawLabel) + (chip.count > 0 ? " · \(chip.count)" : ""))
+                      .font(.callout.weight(.medium))
+                      .foregroundStyle(.primary)
+                      .padding(.horizontal, 14).frame(height: 34)
+                      .background(panel, in: Capsule())
+                  }.buttonStyle(.plain)
+                }
+              }
+            }
+          }
+        }
 
         if !recent.isEmpty { shelf(tr("Autres lectures récentes"), films: recent) }
         if !recommendations.isEmpty {

@@ -33,51 +33,138 @@ enum Page: String, CaseIterable {
   }
 }
 
+private struct LibraryFilterOption: Identifiable, Equatable {
+  let kind: MediaKind?
+  let key: String
+  let icon: String
+  var id: String { key }
+}
+
+private let libraryFilterOptions: [LibraryFilterOption] = [
+  LibraryFilterOption(kind: nil, key: "Tous", icon: "rectangle.stack"),
+  LibraryFilterOption(kind: .live, key: "Direct", icon: "antenna.radiowaves.left.and.right"),
+  LibraryFilterOption(kind: .movies, key: "Films", icon: "film"),
+  LibraryFilterOption(kind: .series, key: "Séries", icon: "tv"),
+]
+
 private struct NavigationBar: View {
   let selected: Page
+  let mediaKind: MediaKind?
   let select: (Page) -> Void
+  let selectKind: (MediaKind?) -> Void
+  let exitLibrary: () -> Void
   @Namespace private var indicator
+  @Namespace private var categoryIndicator
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    HStack(spacing: 0) {
-      ForEach(Array(Page.allCases.enumerated()), id: \.element) { index, page in
-        let active = selected == page
-        Button {
-          if !active { select(page) }
-        } label: {
-          VStack(spacing: 4) {
-            Image(systemName: page.icon)
-              .symbolVariant(active ? .fill : .none)
-              .font(.system(size: 17, weight: active ? .semibold : .regular))
-              .frame(height: 20)
-            Text(tr(page.rawValue)).font(.system(size: 12, weight: .medium))
-          }
-          .frame(maxWidth: .infinity).frame(height: 48)
-          .foregroundStyle(active ? coral : Color.secondary)
-          .background {
-            if active {
+    let inLibrary = selected == .library
+    HStack(spacing: 4) {
+      if inLibrary {
+        Button(action: exitLibrary) {
+          Image(systemName: "chevron.left")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(coral)
+            .frame(width: 38, height: 48)
+            .background(
               RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(red: 0.26, green: 0.19, blue: 0.17))
-                .matchedGeometryEffect(id: "selection", in: indicator)
-            }
-          }
-          .contentShape(Rectangle())
+                .fill(Color(red: 0.19, green: 0.16, blue: 0.15))
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
-        .help("\(tr(page.rawValue)) (⌘\(index + 1))")
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .help(tr("Navigation principale"))
+        .accessibilityLabel(tr("Navigation principale"))
+        .transition(
+          reduceMotion
+            ? .identity
+            : .move(edge: .leading).combined(with: .opacity))
+
+        HStack(spacing: 0) {
+          ForEach(Array(libraryFilterOptions.enumerated()), id: \.element.id) { index, option in
+            let active = mediaKind == option.kind
+            Button {
+              if !active { selectKind(option.kind) }
+            } label: {
+              VStack(spacing: 4) {
+                Image(systemName: option.icon)
+                  .symbolVariant(active ? .fill : .none)
+                  .font(.system(size: 17, weight: active ? .semibold : .regular))
+                  .frame(height: 20)
+                Text(tr(option.key)).font(.system(size: 12, weight: .medium))
+              }
+              .frame(maxWidth: .infinity).frame(height: 48)
+              .foregroundStyle(active ? coral : Color.secondary)
+              .background {
+                if active {
+                  RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(red: 0.26, green: 0.19, blue: 0.17))
+                    .matchedGeometryEffect(id: "categorySelection", in: categoryIndicator)
+                }
+              }
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            .help("\(tr(option.key)) (⌘\(index + 1))")
+            .accessibilityAddTraits(active ? .isSelected : [])
+          }
+        }
+        .transition(
+          reduceMotion
+            ? .identity
+            : .asymmetric(
+              insertion: .move(edge: .trailing).combined(with: .opacity),
+              removal: .move(edge: .trailing).combined(with: .opacity)))
+      } else {
+        HStack(spacing: 0) {
+          ForEach(Array(Page.allCases.enumerated()), id: \.element) { index, page in
+            let active = selected == page
+            Button {
+              if !active { select(page) }
+            } label: {
+              VStack(spacing: 4) {
+                Image(systemName: page.icon)
+                  .symbolVariant(active ? .fill : .none)
+                  .font(.system(size: 17, weight: active ? .semibold : .regular))
+                  .frame(height: 20)
+                Text(tr(page.rawValue)).font(.system(size: 12, weight: .medium))
+              }
+              .frame(maxWidth: .infinity).frame(height: 48)
+              .foregroundStyle(active ? coral : Color.secondary)
+              .background {
+                if active {
+                  RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(red: 0.26, green: 0.19, blue: 0.17))
+                    .matchedGeometryEffect(id: "selection", in: indicator)
+                }
+              }
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            .help("\(tr(page.rawValue)) (⌘\(index + 1))")
+            .accessibilityAddTraits(active ? .isSelected : [])
+          }
+        }
+        .transition(
+          reduceMotion
+            ? .identity
+            : .asymmetric(
+              insertion: .move(edge: .leading).combined(with: .opacity),
+              removal: .move(edge: .leading).combined(with: .opacity)))
       }
     }
-    .padding(4).frame(width: 432)
+    .padding(4).frame(width: inLibrary ? 464 : 432)
     .background {
       RoundedRectangle(cornerRadius: 20, style: .continuous)
         .fill(Color(red: 0.14, green: 0.14, blue: 0.16))
         .strokeBorder(.white.opacity(0.13), lineWidth: 1)
         .shadow(color: .black.opacity(0.26), radius: 5, y: 2)
     }
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: inLibrary)
     .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: selected)
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: mediaKind)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(tr("Navigation principale"))
   }
@@ -137,43 +224,47 @@ struct Studio: View {
         Divider().frame(height: 28)
         Text(tr(page.rawValue)).font(.system(size: 27, weight: .semibold))
         Spacer()
+        if page == .recent {
+          Button(tr("Effacer tout l’historique"), role: .destructive) { library.clearHistory() }
+            .disabled(library.recent.isEmpty)
+        }
         if let status = library.committing
           ? tr("Enregistrement…") : library.syncing ? tr("Actualisation…") : library.syncStatus
         {
           Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
-        Menu {
-          Picker(tr("Langue"), selection: $language) {
-            ForEach(InterfaceLanguage.options, id: \.0) { tag, name in Text(name).tag(tag) }
-          }
-        } label: {
-          Image(systemName: "globe")
-        }.fixedSize().help(tr("Langue")).accessibilityLabel(tr("Langue"))
         if library.hasRefreshableSources {
           syncControls
         }
-        Button {
-          library.notice = nil
-          adding = true
-        } label: {
-          Label(tr("Ajouter une source"), systemImage: "plus")
-        }
-        .keyboardShortcut("o").disabled(!library.ready || library.importing || library.syncing)
+        settingsMenu
       }.padding(.horizontal, 32).frame(height: 84)
       Divider()
       if !library.ready {
         ProgressView(tr("Ouverture de la bibliothèque…")).frame(
           maxWidth: .infinity, maxHeight: .infinity)
       } else if page == .home {
-        HomePage(library: library, loadPosters: loadPosters, play: play)
+        HomePage(library: library, loadPosters: loadPosters, play: play) { path in
+          exploreFacet(path)
+        }
       } else {
         browser
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      NavigationBar(selected: page, select: navigate)
-        .frame(maxWidth: .infinity).padding(.vertical, 10)
+      NavigationBar(
+        selected: page,
+        mediaKind: mediaKind,
+        select: navigate,
+        selectKind: { kind in
+          mediaKind = kind
+          group = ""
+          filterParent = ""
+          filterQuery = ""
+        },
+        exitLibrary: { navigate(.home) }
+      )
+      .frame(maxWidth: .infinity).padding(.vertical, 10)
     }
     .id(language).environment(\.locale, Locale(identifier: language))
     .background(ink).tint(coral)
@@ -212,7 +303,61 @@ struct Studio: View {
         if page != .library { navigate(.library) }
         searchFocus = true
       }.keyboardShortcut("f").hidden()
+      Button("") {
+        if library.ready && !library.importing && !library.syncing {
+          library.notice = nil
+          adding = true
+        }
+      }.keyboardShortcut("o").hidden()
     }
+  }
+
+  private func exploreFacet(_ path: String) {
+    exploringFilters = false
+    mediaKind = nil
+    page = .library
+    search = ""
+    group = path
+  }
+
+  private var settingsMenu: some View {
+    Menu {
+      Section(tr("Sources")) {
+        Button {
+          library.notice = nil
+          adding = true
+        } label: {
+          Label(tr("Ajouter une source") + " (⌘O)", systemImage: "plus")
+        }.disabled(!library.ready || library.importing || library.syncing)
+        if library.hasRefreshableSources {
+          Button {
+            library.refreshSources()
+          } label: {
+            Label(tr("Tout actualiser") + " (⌘R)", systemImage: "arrow.clockwise")
+          }.disabled(library.importing || library.syncing)
+        }
+        if !library.sources.isEmpty {
+          Menu(tr("Retirer une source")) {
+            ForEach(library.sources) { source in
+              Button(InterfaceLanguage.sourceName(source.name) + " · " + String(source.count)) {
+                sourceToRemove = source
+              }
+            }
+          }.disabled(library.syncing || library.importing)
+        }
+      }
+      Section(tr("Préférences")) {
+        Toggle(tr("Charger les affiches"), isOn: $loadPosters)
+        Picker(tr("Langue"), selection: $language) {
+          ForEach(InterfaceLanguage.options, id: \.0) { tag, name in Text(name).tag(tag) }
+        }
+      }
+    } label: {
+      Image(systemName: "gearshape").font(.system(size: 15))
+    }
+    .fixedSize()
+    .help(tr("Paramètres"))
+    .accessibilityLabel(tr("Paramètres"))
   }
 
   private func play(_ film: Film) {
@@ -234,21 +379,11 @@ struct Studio: View {
           library.refreshSources()
         } label: {
           Image(systemName: "arrow.clockwise")
-        }.keyboardShortcut("r").help(tr("Actualiser les sources") + " (⌘R)").accessibilityLabel(
-          tr("Actualiser les sources")
+        }.keyboardShortcut("r").help(tr("Tout actualiser") + " (⌘R)").accessibilityLabel(
+          tr("Tout actualiser")
         )
         .disabled(library.importing)
       }
-      Menu {
-        Section(tr("Retirer une source")) {
-          ForEach(library.sources) { source in
-            Button(InterfaceLanguage.sourceName(source.name) + " · " + String(source.count)) { sourceToRemove = source }
-          }
-        }
-      } label: {
-        Image(systemName: "ellipsis").frame(minWidth: 24)
-      }.menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize().help(tr("Gérer les sources"))
-        .accessibilityLabel(tr("Gérer les sources")).disabled(library.syncing || library.importing)
     }
   }
 
@@ -320,28 +455,7 @@ struct Studio: View {
 
   private var browser: some View {
     let input = query
-    return VStack(alignment: .leading, spacing: 16) {
-      if page == .recent {
-        HStack {
-          Spacer()
-          Button(tr("Effacer tout l’historique"), role: .destructive) { library.clearHistory() }
-            .disabled(library.recent.isEmpty)
-        }
-      }
-      if page == .library {
-        HStack {
-          Picker(tr("Type de contenu"), selection: $mediaKind) {
-            Text(tr("Tous")).tag(nil as MediaKind?)
-            Text(tr("TV en direct")).tag(MediaKind.live as MediaKind?)
-            Text(tr("Films")).tag(MediaKind.movies as MediaKind?)
-            Text(tr("Séries")).tag(MediaKind.series as MediaKind?)
-          }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
-            .frame(maxWidth: 460).onChange(of: mediaKind) { group = ""; filterParent = ""; filterQuery = "" }
-          Spacer()
-          Toggle(tr("Charger les affiches"), isOn: $loadPosters).toggleStyle(.switch).controlSize(
-            .small)
-        }
-      }
+    return VStack(alignment: .leading, spacing: 14) {
       if exploringFilters, let collection, collectionKey == input.key {
         HStack {
           Text(tr("Explorer les filtres")).font(.title2.bold())
@@ -355,7 +469,7 @@ struct Studio: View {
       } else {
         HStack {
           Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField(tr("Rechercher un titre, une chaîne…"), text: $search).textFieldStyle(.plain).focused(
+          TextField(tr("Rechercher un titre, genre, acteur, 4K…"), text: $search).textFieldStyle(.plain).focused(
             $searchFocus)
           if !search.isEmpty {
             Button {
@@ -399,6 +513,37 @@ struct Studio: View {
             }.help(tr("Parcourir les catégories dans toute la fenêtre"))
           }
         }.padding(12).background(panel, in: RoundedRectangle(cornerRadius: 6))
+        if page == .library, collectionKey == input.key, let collection {
+          let chips = collection.quickFilters(currentGroup: group, limit: 12)
+          if !chips.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 8) {
+                ForEach(chips, id: \.path) { chip in
+                  let isLeafActive = chip.active && chip.path == group
+                  let caption: String = {
+                    if isLeafActive { return "✕ " + tr(chip.rawLabel) }
+                    if chip.active { return tr(chip.rawLabel) + " ›" }
+                    if chip.count > 0 { return tr(chip.rawLabel) + " · \(chip.count)" }
+                    return tr(chip.rawLabel)
+                  }()
+                  Button {
+                    group = chip.active ? (chip.clearsTo ?? "") : chip.path
+                  } label: {
+                    Text(caption)
+                      .font(.system(size: 12.5, weight: chip.active ? .semibold : .medium))
+                      .foregroundStyle(chip.active ? coral : .primary)
+                      .padding(.horizontal, 12).frame(height: 30)
+                      .background(
+                        chip.active ? Color(red: 0.23, green: 0.16, blue: 0.15) : panel,
+                        in: Capsule())
+                  }
+                  .buttonStyle(.plain)
+                  .help(isLeafActive ? tr("Effacer le filtre") : InterfaceLanguage.path(chip.path))
+                }
+              }
+            }
+          }
+        }
         if displayedKey != input.key {
           ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if matches.isEmpty {
@@ -418,8 +563,13 @@ struct Studio: View {
                     : tr("Vos dernières lectures apparaîtront ici."))
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-          Text(matches.count.formatted(.number.locale(InterfaceLanguage.locale)) + " " + tr(matches.count == 1 ? "titre" : "titres"))
-            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+          HStack {
+            Text(matches.count.formatted(.number.locale(InterfaceLanguage.locale)) + " " + tr(matches.count == 1 ? "titre" : "titres"))
+              .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            Spacer()
+            Toggle(tr("Affiches"), isOn: $loadPosters).toggleStyle(.switch).controlSize(.mini)
+              .font(.caption).foregroundStyle(.secondary)
+          }
           ScrollView {
             LazyVStack(spacing: 0) {
               ForEach(matches) { film in
@@ -452,8 +602,24 @@ struct Studio: View {
       }.buttonStyle(.plain).accessibilityLabel(tr("Lire") + " " + film.title)
       FavoriteButton(film: film, library: library)
     }.padding(.vertical, 7).contextMenu {
+      let facets = ([film.group].filter { !$0.isEmpty } + (film.facets ?? [])).reduce(into: [String]()) { acc, item in
+        if !acc.contains(item) { acc.append(item) }
+      }
+      if !facets.isEmpty {
+        Section(tr("Explorer")) {
+          ForEach(facets.prefix(12), id: \.self) { path in
+            Button(InterfaceLanguage.path(path)) {
+              if page == .library {
+                group = path
+              } else {
+                exploreFacet(path)
+              }
+            }
+          }
+        }
+      }
       if film.artwork == nil {
-        Button(tr("Retirer de la bibliothèque")) {
+        Button(tr("Retirer de la bibliothèque"), role: .destructive) {
           library.remove(film)
         }
       }

@@ -30,10 +30,14 @@ internal data class Title(
     }
 }
 
-internal data class HomeFeed(val recent: List<Title>, val recommendations: List<Title>)
+internal data class HomeFeed(
+    val recent: List<Title>,
+    val recommendations: List<Title>,
+    val discover: List<QuickFilter> = emptyList()
+)
 
 internal class Library private constructor(private val app: Context) :
-    SQLiteOpenHelper(app, "library.db", null, 7) {
+    SQLiteOpenHelper(app, "library.db", null, 8) {
     companion object {
         val writes = Executors.newSingleThreadExecutor()
         private var instance: Library? = null
@@ -106,6 +110,10 @@ internal class Library private constructor(private val app: Context) :
                 }
             }
         }
+        if (old < 8) {
+            createIndexesAndSearch(db)
+            rebuildSearchIndex(db)
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -116,11 +124,38 @@ internal class Library private constructor(private val app: Context) :
         createFacets(db)
         db.execSQL("CREATE INDEX film_url ON film(url)")
         db.execSQL("CREATE TABLE activity (url TEXT PRIMARY KEY, favorite INTEGER DEFAULT 0, played INTEGER DEFAULT 0)")
+        createIndexesAndSearch(db)
         db.execSQL("INSERT INTO source(id,uri,name,kind) VALUES(1,'editions','Éditions Trame','edition')")
         for (edition in editions) {
             db.execSQL("INSERT INTO film(source,url,title,genre,category) VALUES(1,?,?,'Études de mouvement',?)",
                 arrayOf<Any>(edition.url, edition.title, Category.MOVIES.code))
         }
+        rebuildSearchIndex(db)
+    }
+
+    private fun createIndexesAndSearch(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS film_source_cat_genre ON film(source, category, genre)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS film_cat_genre ON film(category, genre)")
+        try {
+            db.execSQL("DROP TRIGGER IF EXISTS film_fts_delete")
+            db.execSQL("DROP TABLE IF EXISTS film_fts")
+            db.execSQL("CREATE VIRTUAL TABLE film_fts USING fts5(title, taxonomy, facets, tokenize='unicode61 remove_diacritics 2')")
+            db.execSQL("CREATE TRIGGER film_fts_delete AFTER DELETE ON film BEGIN DELETE FROM film_fts WHERE rowid=old._id; END")
+        } catch (_: Exception) {
+            // Custom ROMs without FTS5 fall back to multi-token LIKE queries.
+        }
+    }
+
+    private fun hasFts(db: SQLiteDatabase): Boolean =
+        db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='film_fts'", null).use { it.moveToFirst() }
+
+    private fun rebuildSearchIndex(db: SQLiteDatabase) {
+        if (!hasFts(db)) return
+        db.execSQL("DELETE FROM film_fts")
+        db.execSQL("""INSERT INTO film_fts(rowid, title, taxonomy, facets)
+            SELECT f._id, f.title, f.genre || ' ' || s.name,
+                coalesce((SELECT group_concat(path, ' ') FROM facet WHERE film_id=f._id), '')
+            FROM film f JOIN source s ON s.id=f.source""")
     }
 
     private fun createFacets(db: SQLiteDatabase) {
@@ -157,32 +192,48 @@ internal class Library private constructor(private val app: Context) :
             arrayOf(source.uri.toString(), source.name, source.kind))
         val id = db.rawQuery("SELECT id FROM source WHERE uri=?", origin).use { it.moveToFirst(); it.getLong(0) }
         db.execSQL("DELETE FROM film WHERE source=?", arrayOf(id))
-        db.compileStatement("INSERT OR IGNORE INTO film(source,url,title,genre,episodes,category,poster) VALUES(?,?,?,?,?,?,?)").use { insert ->
-            insert.bindLong(1, id)
-            var any = false
-            val add = object : MediaSink {
-                override fun reset() {
-                    db.execSQL("DELETE FROM film WHERE source=?", arrayOf(id))
-                    any = false
-                }
-                override fun item(url: String, title: String, group: String, category: Int, opensEpisodes: Boolean, poster: String?, facets: String) {
-                    insert.bindString(2, url)
-                    insert.bindString(3, title)
-                    insert.bindString(4, group)
-                    insert.bindLong(5, if (opensEpisodes) 1 else 0)
-                    insert.bindLong(6, category.toLong())
-                    if (poster == null) insert.bindNull(7) else insert.bindString(7, poster)
-                    val filmId = insert.executeInsert()
-                    if (filmId >= 0 && facets.isNotEmpty()) {
-                        for (path in facets.lineSequence().filter { it.isNotBlank() }) {
-                            db.execSQL("INSERT OR IGNORE INTO facet(film_id,path) VALUES(?,?)", arrayOf<Any>(filmId, path))
-                        }
+        val ftsInsert = if (hasFts(db)) {
+            db.compileStatement("INSERT OR REPLACE INTO film_fts(rowid,title,taxonomy,facets) VALUES(?,?,?,?)")
+        } else null
+        try {
+            db.compileStatement("INSERT OR IGNORE INTO film(source,url,title,genre,episodes,category,poster) VALUES(?,?,?,?,?,?,?)").use { insert ->
+                insert.bindLong(1, id)
+                var any = false
+                val add = object : MediaSink {
+                    override fun reset() {
+                        db.execSQL("DELETE FROM film WHERE source=?", arrayOf(id))
+                        any = false
                     }
-                    any = true
+                    override fun item(url: String, title: String, group: String, category: Int, opensEpisodes: Boolean, poster: String?, facets: String) {
+                        insert.bindString(2, url)
+                        insert.bindString(3, title)
+                        insert.bindString(4, group)
+                        insert.bindLong(5, if (opensEpisodes) 1 else 0)
+                        insert.bindLong(6, category.toLong())
+                        if (poster == null) insert.bindNull(7) else insert.bindString(7, poster)
+                        val filmId = insert.executeInsert()
+                        if (filmId >= 0) {
+                            if (facets.isNotEmpty()) {
+                                for (path in facets.lineSequence().filter { it.isNotBlank() }) {
+                                    db.execSQL("INSERT OR IGNORE INTO facet(film_id,path) VALUES(?,?)", arrayOf<Any>(filmId, path))
+                                }
+                            }
+                            if (ftsInsert != null) {
+                                ftsInsert.bindLong(1, filmId)
+                                ftsInsert.bindString(2, title)
+                                ftsInsert.bindString(3, if (group.isEmpty()) source.name else "$group ${source.name}")
+                                ftsInsert.bindString(4, facets.replace('\n', ' '))
+                                ftsInsert.executeInsert()
+                            }
+                        }
+                        any = true
+                    }
                 }
+                rows(add)
+                if (!any) throw SourceError(tr("Aucun titre lisible dans cette source."))
             }
-            rows(add)
-            if (!any) throw SourceError(tr("Aucun titre lisible dans cette source."))
+        } finally {
+            ftsInsert?.close()
         }
         db.execSQL("DELETE FROM activity WHERE NOT EXISTS (SELECT 1 FROM film WHERE film.url=activity.url)")
         db.execSQL("UPDATE source SET kind=?,name=?,poster_pending=0 WHERE id=?", arrayOf<Any>(source.kind, source.name, id))
@@ -246,16 +297,38 @@ internal class Library private constructor(private val app: Context) :
             args.add(group)
             args.add("$group › ")
         }
-        if (text.isNotBlank()) {
-            val pattern = "%" + text.trim().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
-            conditions.add("(f.title LIKE ? ESCAPE '!' OR f.genre LIKE ? ESCAPE '!' OR s.name LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM facet WHERE film_id=f._id AND path LIKE ? ESCAPE '!'))")
-            args.addAll(listOf(pattern, pattern, pattern, pattern))
+        val db = readableDatabase
+        val ftsMatch = if (text.isNotBlank() && hasFts(db)) {
+            SearchEngine.ftsQuery(text, InterfaceLanguage.searchAliases())
+        } else null
+
+        if (text.isNotBlank() && ftsMatch == null) {
+            val terms = SearchEngine.tokens(text).ifEmpty { listOf(text.trim()) }
+            for (term in terms) {
+                val pattern = "%" + term.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+                conditions.add("(f.title LIKE ? ESCAPE '!' OR f.genre LIKE ? ESCAPE '!' OR s.name LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM facet WHERE film_id=f._id AND path LIKE ? ESCAPE '!'))")
+                args.addAll(listOf(pattern, pattern, pattern, pattern))
+            }
         }
+
         val where = if (conditions.isEmpty()) "" else "WHERE " + conditions.joinToString(" AND ")
+        if (ftsMatch != null) {
+            val sort = if (page == Page.RECENT) "a.played DESC" else "min(m.score), _id"
+            val sql = """WITH matched AS (
+                    SELECT rowid AS film_id, bm25(film_fts, 10.0, 3.5, 2.0) AS score
+                    FROM film_fts WHERE film_fts MATCH ?
+                )
+                SELECT ${Title.columns} FROM matched m
+                JOIN film f ON f._id=m.film_id
+                JOIN source s ON s.id=f.source
+                LEFT JOIN activity a ON a.url=f.url
+                $where GROUP BY f.url ORDER BY $sort"""
+            return db.rawQuery(sql, (listOf(ftsMatch) + args).toTypedArray())
+        }
         val sort = if (page == Page.RECENT) "a.played DESC" else "s.id DESC, _id"
         val sql = """SELECT ${Title.columns} FROM film f JOIN source s ON s.id=f.source LEFT JOIN activity a ON a.url=f.url
             $where GROUP BY f.url ORDER BY $sort"""
-        return readableDatabase.rawQuery(sql, args.toTypedArray())
+        return db.rawQuery(sql, args.toTypedArray())
     }
 
     fun home(): HomeFeed {
@@ -301,7 +374,69 @@ internal class Library private constructor(private val app: Context) :
                 WHEN r.depth IS NOT NULL THEN -r.depth
                 WHEN f.category<>0 AND f.category IN (SELECT category FROM tastes) THEN 1
                 ELSE 2 END), _id LIMIT 8""")
-        return HomeFeed(recent, recommendations)
+        val discover = if (imported) quickFilters(null, Category.ALL, "", limit = 8) else emptyList()
+        return HomeFeed(recent, recommendations, discover)
+    }
+
+    fun quickFilters(
+        sourceId: Long?,
+        category: Category,
+        currentGroup: String,
+        limit: Int = 10
+    ): List<QuickFilter> {
+        val db = readableDatabase
+        val filter = buildString {
+            if (sourceId != null) append(" AND f.source=?")
+            if (category != Category.ALL) append(" AND f.category=?")
+        }
+        val baseArgs = listOfNotNull(
+            sourceId?.toString(),
+            category.code.toString().takeIf { category != Category.ALL }
+        )
+        val counts = linkedMapOf<String, Int>()
+        val groupClause = if (currentGroup.isEmpty()) "" else " AND (f.genre=? OR instr(f.genre,?)=1)"
+        val groupArgs = if (currentGroup.isEmpty()) emptyList() else listOf(currentGroup, "$currentGroup › ")
+        db.rawQuery(
+            "SELECT f.genre, count(*) FROM film f WHERE f.genre<>'' $filter $groupClause GROUP BY f.genre",
+            (baseArgs + groupArgs).toTypedArray()
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                val g = rows.getString(0)
+                counts[g] = (counts[g] ?: 0) + rows.getInt(1)
+            }
+        }
+        val facetClause = if (currentGroup.isEmpty()) {
+            " AND x.path NOT LIKE 'Distribution › %' AND x.path NOT LIKE 'Réalisation › %'"
+        } else {
+            " AND (x.path=? OR instr(x.path,?)=1)"
+        }
+        db.rawQuery(
+            "SELECT x.path, count(*) FROM facet x JOIN film f ON f._id=x.film_id WHERE 1=1 $filter $facetClause GROUP BY x.path",
+            (baseArgs + groupArgs).toTypedArray()
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                val p = rows.getString(0)
+                counts[p] = (counts[p] ?: 0) + rows.getInt(1)
+            }
+        }
+        return SearchEngine.discoverFilters(counts, currentGroup, limit)
+    }
+
+    fun facetsForTitle(url: String, sourceId: Long? = null): List<String> {
+        val db = readableDatabase
+        val sourceClause = if (sourceId != null) " AND f.source=?" else ""
+        val args = listOfNotNull(url, sourceId?.toString()).toTypedArray()
+        val found = linkedSetOf<String>()
+        db.rawQuery("SELECT DISTINCT f.genre FROM film f WHERE f.url=? AND f.genre<>''$sourceClause", args).use { rows ->
+            while (rows.moveToNext()) found.add(rows.getString(0))
+        }
+        db.rawQuery(
+            "SELECT DISTINCT x.path FROM facet x JOIN film f ON f._id=x.film_id WHERE f.url=?$sourceClause ORDER BY x.path COLLATE NOCASE LIMIT 16",
+            args
+        ).use { rows ->
+            while (rows.moveToNext()) found.add(rows.getString(0))
+        }
+        return found.toList()
     }
 
     fun groups(sourceId: Long?, category: Category): List<String> {

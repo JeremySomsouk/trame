@@ -13,7 +13,8 @@ internal class FeaturePage(
     private val watch: (Title) -> Unit,
     private val favorite: (Title) -> Unit,
     private val bindPoster: (ImageView, Title, Int) -> Unit,
-    private val cancelPoster: (ImageView) -> Unit
+    private val cancelPoster: (ImageView) -> Unit,
+    private val explore: (String) -> Unit = {}
 ) : ScrollView(context) {
     private val sections = context.column()
     private val images = mutableListOf<ImageView>()
@@ -51,9 +52,34 @@ internal class FeaturePage(
             demo -> tr("Éditions Trame").uppercase(InterfaceLanguage.locale)
             else -> tr("À découvrir").uppercase(InterfaceLanguage.locale)
         }))
+        discoverRail(feed.discover)
         rail(tr("Autres lectures récentes"), feed.recent.drop(1))
         rail(if (demo) tr("Les études de mouvement") else tr("Recommandations"),
             if (latest == null) feed.recommendations.drop(1) else feed.recommendations)
+    }
+
+    private fun discoverRail(filters: List<QuickFilter>) {
+        if (filters.isEmpty()) return
+        sections.addView(context.label(tr("Explorer"), 18f, bold = true).apply {
+            setPadding(0, context.dp(22), 0, context.dp(10))
+        })
+        val scroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+        val pills = context.row()
+        for ((index, chip) in filters.withIndex()) {
+            val caption = tr(chip.rawLabel) + if (chip.count > 0) " · ${chip.count}" else ""
+            val button = context.action(caption) { explore(chip.path) }.apply {
+                minHeight = context.dp(38)
+                minimumHeight = context.dp(38)
+                pad(13, 0)
+                textSize = 13f
+                surface(panel, 18)
+            }
+            pills.addView(button, LinearLayout.LayoutParams(-2, context.dp(38)).apply {
+                if (index < filters.lastIndex) marginEnd = context.dp(8)
+            })
+        }
+        scroll.addView(pills)
+        sections.addView(scroll)
     }
 
     private fun artwork(item: Title, pixels: Int) = ImageView(context).also { view ->

@@ -5,6 +5,7 @@ struct HomeSelection: Sendable {
   let recent: [Film]
   let recommendations: [Film]
   let demosOnly: Bool
+  let discover: [QuickFilter]
 
   static func build(index: LibraryIndex, activity: LibraryActivity) async throws -> Self {
     let limit = 8
@@ -66,9 +67,15 @@ struct HomeSelection: Sendable {
       }
     }
     let nearby = related.keys.sorted(by: >).flatMap { related[$0] ?? [] }
+    var discover: [QuickFilter] = []
+    if !demosOnly {
+      let snapshot = try await BrowserCollection.build(films: index.all)
+      discover = snapshot.quickFilters(currentGroup: "", limit: 8)
+    }
     return Self(
       recent: Array(recent.prefix(limit)),
       recommendations: Array((exact + nearby + byKind + other).prefix(limit)),
-      demosOnly: demosOnly)
+      demosOnly: demosOnly,
+      discover: discover)
   }
 }

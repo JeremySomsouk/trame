@@ -45,7 +45,10 @@ class MainActivity : Activity() {
     private lateinit var search: EditText
     private lateinit var resultCount: TextView
     private lateinit var loadingSignal: LoadingSignal
-    private lateinit var sourceButton: Button
+    private lateinit var settingsButton: ImageButton
+    private lateinit var clearSearch: Button
+    private lateinit var quickFilterScroll: HorizontalScrollView
+    private lateinit var quickFilterRow: LinearLayout
     private lateinit var playlist: Button
     private lateinit var sync: ImageButton
     private lateinit var groupButton: Button
@@ -90,8 +93,8 @@ class MainActivity : Activity() {
             letterSpacing = -0.055f
             setPadding(dp(8), 0, 0, 0)
         }, weight())
-        sourceButton = action(tr("+ Source")) { sourceMenu() }.apply { setTextColor(coral) }
-        header.addView(sourceButton)
+        settingsButton = iconButton(R.drawable.ic_settings, tr("Paramètres")) { settingsMenu() }
+        header.addView(settingsButton, dp(48), dp(48))
         root.addView(header)
         loadingSignal = LoadingSignal(this, tr("Import en cours…")).apply {
             pad(16, 6)
@@ -100,7 +103,12 @@ class MainActivity : Activity() {
         root.addView(loadingSignal)
         val body = FrameLayout(this)
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
-        home = FeaturePage(this, ::open, { item -> mutate { db.toggle(item.url) } }, ::bindPoster, posters::cancel)
+        home = FeaturePage(this, ::open, { item -> mutate { db.toggle(item.url) } }, ::bindPoster, posters::cancel) { path ->
+            sourceId = null
+            category = Category.ALL
+            group = path
+            navigate(Page.LIBRARY)
+        }
         body.addView(home)
         list = ListView(this).apply {
             divider = null
@@ -113,7 +121,18 @@ class MainActivity : Activity() {
         list.setRecyclerListener { view -> (view as? FilmRow)?.let { posters.cancel(it.poster) } }
         body.addView(list)
 
-        navigation = NavigationBar(this, ::navigate)
+        navigation = NavigationBar(
+            this,
+            onSelect = ::navigate,
+            onSelectCategory = { item ->
+                category = item
+                group = ""
+                showPage()
+                list.setSelection(0)
+                refresh()
+            },
+            onExitCategory = { navigate(Page.HOME) }
+        )
         val nav = row().apply {
             setPadding(dp(10), dp(6), dp(10), dp(10))
             clipToPadding = false
@@ -143,8 +162,8 @@ class MainActivity : Activity() {
             val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             if (typing != editing || landscape != wide) {
                 if (landscape != wide) {
-                    (sourceButton.parent as ViewGroup).removeView(sourceButton)
-                    (if (wide) nav else header).addView(sourceButton)
+                    (settingsButton.parent as? ViewGroup)?.removeView(settingsButton)
+                    (if (wide) nav else header).addView(settingsButton, dp(48), dp(48))
                 }
                 typing = editing
                 landscape = wide
@@ -159,6 +178,7 @@ class MainActivity : Activity() {
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                clearSearch.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
                 generation++
                 handler.removeCallbacks(delayed)
                 handler.postDelayed(delayed, 150)
@@ -186,7 +206,12 @@ class MainActivity : Activity() {
     private fun browserHeader(term: String): View {
         val header = column().apply { pad(16, 8) }
         heading = label("", 27f, bold = true)
-        header.addView(heading)
+        clearHistory = action(tr("Effacer tout l’historique")) { mutate { db.clearHistory() } }.apply { setTextColor(coral) }
+        val titleRow = row().apply {
+            addView(heading, weight())
+            addView(clearHistory, LinearLayout.LayoutParams(-2, -2))
+        }
+        header.addView(titleRow)
         selector = row().apply { setPadding(0, dp(8), 0, 0) }
         playlist = action(tr("Toutes les sources")) { chooseSource() }.apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -195,14 +220,17 @@ class MainActivity : Activity() {
             setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_chevron, 0)
         }
         selector.addView(playlist, weight())
-        sync = iconButton(R.drawable.ic_refresh, tr("Actualiser la playlist")) { selected?.let(::syncSource) }
+        sync = iconButton(R.drawable.ic_refresh, tr("Actualiser la playlist")) {
+            val target = selected
+            if (target != null) syncSource(target) else syncAllSources()
+        }
         selector.addView(sync, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
         header.addView(selector)
         val searchBar = row().apply { background = shape(panel, 6) }
         val glass = ImageView(this).apply { setImageResource(R.drawable.ic_search); setColorFilter(muted); pad(8, 0) }
         searchBar.addView(glass, dp(36), dp(48))
         search = EditText(this).apply {
-            hint = tr("Rechercher…")
+            hint = tr("Rechercher un titre, genre, acteur, 4K…")
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
@@ -216,7 +244,25 @@ class MainActivity : Activity() {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
         searchBar.addView(search, weight())
+        clearSearch = action("✕") {
+            search.setText("")
+            search.requestFocus()
+        }.apply {
+            setTextColor(muted)
+            pad(12, 0)
+            surface(panel, 6)
+            contentDescription = tr("Effacer la recherche")
+            visibility = if (term.isEmpty()) View.GONE else View.VISIBLE
+        }
+        searchBar.addView(clearSearch, LinearLayout.LayoutParams(-2, dp(48)))
         header.addView(searchBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        quickFilterRow = row()
+        quickFilterScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            addView(quickFilterRow)
+        }
+        header.addView(quickFilterScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         categoryRow = row()
         categories = Category.entries.map { item ->
             action(item.label) {
@@ -237,8 +283,6 @@ class MainActivity : Activity() {
             ellipsize = TextUtils.TruncateAt.END
         }
         header.addView(groupButton, -1, -2)
-        clearHistory = action(tr("Effacer tout l’historique")) { mutate { db.clearHistory() } }.apply { setTextColor(coral) }
-        header.addView(clearHistory, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
         val info = row()
         resultCount = label("", 13f, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         info.addView(resultCount)
@@ -314,24 +358,25 @@ class MainActivity : Activity() {
         val library = page == Page.LIBRARY
         selector.visibility = if (library && !typing && sources.isNotEmpty()) View.VISIBLE else View.GONE
         groupButton.visibility = if (library && !typing) View.VISIBLE else View.GONE
+        if (!library || typing) quickFilterScroll.visibility = View.GONE
         groupButton.text = InterfaceLanguage.path(group).ifEmpty { tr("Catégories") }
         clearHistory.visibility = if (page == Page.RECENT && !typing) View.VISIBLE else View.GONE
         playlist.text = selected?.let { InterfaceLanguage.sourceName(it.name) } ?: tr("Toutes les sources")
-        sync.visibility = if (library && selected?.refreshable == true) View.VISIBLE else View.GONE
+        sync.visibility = if (library && (selected?.refreshable == true || (selected == null && sources.any { it.refreshable }))) View.VISIBLE else View.GONE
         sync.isEnabled = !busy
         sync.alpha = if (busy) 0.5f else 1f
         val updating = syncing != null && syncing == sourceId
         if (updating) playlist.text = tr("Actualisation…")
         sync.contentDescription = if (updating) tr("Actualisation en cours") else tr("Actualiser") + " " + playlist.text
         sync.tooltipText = sync.contentDescription
-        categoryRow.visibility = if (library && !typing) View.VISIBLE else View.GONE
+        categoryRow.visibility = View.GONE
         categories.forEachIndexed { i, tab ->
             tab.isSelected = Category.entries[i] == category
             tab.setTextColor(if (tab.isSelected) coral else muted)
             tab.surface(if (tab.isSelected) 0xff372825.toInt() else ink, 5)
             tab.setTypeface(null, if (tab.isSelected) Typeface.BOLD else Typeface.NORMAL)
         }
-        navigation.select(page)
+        if (library) navigation.selectCategory(category) else navigation.select(page)
     }
 
     private fun chooseSource() {
@@ -432,8 +477,12 @@ class MainActivity : Activity() {
                     try { c.count } catch (e: Exception) { c.close(); throw e }
                 }
             } catch (_: Exception) { null }
+            val chips = if (library) {
+                runCatching { db.quickFilters(id, type, genre, limit = 10) }.getOrDefault(emptyList())
+            } else emptyList()
             runOnUiThread {
                 if (!available || token != generation) { cursor?.close(); return@runOnUiThread }
+                renderQuickFilters(if (library && !typing) chips else emptyList())
                 val count = cursor?.count ?: 0
                 resultCount.text = when {
                     cursor == null -> tr("Impossible de lire la bibliothèque.")
@@ -487,6 +536,74 @@ class MainActivity : Activity() {
             heart.tooltipText = heart.contentDescription
             heart.setOnClickListener { mutate { db.toggle(item.url) } }
             setOnClickListener { open(item) }
+            setOnLongClickListener { exploreTitle(item); true }
+        }
+    }
+
+    private fun renderQuickFilters(chips: List<QuickFilter>) {
+        quickFilterRow.removeAllViews()
+        if (chips.isEmpty()) {
+            quickFilterScroll.visibility = View.GONE
+            return
+        }
+        quickFilterScroll.visibility = View.VISIBLE
+        for ((index, chip) in chips.withIndex()) {
+            val isLeafActive = chip.active && chip.path == group
+            val text = when {
+                isLeafActive -> "✕ " + tr(chip.rawLabel)
+                chip.active -> tr(chip.rawLabel) + " ›"
+                chip.count > 0 -> tr(chip.rawLabel) + " · ${chip.count}"
+                else -> tr(chip.rawLabel)
+            }
+            val pill = action(text) {
+                selectGroup(if (chip.active) (chip.clearsTo ?: "") else chip.path)
+            }.apply {
+                minHeight = dp(36)
+                minimumHeight = dp(36)
+                pad(12, 0)
+                textSize = 13f
+                setTextColor(if (chip.active) coral else paper)
+                if (chip.active) setTypeface(null, Typeface.BOLD)
+                surface(if (chip.active) 0xff372825.toInt() else panel, 18)
+                if (isLeafActive) contentDescription = tr("Effacer le filtre") + " " + tr(chip.rawLabel)
+            }
+            quickFilterRow.addView(pill, LinearLayout.LayoutParams(-2, dp(36)).apply {
+                if (index < chips.lastIndex) marginEnd = dp(8)
+            })
+        }
+    }
+
+    private fun exploreTitle(item: Title) {
+        reads.execute {
+            val facets = runCatching { db.facetsForTitle(item.url, if (page == Page.LIBRARY) sourceId else null) }
+                .getOrDefault(emptyList())
+            runOnUiThread {
+                if (!available) return@runOnUiThread
+                val labels = mutableListOf<String>()
+                val handlers = mutableListOf<() -> Unit>()
+                labels.add(if (item.episodes) tr("Voir les épisodes") else tr("Regarder"))
+                handlers.add { open(item) }
+                labels.add(if (item.favorite) tr("Retirer des favoris") else tr("Ajouter aux favoris"))
+                handlers.add { mutate { db.toggle(item.url) } }
+                for (path in facets) {
+                    labels.add(tr("Explorer") + " · " + InterfaceLanguage.path(path))
+                    handlers.add {
+                        if (page != Page.LIBRARY) {
+                            sourceId = null
+                            category = Category.ALL
+                            group = path
+                            navigate(Page.LIBRARY)
+                        } else {
+                            selectGroup(path)
+                        }
+                    }
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(item.name)
+                    .setItems(labels.toTypedArray()) { _, which -> handlers[which]() }
+                    .setNegativeButton(tr("Fermer"), null)
+                    .show()
+            }
         }
     }
 
@@ -535,6 +652,33 @@ class MainActivity : Activity() {
         }) { db.load(source) }
     }
 
+    private fun syncAllSources() {
+        if (busy) return
+        val targets = sources.filter { it.refreshable }
+        if (targets.isEmpty()) return
+        val failures = mutableListOf<String>()
+        var updated = 0
+        mutate(true, done = {
+            if (updated > 0) Toast.makeText(this, tr("Toutes les sources actualisées"), Toast.LENGTH_SHORT).show()
+            if (failures.isNotEmpty()) showError(tr("Certaines sources n’ont pas pu être actualisées.") + "\n" + failures.joinToString("\n"))
+        }) {
+            for ((index, source) in targets.withIndex()) {
+                runOnUiThread {
+                    if (available) loadingSignal.message = if (targets.size > 1)
+                        "${source.name} · ${index + 1} ${tr("sur")} ${targets.size}" else tr("Actualisation…")
+                }
+                try {
+                    db.load(source)
+                    updated++
+                } catch (e: Exception) {
+                    val detail = (e as? SourceError)?.message ?: tr("Vérifiez le fichier, la connexion et l’espace disponible.")
+                    failures.add("${source.name} — $detail")
+                }
+            }
+            if (updated == 0) throw SourceError(failures.joinToString("\n"))
+        }
+    }
+
     private fun importSources(resolve: () -> List<Source>) {
         val imported = mutableListOf<Long>()
         val failures = mutableListOf<String>()
@@ -563,7 +707,7 @@ class MainActivity : Activity() {
         if (sourceChange) {
             if (busy) return
             busy = true
-            sourceButton.isEnabled = false
+            settingsButton.isEnabled = false
             loadingSignal.message = if (syncing == null) tr("Mise à jour…") else tr("Actualisation…")
             loadingSignal.visibility = View.VISIBLE
             showPage()
@@ -577,7 +721,7 @@ class MainActivity : Activity() {
                     val wasSyncing = syncing != null
                     busy = false
                     syncing = null
-                    sourceButton.isEnabled = true
+                    settingsButton.isEnabled = true
                     loadingSignal.visibility = View.GONE
                     if (error != null && wasSyncing) {
                         AlertDialog.Builder(this).setTitle(tr("Actualisation impossible"))
@@ -598,32 +742,81 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setMessage(message).setPositiveButton(tr("Fermer"), null).show()
     }
 
-    private fun sourceMenu() {
-        val choices = arrayOf(tr("Vidéo ou audio · fichier"), tr("Vidéo ou audio · adresse"), tr("Playlist M3U · fichier"),
-            tr("Playlist M3U · adresse"), tr("Compte Xtream"), tr("Gérer les sources"), tr("Langue"))
-        AlertDialog.Builder(this).setTitle(tr("Sources")).setItems(choices) { _, which ->
-            when (which) {
-                0, 2 -> {
-                    val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                    if (which == 0) picker.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "audio/*"))
-                    startActivityForResult(picker, if (which == 0) 10 else 11)
+    private fun settingsMenu() {
+        val body = column().apply { pad(16, 8) }
+        lateinit var dialog: AlertDialog
+
+        fun sectionTitle(text: String) {
+            body.addView(label(text, 12f, coral, bold = true).apply {
+                setPadding(dp(4), dp(12), dp(4), dp(6))
+            })
+        }
+
+        fun cardItem(title: String, subtitle: String? = null, onClick: () -> Unit) {
+            val item = column().apply {
+                background = shape(panel, 10)
+                pad(14, 12)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dialog.dismiss()
+                    onClick()
                 }
-                1 -> address("media")
-                3 -> address("playlist")
-                4 -> address("xtream")
-                5 -> manage()
-                6 -> {
-                    val languages = InterfaceLanguage.options
-                    AlertDialog.Builder(this).setTitle(tr("Langue")).setSingleChoiceItems(
-                        languages.values.toTypedArray(), languages.keys.indexOf(InterfaceLanguage.tag)
-                    ) { dialog, index ->
-                        dialog.dismiss()
-                        InterfaceLanguage.choose(this, languages.keys.elementAt(index))
-                        recreate()
-                    }.show()
+                addView(label(title, 15f, bold = true))
+                if (subtitle != null) {
+                    addView(label(subtitle, 12f, muted).apply { setPadding(0, dp(2), 0, 0) })
                 }
             }
-        }.show()
+            val lp = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+            body.addView(item, lp)
+        }
+
+        fun openPicker(mediaOnly: Boolean) {
+            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            if (mediaOnly) picker.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "audio/*"))
+            startActivityForResult(picker, if (mediaOnly) 10 else 11)
+        }
+
+        sectionTitle(tr("Ajouter une source"))
+        cardItem(tr("Playlist M3U"), tr("Importer depuis un fichier ou une adresse")) {
+            val opts = arrayOf(tr("Fichier"), tr("Adresse"))
+            AlertDialog.Builder(this).setTitle(tr("Playlist M3U")).setItems(opts) { _, i ->
+                if (i == 0) openPicker(false) else address("playlist")
+            }.show()
+        }
+        cardItem(tr("Compte Xtream"), tr("Serveur, identifiant et mot de passe")) {
+            address("xtream")
+        }
+        cardItem(tr("Vidéo ou audio"), tr("Ouvrir un fichier local ou une adresse")) {
+            val opts = arrayOf(tr("Fichier"), tr("Adresse"))
+            AlertDialog.Builder(this).setTitle(tr("Vidéo ou audio")).setItems(opts) { _, i ->
+                if (i == 0) openPicker(true) else address("media")
+            }.show()
+        }
+
+        sectionTitle(tr("Bibliothèque"))
+        cardItem(tr("Gérer les sources"), tr("Actualiser ou retirer des sources")) {
+            manage()
+        }
+
+        sectionTitle(tr("Préférences"))
+        cardItem(tr("Langue"), InterfaceLanguage.options[InterfaceLanguage.tag]) {
+            val languages = InterfaceLanguage.options
+            AlertDialog.Builder(this).setTitle(tr("Langue")).setSingleChoiceItems(
+                languages.values.toTypedArray(), languages.keys.indexOf(InterfaceLanguage.tag)
+            ) { d, index ->
+                d.dismiss()
+                InterfaceLanguage.choose(this, languages.keys.elementAt(index))
+                recreate()
+            }.show()
+        }
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle(tr("Paramètres"))
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton(tr("Fermer"), null)
+            .create()
+        dialog.show()
     }
 
     private fun address(kind: String) {
@@ -698,6 +891,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (!available) return@runOnUiThread
                 val dialog = AlertDialog.Builder(this).setTitle(tr("Mes sources")).setNegativeButton(tr("Fermer"), null)
+                if (sources.any { it.refreshable }) {
+                    dialog.setPositiveButton(tr("Tout actualiser")) { _, _ -> syncAllSources() }
+                }
                 if (sources.isEmpty()) dialog.setMessage(tr("Aucune source ajoutée."))
                 else dialog.setItems(sources.map { InterfaceLanguage.sourceName(it.name) }.toTypedArray()) { _, i ->
                     val source = sources[i]

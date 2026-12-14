@@ -196,9 +196,41 @@ class PlayerActivity : Activity() {
                 }
             })
             val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                private var cropUnlocked = false
+                private var cropOvershoot = 1f
+
+                override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                    val limit = if (fullscreen) fillScale() else null
+                    cropUnlocked = limit == null || limit <= 1f || framing.scale >= limit - 0.01f
+                    cropOvershoot = 1f
+                    return true
+                }
+
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
                     if (ready && width > 0 && height > 0) {
-                        framing = framing.pinch(detector.scaleFactor, detector.focusX / width, detector.focusY / height)
+                        val focusX = detector.focusX / width
+                        val focusY = detector.focusY / height
+                        val next = framing.pinch(detector.scaleFactor, focusX, focusY)
+                        val limit = if (fullscreen) fillScale() else null
+                        framing = if (limit != null && limit > 1f) {
+                            when {
+                                next.scale < limit - 0.01f -> {
+                                    cropUnlocked = false
+                                    cropOvershoot = 1f
+                                    next
+                                }
+                                !cropUnlocked -> {
+                                    cropOvershoot *= detector.scaleFactor
+                                    if (cropOvershoot >= 1.25f) {
+                                        cropUnlocked = true
+                                        next
+                                    } else {
+                                        framing.pinch(limit / framing.scale, focusX, focusY)
+                                    }
+                                }
+                                else -> next
+                            }
+                        } else next
                         applyFraming()
                     }
                     return true
@@ -335,6 +367,13 @@ class PlayerActivity : Activity() {
                 fullscreenBack = null
             }
         }
+    }
+
+    private fun fillScale(): Float? {
+        val aspect = if (useVLC) compatibility?.displayAspectRatio
+            else if (video.height > 0) video.width.toFloat() / video.height else null
+        if (aspect == null || screen.height <= 0) return null
+        return VideoFraming.fill(aspect, screen.width.toFloat() / screen.height).scale
     }
 
     private fun applyFraming() {

@@ -44,6 +44,28 @@ internal object InterfaceLanguage {
             source.substringBeforeLast(" · ") + " · " + text(section) else text(source)
     }
     fun path(path: String): String = path.split(" › ").joinToString(" › ", transform = ::text)
+
+    private val taxonomyKeys = listOf(
+        "Années", "Éditions annoncées", "Genres", "Réalisation", "Distribution", "Pays",
+        "Plateformes", "Jeunesse et animation", "Documentaires", "Sport", "Versions",
+        "France", "Allemagne", "Belgique", "Italie", "Espagne", "États-Unis",
+        "Royaume-Uni", "Anglophone", "Grèce", "Québec", "Pays-Bas", "Direct", "Films", "Séries"
+    )
+
+    fun searchAliases(): Map<String, List<String>> {
+        if (locale.language == "fr") return emptyMap()
+        val map = mutableMapOf<String, MutableList<String>>()
+        for (canonical in taxonomyKeys) {
+            val localized = SearchEngine.fold(text(canonical))
+            val target = SearchEngine.fold(canonical)
+            if (localized.isNotEmpty() && localized != target) {
+                for (token in localized.split(' ')) {
+                    if (token.length >= 3) map.getOrPut(token) { mutableListOf() }.add(target)
+                }
+            }
+        }
+        return map
+    }
 }
 
 private val argument = Regex("""\{(\d+)\}""")

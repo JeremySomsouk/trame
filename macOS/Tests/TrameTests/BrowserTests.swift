@@ -77,3 +77,37 @@ import Testing
     }
   }
 }
+
+@Test func multiTokenRankedSearchAndQuickDiscoveryFilters() async throws {
+  let titleHit = Film(
+    url: URL(filePath: "/1"), title: "Interstellar", group: "Anglophone › Films",
+    source: "VOD", kind: .movies, facets: ["Genres › Science-Fiction", "Années › 2010 › 2014", "Éditions annoncées › 4K"])
+  let facetOnlyHit = Film(
+    url: URL(filePath: "/2"), title: "Autre Odyssey", group: "France › Films",
+    source: "VOD", kind: .movies, facets: ["Réalisation › Interstellar Studio", "Années › 2010 › 2014", "Éditions annoncées › 4K"])
+  let nonMatch = Film(
+    url: URL(filePath: "/3"), title: "Comédie d’été", group: "France › Genres › FR - COMEDIE",
+    source: "VOD", kind: .movies, facets: ["Genres › Comédie"])
+
+  let browser = try await BrowserCollection.build(films: [facetOnlyHit, titleHit, nonMatch])
+  // Multi-token search across title + facet + format ranks exact title hit ahead of facet-only hit
+  let ranked = try await browser.matches(text: "interstellar 2014 4k", group: "")
+  #expect(ranked == [titleHit, facetOnlyHit])
+
+  // Diacritic-insensitive multi-token search across title and group
+  #expect(try await browser.matches(text: "ete france", group: "") == [nonMatch])
+
+  // Root quick filters surface 4K, genres, decade, and root countries without bare meta-roots
+  let rootChips = browser.quickFilters(currentGroup: "", limit: 8)
+  let chipPaths = rootChips.map(\.path)
+  #expect(chipPaths.contains("Éditions annoncées › 4K"))
+  #expect(chipPaths.contains("Genres › Science-Fiction"))
+  #expect(!chipPaths.contains("Genres"))
+  #expect(!chipPaths.contains("Éditions annoncées"))
+
+  // Drill-down breadcrumbs expose clearsTo and child sub-groups
+  let drilled = browser.quickFilters(currentGroup: "France", limit: 8)
+  #expect(drilled.first?.active == true)
+  #expect(drilled.first?.clearsTo == "")
+  #expect(drilled.contains(where: { !$0.active && $0.path == "France › Genres" }))
+}

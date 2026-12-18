@@ -177,10 +177,15 @@ let coral = Color(red: 1, green: 0.59, blue: 0.48)
 struct Studio: View {
   @AppStorage("loadPosters") private var loadPosters = true
   @AppStorage("interfaceLanguage") private var language = "fr"
+  @AppStorage("preferredAudioLanguage") private var preferredAudio = ""
+  @AppStorage("preferredSubtitleLanguage") private var preferredSubtitle = ""
   @ObservedObject var library: Library
   let playerWindow: PlaybackWindow
   @ViewState private var page = Page.home
   @ViewState private var adding = false
+  @ViewState private var backupAction: BackupAction?
+  @ViewState private var backupPassphrase = ""
+  @ViewState private var backupURL: URL?
   @ViewState private var search = ""
   @ViewState private var group = ""
   @ViewState private var choosingCategory = false
@@ -194,6 +199,10 @@ struct Studio: View {
   @ViewState private var collectionKey: CollectionKey?
   @ViewState private var matches: [Film] = []
   @ViewState private var displayedKey: CollectionKey?
+
+  private enum BackupAction {
+    case export, `import`
+  }
 
   private struct CollectionKey: Hashable {
     let page: Page
@@ -279,6 +288,28 @@ struct Studio: View {
       }
     }
     .alert(
+      tr(backupAction == .export ? "Exporter une sauvegarde chiffrée…" : "Importer une sauvegarde chiffrée…"),
+      isPresented: Binding(
+        get: { backupAction != nil },
+        set: {
+          if !$0 {
+            backupAction = nil
+            backupPassphrase = ""
+            backupURL = nil
+          }
+        })
+    ) {
+      SecureField(tr("Mot de passe de chiffrement"), text: $backupPassphrase)
+      Button(tr("Annuler"), role: .cancel) {
+        backupAction = nil
+        backupPassphrase = ""
+        backupURL = nil
+      }
+      Button(tr(backupAction == .export ? "Enregistrer" : "Importer")) {
+        performBackup()
+      }.disabled(backupPassphrase.isEmpty)
+    }
+    .alert(
       tr("Bibliothèque"),
       isPresented: Binding(
         get: { !adding && library.notice != nil }, set: { if !$0 { library.notice = nil } })
@@ -351,6 +382,23 @@ struct Studio: View {
         Picker(tr("Langue"), selection: $language) {
           ForEach(InterfaceLanguage.options, id: \.0) { tag, name in Text(name).tag(tag) }
         }
+        Picker(tr("Langue audio par défaut"), selection: $preferredAudio) {
+          Text(tr("Automatique")).tag("")
+          ForEach(Self.trackLanguages, id: \.0) { code, label in Text(label).tag(code) }
+        }
+        Picker(tr("Sous-titres par défaut"), selection: $preferredSubtitle) {
+          Text(tr("Automatique")).tag("")
+          Text(tr("Désactivés")).tag("off")
+          ForEach(Self.trackLanguages, id: \.0) { code, label in Text(label).tag(code) }
+        }
+      }
+      Section(tr("Sauvegarde")) {
+        Button(tr("Exporter une sauvegarde chiffrée…")) {
+          beginExportBackup()
+        }.disabled(!library.ready)
+        Button(tr("Importer une sauvegarde chiffrée…")) {
+          beginImportBackup()
+        }.disabled(!library.ready || library.importing || library.syncing)
       }
     } label: {
       Image(systemName: "gearshape").font(.system(size: 15))
@@ -360,8 +408,83 @@ struct Studio: View {
     .accessibilityLabel(tr("Paramètres"))
   }
 
+  private static let trackLanguages: [(String, String)] = [
+    ("fr", "Français"),
+    ("en", "English"),
+    ("es", "Español"),
+    ("it", "Italiano"),
+    ("de", "Deutsch"),
+    ("nl", "Nederlands"),
+  ]
+
+  private func beginExportBackup() {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = "trame-backup.tramebackup"
+    panel.canCreateDirectories = true
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    backupURL = url
+    backupPassphrase = ""
+    backupAction = .export
+  }
+
+  private func beginImportBackup() {
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = false
+    panel.canChooseDirectories = false
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    backupURL = url
+    backupPassphrase = ""
+    backupAction = .import
+  }
+
+  private func performBackup() {
+    guard let url = backupURL, let action = backupAction else { return }
+    let passphrase = backupPassphrase
+    backupAction = nil
+    backupPassphrase = ""
+    backupURL = nil
+    do {
+      switch action {
+      case .export:
+        let prefs = BackupPreferences(
+          language: language,
+          preferredAudio: preferredAudio,
+          preferredSubtitle: preferredSubtitle)
+        let data = try library.exportBackup(passphrase: passphrase, preferences: prefs)
+        try data.write(to: url, options: .atomic)
+        library.notice = tr("Sauvegarde exportée.")
+      case .import:
+        let data = try Data(contentsOf: url)
+        try library.importBackup(data, passphrase: passphrase) { prefs in
+          if let lang = prefs.language, InterfaceLanguage.options.contains(where: { $0.0 == lang }) {
+            language = lang
+          }
+          if let audio = prefs.preferredAudio { preferredAudio = audio }
+          if let sub = prefs.preferredSubtitle { preferredSubtitle = sub }
+        }
+        library.notice = tr("Sauvegarde importée.")
+      }
+    } catch {
+      library.notice = tr("Mot de passe incorrect ou fichier invalide.")
+    }
+  }
+
   private func play(_ film: Film) {
-    playerWindow.open(film) { [library] in library.played(film) }
+    let resume = library.resumePosition(for: film)
+    playerWindow.open(
+      film, resumePosition: resume,
+      onProgress: { [library] position, duration in
+        library.recordProgress(film, position: position, duration: duration)
+      },
+      episodeResume: { [library] url in
+        library.resumePosition(forURL: url)
+      },
+      episodeProgress: { [library] url, position, duration in
+        library.recordProgress(url: url, position: position, duration: duration)
+      }
+    ) { [library] in
+      library.played(film)
+    }
   }
 
   private var syncControls: some View {
@@ -588,7 +711,10 @@ struct Studio: View {
         play(film)
       } label: {
         HStack(spacing: 14) {
-          Poster(film: film, loadPosters: loadPosters)
+          let wp = library.progress(for: film)
+          Poster(
+            film: film, loadPosters: loadPosters,
+            progress: (wp?.resumePosition ?? 0) > 0 ? (wp?.fraction ?? 0) : 0)
             .frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 4))
           VStack(alignment: .leading, spacing: 4) {
             Text(film.title).font(.headline).lineLimit(1)
@@ -649,6 +775,7 @@ struct Poster: View {
   let film: Film
   let loadPosters: Bool
   var maxPixelSize = 192
+  var progress: Double = 0
 
   private static let artwork = Dictionary(
     uniqueKeysWithValues: Film.editions.compactMap { film -> (String, NSImage)? in
@@ -673,6 +800,18 @@ struct Poster: View {
           .id(url)
         }
       }
-    }.clipped().accessibilityHidden(true)
+    }
+    .overlay(alignment: .bottomLeading) {
+      if progress > 0 && progress < 1 {
+        GeometryReader { geo in
+          Rectangle()
+            .fill(coral)
+            .frame(width: geo.size.width * min(1, max(0, progress)), height: 3)
+        }
+        .frame(height: 3)
+        .background(.black.opacity(0.45))
+      }
+    }
+    .clipped().accessibilityHidden(true)
   }
 }

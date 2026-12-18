@@ -2,26 +2,46 @@ package app.trame.player
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.media.AudioManager
+import android.media.MediaMetadata
 import android.media.MediaPlayer
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.text.TextUtils
+import android.util.Rational
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.*
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import org.videolan.libvlc.MediaPlayer.Event
 
 // Some Xtream panels accept surrounding whitespace in API logins but reject it in stream paths.
@@ -47,17 +67,58 @@ class PlayerActivity : Activity() {
     override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(InterfaceLanguage.context(base))
 
     private lateinit var screen: FrameLayout
+    private lateinit var topOverlay: LinearLayout
+    private lateinit var bar: LinearLayout
+    private lateinit var titleLabel: TextView
     private lateinit var switchPlayer: Button
+    private lateinit var castButton: Button
+    private lateinit var nextEpisodeButton: Button
+    private lateinit var lockButton: Button
+    private lateinit var unlockButton: Button
+    private lateinit var hudLabel: TextView
     private lateinit var trackButton: View
     private lateinit var controls: SeekController
     private var compatibility: CompatibilityPlayer? = null
     private var useVLC = true
     private var fullscreen = false
+    private var locked = false
+    private var playbackSpeed = 1f
     private lateinit var picture: FrameLayout
     private var framing = VideoFraming()
+    private var displayMode = DisplayMode.FIT
+    private var systemVideoWidth = 0
+    private var systemVideoHeight = 0
     private lateinit var framingButton: Button
     private lateinit var fullscreenButton: ImageButton
     private var fullscreenBack: OnBackInvokedCallback? = null
+    private lateinit var mediaSession: MediaSession
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val progressTick = object : Runnable {
+        override fun run() {
+            if (ready && isCurrentlyPlaying()) {
+                saveCurrentProgress()
+                mainHandler.postDelayed(this, 5000)
+            }
+        }
+    }
+    private val hideHud = Runnable { hudLabel.visibility = View.GONE }
+    private var episodeUrls = ArrayList<String>()
+    private var episodeTitles = ArrayList<String>()
+    private var episodeIndex = -1
+    private var resumeLookupDone = false
+    private var pipReceiverRegistered = false
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != ACTION_PIP_TOGGLE || !ready) return
+            val player: MediaController.MediaPlayerControl = compatibility ?: video
+            if (player.isPlaying) {
+                if (player.canPause()) player.pause()
+            } else {
+                player.start()
+            }
+            updatePipParams()
+        }
+    }
     private var fallbackTried = false
     private lateinit var vlcChoices: Bundle
     private var errorDialog: AlertDialog? = null
@@ -83,19 +144,55 @@ class PlayerActivity : Activity() {
         if (state != null) {
             framing = VideoFraming(state.getFloat("pictureScale", 1f),
                 state.getFloat("pictureX"), state.getFloat("pictureY"))
+            displayMode = state.getString("displayMode")?.let {
+                runCatching { DisplayMode.valueOf(it) }.getOrNull()
+            } ?: DisplayMode.FIT
         }
         vlcChoices = state?.getBundle("vlcChoices") ?: Bundle()
         position = state?.getInt("position") ?: 0
         playing = state?.getBoolean("playing", true) ?: true
         recorded = state?.getBoolean("recorded") ?: false
+        playbackSpeed = state?.getFloat("playbackSpeed", 1f) ?: 1f
+        episodeUrls = state?.getStringArrayList("episodeUrls")
+            ?: intent.getStringArrayListExtra("episodeUrls") ?: ArrayList()
+        episodeTitles = state?.getStringArrayList("episodeTitles")
+            ?: intent.getStringArrayListExtra("episodeTitles") ?: ArrayList()
+        episodeIndex = state?.getInt("episodeIndex", -1)
+            ?: intent.getIntExtra("episodeIndex", -1)
+        resumeLookupDone = state != null || position > 0
         volumeControlStream = AudioManager.STREAM_MUSIC
+        mediaSession = MediaSession(this, "Trame").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() {
+                    val p: MediaController.MediaPlayerControl = compatibility ?: video
+                    p.start()
+                    updateMediaSession()
+                    updatePipParams()
+                }
+                override fun onPause() {
+                    val p: MediaController.MediaPlayerControl = compatibility ?: video
+                    if (p.canPause()) p.pause()
+                    updateMediaSession()
+                    updatePipParams()
+                }
+                override fun onSeekTo(pos: Long) {
+                    val p: MediaController.MediaPlayerControl = compatibility ?: video
+                    p.seekTo(pos.toInt().coerceAtLeast(0))
+                    updateMediaSession()
+                }
+            })
+            isActive = true
+        }
+        configureEdgeToEdge()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            fitsSystemWindows = true
+            fitsSystemWindows = false
             setBackgroundColor(Color.BLACK)
         }
-        val bar = row().apply {
+        topOverlay = column().apply {
             setBackgroundColor(panel)
+        }
+        bar = row().apply {
             pad(12, 4)
         }
         bar.addView(ImageView(this).apply {
@@ -103,9 +200,9 @@ class PlayerActivity : Activity() {
             setColorFilter(coral)
         }, dp(20), dp(20))
         val details = column().apply { pad(10, 0) }
-        val title = label(intent.getStringExtra("title").orEmpty(), 16f, bold = true)
+        titleLabel = label(intent.getStringExtra("title").orEmpty(), 16f, bold = true)
         val source = label(InterfaceLanguage.sourceName(intent.getStringExtra("source").orEmpty()), 12f, muted)
-        for (line in listOf(title, source)) {
+        for (line in listOf(titleLabel, source)) {
             if (line.text.isEmpty()) continue
             line.isSingleLine = true
             line.ellipsize = TextUtils.TruncateAt.END
@@ -114,7 +211,7 @@ class PlayerActivity : Activity() {
         bar.addView(details, weight())
         tracks = PlaybackTracks(this, state)
         trackButton = iconButton(R.drawable.ic_tracks, tr("Audio et sous-titres")) {
-            if (useVLC) compatibility?.tracks(trackButton) else tracks.showMenu(trackButton)
+            if (useVLC) compatibility?.tracks(trackButton) { pickSubtitleFile() } else tracks.showMenu(trackButton)
         }
         bar.addView(trackButton, dp(48), dp(48))
         fullscreenButton = iconButton(R.drawable.ic_fullscreen, tr("Plein écran")) {
@@ -124,45 +221,73 @@ class PlayerActivity : Activity() {
             }
         }
         bar.addView(fullscreenButton, dp(48), dp(48))
-        framingButton = action(tr("Format vidéo")) {
-            val options = arrayOf(tr("Afficher l’image entière"), tr("Zoomer et recadrer"))
-            AlertDialog.Builder(this).setTitle(tr("Format vidéo"))
-                .setItems(options) { dialog, index ->
-                    val aspect = if (useVLC) compatibility?.displayAspectRatio
-                        else if (video.height > 0) video.width.toFloat() / video.height else null
-                    framing = if (index == 1 && aspect != null && screen.height > 0) {
-                        VideoFraming.fill(aspect, screen.width.toFloat() / screen.height)
-                    } else VideoFraming()
-                    applyFraming()
-                    dialog.dismiss()
-                }.show()
+        bar.addView(action(tr("Fermer")) { finish() }.apply { setTextColor(coral) })
+        topOverlay.addView(bar)
+
+        val actionRow = row().apply { pad(12, 0) }
+        framingButton = action("") {
+            displayMode = displayMode.next()
+            framing = VideoFraming()
+            applyDisplayMode()
+            applyFraming()
         }
-        framingButton.visibility = View.GONE
-        bar.addView(framingButton)
+        framingButton.contentDescription = tr("Format vidéo")
+        framingButton.tooltipText = tr("Format vidéo")
+        actionRow.addView(framingButton)
+        applyDisplayMode()
+        nextEpisodeButton = action(tr("Épisode suivant")) { playNextEpisode() }
+        nextEpisodeButton.visibility = if (hasNextEpisode()) View.VISIBLE else View.GONE
+        actionRow.addView(nextEpisodeButton)
+        castButton = action(tr("Diffuser")) { showCastDialog() }
+        actionRow.addView(castButton)
+        lockButton = action(tr("Verrouiller")) { setLocked(true) }
+        actionRow.addView(lockButton)
         switchPlayer = action("") {
             if (ready) {
                 position = compatibility?.currentPosition ?: video.currentPosition.coerceAtLeast(0)
                 playing = compatibility?.isPlaying ?: video.isPlaying
+                saveCurrentProgress()
             }
             fallbackTried = false
             changePlayer()
         }
-        bar.addView(switchPlayer)
-        bar.addView(action(tr("Fermer")) { finish() }.apply { setTextColor(coral) })
+        actionRow.addView(switchPlayer)
+        val actionScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(actionRow)
+        }
+        topOverlay.addView(actionScroll)
         screen = FrameLayout(this)
         root.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
-        picture = FrameLayout(this)
+        picture = FrameLayout(this).apply {
+            clipChildren = true
+            clipToPadding = true
+        }
         screen.addView(picture, FrameLayout.LayoutParams(-1, -1))
         picture.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyFraming() }
         video = object : VideoView(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val w = getDefaultSize(0, widthMeasureSpec)
+                val h = getDefaultSize(0, heightMeasureSpec)
+                if (systemVideoWidth > 0 && systemVideoHeight > 0 && w > 0 && h > 0) {
+                    val (mw, mh) = VideoFraming.measure(
+                        systemVideoWidth, systemVideoHeight, w, h, activeDisplayMode())
+                    setMeasuredDimension(mw, mh)
+                } else {
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }
+
             override fun start() {
                 super.start()
                 controls.playbackChanged()
+                updatePipParams()
             }
 
             override fun pause() {
                 super.pause()
                 controls.playbackChanged()
+                updatePipParams()
             }
 
             override fun seekTo(msec: Int) {
@@ -171,14 +296,29 @@ class PlayerActivity : Activity() {
                 else player.seekTo(msec.toLong().coerceAtLeast(0L), MediaPlayer.SEEK_CLOSEST)
             }
         }
-        picture.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        controls = SeekController(this) { showing ->
-            bar.visibility = if (!ready || showing) View.VISIBLE else View.GONE
+        picture.addView(
+            video,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+        controls = SeekController(this, onSpeedChanged = { rate ->
+            playbackSpeed = rate
+            applySpeed()
+        }) { showing ->
+            topOverlay.visibility = if (!locked && (!ready || showing)) View.VISIBLE else View.GONE
         }
+        controls.setSpeed(playbackSpeed)
         screen.addView(View(this).apply {
             contentDescription = tr("Afficher ou masquer les commandes de lecture")
             isFocusable = true
             setOnClickListener {
+                if (locked) {
+                    unlockButton.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
                 if (ready) {
                     if (controls.visibility == View.VISIBLE) controls.hide() else controls.show()
                 }
@@ -189,7 +329,7 @@ class PlayerActivity : Activity() {
                 override fun onSingleTapConfirmed(event: MotionEvent) = performClick()
 
                 override fun onDoubleTapEvent(event: MotionEvent): Boolean {
-                    if (ready && event.actionMasked == MotionEvent.ACTION_UP) {
+                    if (!locked && ready && event.actionMasked == MotionEvent.ACTION_UP) {
                         controls.skip(if (event.x < width / 2f) -10_000 else 10_000)
                     }
                     return true
@@ -200,18 +340,19 @@ class PlayerActivity : Activity() {
                 private var cropOvershoot = 1f
 
                 override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-                    val limit = if (fullscreen) fillScale() else null
+                    if (locked) return false
+                    val limit = if (fullscreen && activeDisplayMode() == DisplayMode.FIT) fillScale() else null
                     cropUnlocked = limit == null || limit <= 1f || framing.scale >= limit - 0.01f
                     cropOvershoot = 1f
                     return true
                 }
 
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
-                    if (ready && width > 0 && height > 0) {
+                    if (!locked && ready && width > 0 && height > 0) {
                         val focusX = detector.focusX / width
                         val focusY = detector.focusY / height
                         val next = framing.pinch(detector.scaleFactor, focusX, focusY)
-                        val limit = if (fullscreen) fillScale() else null
+                        val limit = if (fullscreen && activeDisplayMode() == DisplayMode.FIT) fillScale() else null
                         framing = if (limit != null && limit > 1f) {
                             when {
                                 next.scale < limit - 0.01f -> {
@@ -239,21 +380,86 @@ class PlayerActivity : Activity() {
                 isQuickScaleEnabled = false
                 isStylusScaleEnabled = false
             }
+            val audioMgr = context.getSystemService(AudioManager::class.java)
+            val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
             var multiTouch = false
+            var dragMode = 0 // 0=none, 1=brightness, 2=volume
+            var downX = 0f
+            var downY = 0f
+            var startBrightness = 0.5f
+            var startVolume = 0
             setOnTouchListener { _, event ->
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) multiTouch = false
-                if (!multiTouch && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-                    multiTouch = true
-                    val cancel = MotionEvent.obtain(event)
-                    cancel.action = MotionEvent.ACTION_CANCEL
-                    gestures.onTouchEvent(cancel)
-                    cancel.recycle()
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        multiTouch = false
+                        dragMode = 0
+                        downX = event.x
+                        downY = event.y
+                        val currentB = window.attributes.screenBrightness
+                        startBrightness = if (currentB >= 0f) currentB else {
+                            runCatching {
+                                Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+                            }.getOrDefault(0.5f).coerceIn(0.05f, 1f)
+                        }
+                        startVolume = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> if (!multiTouch) {
+                        multiTouch = true
+                        dragMode = 0
+                        val cancel = MotionEvent.obtain(event)
+                        cancel.action = MotionEvent.ACTION_CANCEL
+                        gestures.onTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+                    MotionEvent.ACTION_MOVE -> if (!locked && !multiTouch && ready && height > 0) {
+                        val dx = event.x - downX
+                        val dy = event.y - downY
+                        if (dragMode == 0 && abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.3f) {
+                            dragMode = if (downX < width / 2f) 1 else 2
+                            val cancel = MotionEvent.obtain(event)
+                            cancel.action = MotionEvent.ACTION_CANCEL
+                            gestures.onTouchEvent(cancel)
+                            cancel.recycle()
+                        }
+                        if (dragMode == 1) {
+                            val nextB = (startBrightness - dy / (height * 0.65f)).coerceIn(0.05f, 1f)
+                            window.attributes = window.attributes.apply { screenBrightness = nextB }
+                            showHud("${tr("Luminosité")} ${(nextB * 100).roundToInt()} %")
+                            return@setOnTouchListener true
+                        } else if (dragMode == 2) {
+                            val maxVol = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                            val delta = (-dy / (height * 0.65f) * maxVol).roundToInt()
+                            val nextVol = (startVolume + delta).coerceIn(0, maxVol)
+                            audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                            showHud("${tr("Volume")} ${(nextVol * 100f / maxVol).roundToInt()} %")
+                            return@setOnTouchListener true
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragMode != 0) {
+                        dragMode = 0
+                        mainHandler.removeCallbacks(hideHud)
+                        mainHandler.postDelayed(hideHud, 900)
+                        return@setOnTouchListener true
+                    }
                 }
                 pinch.onTouchEvent(event)
                 if (!multiTouch) gestures.onTouchEvent(event)
                 true
             }
         }, FrameLayout.LayoutParams(-1, -1))
+        hudLabel = label("", 15f, bold = true).apply {
+            pad(14, 9)
+            background = shape(panel, 6)
+            visibility = View.GONE
+        }
+        screen.addView(hudLabel, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        unlockButton = action(tr("Déverrouiller")) { setLocked(false) }.apply {
+            surface(panel, 18)
+            visibility = View.GONE
+        }
+        screen.addView(unlockButton, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(24)
+        })
         progress = LoadingSignal(this, tr("Ouverture…")).apply {
             pad(14, 9)
             background = shape(panel, 6)
@@ -267,20 +473,37 @@ class PlayerActivity : Activity() {
             addView(controls)
         }
         screen.addView(footer, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        screen.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        screen.addView(topOverlay, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         root.setOnApplyWindowInsetsListener { view, insets ->
-            if (fullscreen) {
-                view.setPadding(0, 0, 0, 0)
-                val cutout = if (Build.VERSION.SDK_INT >= 28) insets.displayCutout else null
-                bar.setPadding(dp(12) + (cutout?.safeInsetLeft ?: 0), dp(4) + (cutout?.safeInsetTop ?: 0),
-                    dp(12) + (cutout?.safeInsetRight ?: 0), dp(4))
-                footer.setPadding(cutout?.safeInsetLeft ?: 0, 0, cutout?.safeInsetRight ?: 0, cutout?.safeInsetBottom ?: 0)
-                insets
-            } else {
-                bar.pad(12, 4)
+            view.setPadding(0, 0, 0, 0)
+            if (isInPictureInPictureMode) {
+                topOverlay.setPadding(0, 0, 0, 0)
                 footer.setPadding(0, 0, 0, 0)
-                view.onApplyWindowInsets(insets)
+            } else if (Build.VERSION.SDK_INT >= 30) {
+                val type = if (fullscreen) WindowInsets.Type.displayCutout()
+                    else WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                val safe = insets.getInsets(type)
+                topOverlay.setPadding(safe.left, safe.top, safe.right, 0)
+                footer.setPadding(safe.left, 0, safe.right, safe.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                val cutout = if (Build.VERSION.SDK_INT >= 28) insets.displayCutout else null
+                @Suppress("DEPRECATION")
+                val left = if (fullscreen) cutout?.safeInsetLeft ?: 0
+                    else maxOf(insets.systemWindowInsetLeft, cutout?.safeInsetLeft ?: 0)
+                @Suppress("DEPRECATION")
+                val top = if (fullscreen) cutout?.safeInsetTop ?: 0
+                    else maxOf(insets.systemWindowInsetTop, cutout?.safeInsetTop ?: 0)
+                @Suppress("DEPRECATION")
+                val right = if (fullscreen) cutout?.safeInsetRight ?: 0
+                    else maxOf(insets.systemWindowInsetRight, cutout?.safeInsetRight ?: 0)
+                @Suppress("DEPRECATION")
+                val bottom = if (fullscreen) cutout?.safeInsetBottom ?: 0
+                    else maxOf(insets.systemWindowInsetBottom, cutout?.safeInsetBottom ?: 0)
+                topOverlay.setPadding(left, top, right, 0)
+                footer.setPadding(left, 0, right, bottom)
             }
+            insets
         }
         setContentView(root)
         if (state?.getBoolean("fullscreen") == true) setFullscreen(true)
@@ -288,6 +511,17 @@ class PlayerActivity : Activity() {
         video.setOnPreparedListener { player ->
             if (useVLC) return@setOnPreparedListener
             systemPlayer = player
+            systemVideoWidth = player.videoWidth
+            systemVideoHeight = player.videoHeight
+            player.setOnVideoSizeChangedListener { _, w, h ->
+                if (systemPlayer === player) {
+                    systemVideoWidth = w
+                    systemVideoHeight = h
+                    video.requestLayout()
+                    updatePipParams()
+                }
+            }
+            video.requestLayout()
             player.setOnSeekCompleteListener { sender ->
                 if (systemPlayer === sender) controls.playbackChanged()
             }
@@ -296,10 +530,14 @@ class PlayerActivity : Activity() {
             trackButton.isEnabled = true
             progress.visibility = View.GONE
             if (position > 0) video.seekTo(position)
+            applySpeed()
             if (playing && active) video.start()
             recordPlayback()
             controls.bind(video)
             controls.show()
+            scheduleProgressUpdates()
+            updateMediaSession()
+            updatePipParams()
         }
         video.setOnInfoListener { _, what, _ ->
             if (useVLC) return@setOnInfoListener false
@@ -316,8 +554,11 @@ class PlayerActivity : Activity() {
             progress.visibility = View.GONE
             playing = false
             position = 0
+            saveProgressValue(0, video.duration)
             video.seekTo(0)
             controls.show(0)
+            updateMediaSession()
+            updatePipParams()
         }
         video.setOnErrorListener { _, _, extra ->
             if (useVLC || isFinishing) return@setOnErrorListener true
@@ -327,17 +568,39 @@ class PlayerActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
+    private fun configureEdgeToEdge() {
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
     private fun setFullscreen(enabled: Boolean) {
         fullscreen = enabled
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = if (enabled) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
         }
         screen.rootView.requestApplyInsets()
-        framingButton.visibility = if (enabled) View.VISIBLE else View.GONE
+        framing = VideoFraming()
         applyFraming()
+        video.requestLayout()
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.apply {
                 if (enabled) {
@@ -348,9 +611,12 @@ class PlayerActivity : Activity() {
                 }
             }
         } else {
+            val layoutFlags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             window.decorView.systemUiVisibility = if (enabled) {
-                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            } else View.SYSTEM_UI_FLAG_VISIBLE
+                layoutFlags or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            } else layoutFlags
         }
         requestedOrientation = if (enabled) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -369,9 +635,31 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private fun activeDisplayMode(): DisplayMode =
+        if (isInPictureInPictureMode) DisplayMode.FIT else displayMode
+
+    private fun applyDisplayMode() {
+        val label = when (displayMode) {
+            DisplayMode.FIT -> tr("Image entière")
+            DisplayMode.STRETCH -> tr("Tout l’écran")
+            DisplayMode.CROP -> tr("Recadrer")
+        }
+        framingButton.text = label
+        compatibility?.setDisplayMode(activeDisplayMode())
+        video.requestLayout()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        framing = VideoFraming()
+        applyFraming()
+        video.requestLayout()
+        screen.rootView.requestApplyInsets()
+    }
+
     private fun fillScale(): Float? {
         val aspect = if (useVLC) compatibility?.displayAspectRatio
-            else if (video.height > 0) video.width.toFloat() / video.height else null
+            else if (systemVideoHeight > 0) systemVideoWidth.toFloat() / systemVideoHeight else null
         if (aspect == null || screen.height <= 0) return null
         return VideoFraming.fill(aspect, screen.width.toFloat() / screen.height).scale
     }
@@ -386,6 +674,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun leaveFullscreen() {
+        if (locked) setLocked(false)
         setFullscreen(false)
         if (ready) controls.show()
     }
@@ -393,7 +682,11 @@ class PlayerActivity : Activity() {
     @Deprecated("Legacy Android back navigation")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (fullscreen) leaveFullscreen() else super.onBackPressed()
+        when {
+            locked -> setLocked(false)
+            fullscreen -> leaveFullscreen()
+            else -> super.onBackPressed()
+        }
     }
 
     private fun changePlayer() {
@@ -403,8 +696,11 @@ class PlayerActivity : Activity() {
     }
 
     private fun releasePlayer() {
+        mainHandler.removeCallbacks(progressTick)
         ready = false
         systemPlayer = null
+        systemVideoWidth = 0
+        systemVideoHeight = 0
         tracks.attach(null)
         trackButton.isEnabled = false
         controls.bind(null)
@@ -412,13 +708,168 @@ class PlayerActivity : Activity() {
         compatibility = null
         old?.close()
         if (!useVLC) video.stopPlayback()
+        updateMediaSession()
+        updatePipParams()
     }
+
+    private fun historyKey(): String = intent.getStringExtra("history") ?: uri.toString()
+
+    private fun progressKey(): String = uri.toString()
 
     private fun recordPlayback() {
         if (recorded) return
         recorded = true
-        val key = intent.getStringExtra("history") ?: uri.toString()
+        val key = historyKey()
         Library.writes.execute { Library.open(applicationContext).played(key) }
+        updateMediaSessionMetadata()
+    }
+
+    private fun saveCurrentProgress() {
+        if (!ready) return
+        val player: MediaController.MediaPlayerControl = compatibility ?: video
+        saveProgressValue(player.currentPosition.coerceAtLeast(0), player.duration)
+    }
+
+    private fun saveProgressValue(posMs: Int, durMs: Int) {
+        if (durMs <= 0) return
+        val key = progressKey()
+        Library.writes.execute { Library.open(applicationContext).saveProgress(key, posMs, durMs) }
+    }
+
+    private fun scheduleProgressUpdates() {
+        mainHandler.removeCallbacks(progressTick)
+        mainHandler.postDelayed(progressTick, 5000)
+    }
+
+    private fun hasNextEpisode(): Boolean = episodeIndex >= 0 && episodeIndex + 1 < episodeUrls.size
+
+    private fun playNextEpisode() {
+        if (!hasNextEpisode()) return
+        val player: MediaController.MediaPlayerControl = compatibility ?: video
+        if (ready && player.duration > 0) saveProgressValue(player.duration, player.duration)
+        episodeIndex++
+        uri = Uri.parse(episodeUrls[episodeIndex])
+        playbackUri = uri
+        val nextTitle = episodeTitles.getOrNull(episodeIndex).orEmpty()
+        titleLabel.text = nextTitle
+        intent.putExtra("title", nextTitle)
+        nextEpisodeButton.visibility = if (hasNextEpisode()) View.VISIBLE else View.GONE
+        position = 0
+        playing = true
+        fallbackTried = false
+        vlcChoices = Bundle()
+        releasePlayer()
+        open()
+        updateMediaSessionMetadata()
+    }
+
+    private fun applySpeed() {
+        controls.setSpeed(playbackSpeed)
+        if (useVLC) {
+            compatibility?.setSpeed(playbackSpeed)
+        } else {
+            val sp = systemPlayer ?: return
+            runCatching {
+                val wasPlaying = sp.isPlaying
+                sp.playbackParams = sp.playbackParams.setSpeed(playbackSpeed)
+                if (!wasPlaying && sp.isPlaying) sp.pause()
+            }
+        }
+    }
+
+    private fun setLocked(lock: Boolean) {
+        locked = lock
+        if (lock) {
+            controls.hide()
+            topOverlay.visibility = View.GONE
+            unlockButton.visibility = View.VISIBLE
+        } else {
+            unlockButton.visibility = View.GONE
+            if (ready) controls.show() else topOverlay.visibility = View.VISIBLE
+        }
+    }
+
+    private fun showHud(text: String) {
+        mainHandler.removeCallbacks(hideHud)
+        hudLabel.text = text
+        hudLabel.visibility = View.VISIBLE
+    }
+
+    private fun updateCastButton() {
+        val vlc = compatibility
+        if (!useVLC || vlc == null) {
+            castButton.visibility = View.GONE
+            return
+        }
+        castButton.visibility = View.VISIBLE
+        val devices = vlc.castDevices()
+        val active = vlc.activeRenderer()
+        castButton.text = if (devices.isNotEmpty()) "${tr("Diffuser")} (${devices.size})" else tr("Diffuser")
+        castButton.setTextColor(if (active != null) coral else paper)
+    }
+
+    private fun showCastDialog() {
+        val vlc = compatibility ?: return
+        val devices = vlc.castDevices()
+        val active = vlc.activeRenderer()
+        val labels = mutableListOf(tr("Cet appareil"))
+        labels.addAll(devices.map { it.displayName })
+        val selected = if (active == null) 0 else devices.indexOfFirst { it.name == active.name }.let { if (it >= 0) it + 1 else 0 }
+        val builder = AlertDialog.Builder(this).setTitle(tr("Diffuser")).setNegativeButton(tr("Fermer"), null)
+        if (devices.isEmpty() && active == null) {
+            builder.setMessage(tr("Aucun appareil trouvé"))
+        } else {
+            builder.setSingleChoiceItems(labels.toTypedArray(), selected) { dialog, which ->
+                vlc.setRenderer(if (which == 0) null else devices[which - 1])
+                updateCastButton()
+                dialog.dismiss()
+            }
+        }
+        builder.show()
+    }
+
+    private fun pickSubtitleFile() {
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        startActivityForResult(picker, REQ_SUBTITLE)
+    }
+
+    @Deprecated("Document picker callback")
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        super.onActivityResult(request, result, data)
+        if (request == REQ_SUBTITLE && result == RESULT_OK) {
+            data?.data?.let { compatibility?.addSubtitle(it) }
+        }
+    }
+
+    private fun updateMediaSessionMetadata() {
+        if (!::mediaSession.isInitialized) return
+        val titleText = titleLabel.text?.toString().orEmpty()
+        val sourceText = InterfaceLanguage.sourceName(intent.getStringExtra("source").orEmpty())
+        mediaSession.setMetadata(
+            MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, titleText)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, sourceText)
+                .build()
+        )
+    }
+
+    private fun updateMediaSession() {
+        if (!::mediaSession.isInitialized) return
+        val player: MediaController.MediaPlayerControl = compatibility ?: video
+        val stateCode = when {
+            !ready -> PlaybackState.STATE_BUFFERING
+            player.isPlaying -> PlaybackState.STATE_PLAYING
+            else -> PlaybackState.STATE_PAUSED
+        }
+        val pos = if (ready) player.currentPosition.toLong().coerceAtLeast(0L) else position.toLong()
+        val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SEEK_TO
+        mediaSession.setPlaybackState(
+            PlaybackState.Builder()
+                .setActions(actions)
+                .setState(stateCode, pos, if (player.isPlaying) playbackSpeed else 0f)
+                .build()
+        )
     }
 
     private fun failed(retryXtream: Boolean) {
@@ -454,20 +905,26 @@ class PlayerActivity : Activity() {
 
     private fun open() {
         ready = false
+        framing = VideoFraming()
+        applyFraming()
         progress.message = tr("Ouverture…")
         progress.visibility = View.VISIBLE
         switchPlayer.text = if (useVLC) tr("Système") else "VLC"
         switchPlayer.contentDescription = if (useVLC) tr("Passer au lecteur Android") else tr("Passer au lecteur VLC")
+        castButton.visibility = if (useVLC) View.VISIBLE else View.GONE
         video.visibility = if (useVLC) View.GONE else View.VISIBLE
         trackButton.isEnabled = false
         if (!useVLC) {
             video.setVideoURI(playbackUri)
+            updatePipParams()
             return
         }
         progress.message = tr("Chargement avec VLC…")
         try {
-            val next = CompatibilityPlayer(this, picture, controls, vlcChoices)
+            val next = CompatibilityPlayer(this, picture, controls, vlcChoices) { updateCastButton() }
             compatibility = next
+            updateCastButton()
+            next.setDisplayMode(activeDisplayMode())
             next.open(playbackUri, position, onOpenFailure = {
                 if (compatibility === next) failed(retryXtream = false)
             }) eventListener@{ event ->
@@ -476,13 +933,23 @@ class PlayerActivity : Activity() {
                     Event.Playing -> {
                         val first = !ready
                         ready = true
+                        applySpeed()
                         if (first && (!active || !playing)) next.pause()
                         progress.visibility = View.GONE
                         trackButton.isEnabled = true
                         recordPlayback()
-                        if (first) controls.show() else controls.playbackChanged()
+                        if (first && !locked) controls.show() else controls.playbackChanged()
+                        scheduleProgressUpdates()
+                        updateMediaSession()
+                        updatePipParams()
                     }
-                    Event.Paused, Event.SeekableChanged, Event.PausableChanged, Event.LengthChanged ->
+                    Event.Paused, Event.Stopped -> {
+                        saveCurrentProgress()
+                        controls.playbackChanged()
+                        updateMediaSession()
+                        updatePipParams()
+                    }
+                    Event.SeekableChanged, Event.PausableChanged, Event.LengthChanged ->
                         controls.playbackChanged()
                     Event.Buffering -> {
                         if (ready) progress.message = tr("Mise en mémoire tampon…")
@@ -490,10 +957,16 @@ class PlayerActivity : Activity() {
                     }
                     Event.EndReached -> {
                         position = 0
+                        saveProgressValue(next.duration, next.duration)
                         progress.visibility = View.GONE
-                        controls.show(0)
+                        if (!locked) controls.show(0)
+                        updateMediaSession()
+                        updatePipParams()
                     }
-                    Event.EncounteredError -> failed(retryXtream = true)
+                    Event.EncounteredError -> {
+                        updatePipParams()
+                        failed(retryXtream = true)
+                    }
                 }
             }
         } catch (_: Exception) { failed(retryXtream = false) }
@@ -516,8 +989,89 @@ class PlayerActivity : Activity() {
     }
 
     private companion object {
+        const val ACTION_PIP_TOGGLE = "app.trame.player.PIP_TOGGLE"
+        const val REQ_SUBTITLE = 42
         val mediaKeys = setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK)
+    }
+
+    private fun supportsPip(): Boolean =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun isCurrentlyPlaying(): Boolean =
+        compatibility?.isPlaying ?: video.isPlaying
+
+    private fun currentVideoAspect(): Rational? {
+        val raw = if (useVLC) compatibility?.displayAspectRatio
+            else if (systemVideoWidth > 0 && systemVideoHeight > 0) systemVideoWidth.toFloat() / systemVideoHeight
+            else null
+        if (raw == null || !raw.isFinite() || raw <= 0f) return null
+        val clamped = raw.coerceIn(0.42f, 2.38f)
+        return Rational((clamped * 1000).toInt(), 1000)
+    }
+
+    private fun buildPipParams(): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+        currentVideoAspect()?.let { builder.setAspectRatio(it) }
+        val playingNow = isCurrentlyPlaying()
+        val icon = Icon.createWithResource(this, if (playingNow) R.drawable.ic_pause else R.drawable.ic_play)
+        val title = tr(if (playingNow) "Pause" else "Lecture")
+        val pending = PendingIntent.getBroadcast(
+            this, 0, Intent(ACTION_PIP_TOGGLE).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        builder.setActions(listOf(RemoteAction(icon, title, title, pending)))
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setAutoEnterEnabled(ready && playingNow)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams() {
+        if (!supportsPip()) return
+        try {
+            setPictureInPictureParams(buildPipParams())
+        } catch (_: Exception) {}
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!pipReceiverRegistered) {
+            val filter = IntentFilter(ACTION_PIP_TOGGLE)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(pipReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(pipReceiver, filter)
+            }
+            pipReceiverRegistered = true
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < 31 && !isInPictureInPictureMode && supportsPip() && ready && isCurrentlyPlaying()) {
+            @Suppress("DEPRECATION")
+            enterPictureInPictureMode(buildPipParams())
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        framing = VideoFraming()
+        if (isInPictureInPictureMode) {
+            controls.hide()
+            topOverlay.visibility = View.GONE
+            progress.visibility = View.GONE
+            unlockButton.visibility = View.GONE
+        } else {
+            screen.rootView.requestApplyInsets()
+            if (locked) unlockButton.visibility = View.VISIBLE
+            else if (ready && !fullscreen) controls.show()
+        }
+        applyDisplayMode()
+        applyFraming()
     }
 
     override fun onResume() {
@@ -526,30 +1080,56 @@ class PlayerActivity : Activity() {
         active = true
         if (needsOpen) {
             needsOpen = false
-            open()
-        } else if (ready && playing) compatibility?.start() ?: video.start()
+            if (!resumeLookupDone) {
+                resumeLookupDone = true
+                val key = progressKey()
+                Library.writes.execute {
+                    val saved = Library.open(applicationContext).savedPosition(key)
+                    runOnUiThread {
+                        if (!active || isFinishing) return@runOnUiThread
+                        if (saved > 0 && position == 0) position = saved
+                        open()
+                    }
+                }
+            } else {
+                open()
+            }
+        } else if (ready && playing) {
+            compatibility?.start() ?: video.start()
+            scheduleProgressUpdates()
+        }
+        updatePipParams()
     }
     override fun onPause() {
-        if (!isInMultiWindowMode) pausePlayback()
+        if (!isInMultiWindowMode && !isInPictureInPictureMode) pausePlayback()
         super.onPause()
     }
     private fun pausePlayback() {
         active = false
+        mainHandler.removeCallbacks(progressTick)
         compatibility?.let { player ->
             if (ready) {
                 position = player.currentPosition
                 playing = player.isPlaying
+                saveCurrentProgress()
                 if (playing) player.pause()
             }
+            updateMediaSession()
             return
         }
         if (ready) {
             position = video.currentPosition.coerceAtLeast(0)
             playing = video.isPlaying
+            saveCurrentProgress()
         }
         video.pause()
+        updateMediaSession()
     }
     override fun onStop() {
+        if (pipReceiverRegistered) {
+            unregisterReceiver(pipReceiver)
+            pipReceiverRegistered = false
+        }
         if (active) pausePlayback()
         errorDialog?.dismiss()
         errorDialog = null
@@ -557,10 +1137,21 @@ class PlayerActivity : Activity() {
         needsOpen = true
         super.onStop()
     }
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(progressTick)
+        mainHandler.removeCallbacks(hideHud)
+        if (::mediaSession.isInitialized) mediaSession.release()
+        super.onDestroy()
+    }
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
         state.putBoolean("useVLC", useVLC)
         state.putBoolean("fullscreen", fullscreen)
+        state.putString("displayMode", displayMode.name)
+        state.putFloat("playbackSpeed", playbackSpeed)
+        state.putStringArrayList("episodeUrls", episodeUrls)
+        state.putStringArrayList("episodeTitles", episodeTitles)
+        state.putInt("episodeIndex", episodeIndex)
         state.putFloat("pictureScale", framing.scale)
         state.putFloat("pictureX", framing.offsetX)
         state.putFloat("pictureY", framing.offsetY)

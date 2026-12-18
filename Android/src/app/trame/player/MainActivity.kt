@@ -498,7 +498,10 @@ class MainActivity : Activity() {
     }
 
     private inner class FilmRow : LinearLayout(this@MainActivity) {
+        val posterBox = FrameLayout(context)
         val poster = ImageView(context)
+        val progressTrack = FrameLayout(context)
+        val progressFill = View(context)
         val title = context.label("", 16f, bold = true)
         val subtitle = context.label("", 13f, muted)
         val heart = iconButton(R.drawable.ic_heart, tr("Favori")) {}
@@ -508,9 +511,15 @@ class MainActivity : Activity() {
             minimumHeight = dp(68)
             isFocusable = true
             surface(ink)
-            poster.background = shape(panel, 4)
-            poster.clipToOutline = true
-            addView(poster, dp(64), dp(40))
+            posterBox.background = shape(panel, 4)
+            posterBox.clipToOutline = true
+            posterBox.addView(poster, FrameLayout.LayoutParams(-1, -1))
+            progressTrack.setBackgroundColor(0x73000000)
+            progressFill.setBackgroundColor(coral)
+            progressTrack.addView(progressFill, FrameLayout.LayoutParams(0, -1))
+            progressTrack.visibility = View.GONE
+            posterBox.addView(progressTrack, FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM))
+            addView(posterBox, dp(64), dp(40))
             val words = context.column().apply { pad(10, 0) }
             for (label in listOf(title, subtitle)) {
                 label.isSingleLine = true
@@ -530,6 +539,14 @@ class MainActivity : Activity() {
             title.text = item.name
             subtitle.text = item.subtitle
             bindPoster(poster, item, 384)
+            if (item.progress > 0f) {
+                progressTrack.visibility = View.VISIBLE
+                progressFill.layoutParams = (progressFill.layoutParams as FrameLayout.LayoutParams).apply {
+                    width = (dp(64) * item.progress.coerceIn(0f, 1f)).toInt().coerceAtLeast(dp(4))
+                }
+            } else {
+                progressTrack.visibility = View.GONE
+            }
             heart.setImageResource(if (item.favorite) R.drawable.ic_heart_on else R.drawable.ic_heart)
             heart.imageTintList = ColorStateList.valueOf(if (item.favorite) coral else muted)
             heart.contentDescription = item.favoriteAction
@@ -615,9 +632,25 @@ class MainActivity : Activity() {
         posters.bind(view, if (loadPosters && edition == null) item.poster else null, pixels)
     }
 
-    private fun play(url: String, title: String, history: String, xtream: Boolean, source: String) {
-        startActivity(Intent(this, PlayerActivity::class.java)
-            .putExtra("uri", url).putExtra("title", title).putExtra("source", source).putExtra("history", history).putExtra("xtream", xtream))
+    private fun play(
+        url: String,
+        title: String,
+        history: String,
+        xtream: Boolean,
+        source: String,
+        episodeUrls: ArrayList<String>? = null,
+        episodeTitles: ArrayList<String>? = null,
+        episodeIndex: Int = -1
+    ) {
+        val intent = Intent(this, PlayerActivity::class.java)
+            .putExtra("uri", url).putExtra("title", title).putExtra("source", source)
+            .putExtra("history", history).putExtra("xtream", xtream)
+        if (episodeUrls != null && episodeTitles != null && episodeIndex >= 0) {
+            intent.putStringArrayListExtra("episodeUrls", episodeUrls)
+            intent.putStringArrayListExtra("episodeTitles", episodeTitles)
+            intent.putExtra("episodeIndex", episodeIndex)
+        }
+        startActivity(intent)
     }
 
     private fun chooseEpisode(uri: Uri, title: String) {
@@ -637,7 +670,12 @@ class MainActivity : Activity() {
                 else dialog.setItems(episodes.map { if (it.season > 0) tr("Saison") + " ${it.season} · ${it.title}" else it.title }
                     .toTypedArray()) { _, index ->
                     val episode = episodes[index]
-                    play(episode.url, episode.title, uri.toString(), xtream = true, source = title)
+                    play(
+                        episode.url, episode.title, uri.toString(), xtream = true, source = title,
+                        episodeUrls = ArrayList(episodes.map { it.url }),
+                        episodeTitles = ArrayList(episodes.map { it.title }),
+                        episodeIndex = index
+                    )
                 }
                 dialog.show()
             }
@@ -810,6 +848,54 @@ class MainActivity : Activity() {
                 recreate()
             }.show()
         }
+        val playerPrefs = getSharedPreferences("trame", Context.MODE_PRIVATE)
+        val audioOpts = listOf("" to tr("Automatique"), "fr" to "Français", "en" to "English",
+            "es" to "Español", "it" to "Italiano", "de" to "Deutsch", "nl" to "Nederlands")
+        val currentAudio = playerPrefs.getString("preferredAudioLanguage", "").orEmpty()
+        cardItem(tr("Langue audio par défaut"), audioOpts.find { it.first == currentAudio }?.second ?: tr("Automatique")) {
+            val selected = audioOpts.indexOfFirst { it.first == currentAudio }.coerceAtLeast(0)
+            AlertDialog.Builder(this).setTitle(tr("Langue audio par défaut"))
+                .setSingleChoiceItems(audioOpts.map { it.second }.toTypedArray(), selected) { d, idx ->
+                    playerPrefs.edit().putString("preferredAudioLanguage", audioOpts[idx].first).apply()
+                    d.dismiss()
+                }.show()
+        }
+        val subOpts = listOf("" to tr("Automatique"), "off" to tr("Désactivés"), "fr" to "Français",
+            "en" to "English", "es" to "Español", "it" to "Italiano", "de" to "Deutsch", "nl" to "Nederlands")
+        val currentSub = playerPrefs.getString("preferredSubtitleLanguage", "").orEmpty()
+        cardItem(tr("Sous-titres par défaut"), subOpts.find { it.first == currentSub }?.second ?: tr("Automatique")) {
+            val selected = subOpts.indexOfFirst { it.first == currentSub }.coerceAtLeast(0)
+            AlertDialog.Builder(this).setTitle(tr("Sous-titres par défaut"))
+                .setSingleChoiceItems(subOpts.map { it.second }.toTypedArray(), selected) { d, idx ->
+                    playerPrefs.edit().putString("preferredSubtitleLanguage", subOpts[idx].first).apply()
+                    d.dismiss()
+                }.show()
+        }
+        val sizeOpts = listOf("small" to tr("Petite"), "normal" to tr("Normale"), "large" to tr("Grande"))
+        val currentSize = playerPrefs.getString("subtitleSize", "normal")
+        cardItem(tr("Taille des sous-titres"), sizeOpts.find { it.first == currentSize }?.second ?: tr("Normale")) {
+            val selected = sizeOpts.indexOfFirst { it.first == currentSize }.coerceAtLeast(1)
+            AlertDialog.Builder(this).setTitle(tr("Taille des sous-titres"))
+                .setSingleChoiceItems(sizeOpts.map { it.second }.toTypedArray(), selected) { d, idx ->
+                    playerPrefs.edit().putString("subtitleSize", sizeOpts[idx].first).apply()
+                    d.dismiss()
+                }.show()
+        }
+
+        sectionTitle(tr("Sauvegarde"))
+        cardItem(tr("Exporter une sauvegarde chiffrée…")) {
+            val create = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream")
+                .putExtra(Intent.EXTRA_TITLE, "trame-backup.tramebackup")
+            startActivityForResult(create, 12)
+        }
+        cardItem(tr("Importer une sauvegarde chiffrée…")) {
+            val openDoc = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+            startActivityForResult(openDoc, 13)
+        }
 
         dialog = AlertDialog.Builder(this)
             .setTitle(tr("Paramètres"))
@@ -875,13 +961,85 @@ class MainActivity : Activity() {
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
         val uri = data?.data ?: return
-        if (result != RESULT_OK || request !in 10..11) return
-        importSources {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-            } ?: tr("Fichier")
-            listOf(Source(uri, name, if (request == 10) "media" else "playlist"))
+        if (result != RESULT_OK) return
+        when (request) {
+            10, 11 -> importSources {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                } ?: tr("Fichier")
+                listOf(Source(uri, name, if (request == 10) "media" else "playlist"))
+            }
+            12 -> promptPassphrase(tr("Exporter une sauvegarde chiffrée…"), tr("Enregistrer")) { pass ->
+                exportBackupTo(uri, pass)
+            }
+            13 -> promptPassphrase(tr("Importer une sauvegarde chiffrée…"), tr("Importer")) { pass ->
+                importBackupFrom(uri, pass)
+            }
+        }
+    }
+
+    private fun promptPassphrase(title: String, positiveLabel: String, onSubmit: (String) -> Unit) {
+        val input = EditText(this).apply {
+            hint = tr("Mot de passe de chiffrement")
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val box = column().apply { pad(20, 8); addView(input) }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(box)
+            .setNegativeButton(tr("Annuler"), null)
+            .setPositiveButton(positiveLabel) { _, _ ->
+                val pass = input.text.toString()
+                if (pass.isNotEmpty()) onSubmit(pass)
+            }.show()
+    }
+
+    private fun exportBackupTo(uri: Uri, passphrase: String) {
+        val playerPrefs = getSharedPreferences("trame", Context.MODE_PRIVATE)
+        val prefs = BackupPreferences(
+            language = InterfaceLanguage.tag,
+            preferredAudio = playerPrefs.getString("preferredAudioLanguage", ""),
+            preferredSubtitle = playerPrefs.getString("preferredSubtitleLanguage", ""),
+            subtitleSize = playerPrefs.getString("subtitleSize", "normal")
+        )
+        mutate(true, done = {
+            Toast.makeText(this, tr("Sauvegarde exportée."), Toast.LENGTH_SHORT).show()
+        }) {
+            val bytes = db.exportBackup(passphrase, prefs)
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: throw SourceError(tr("L’enregistrement a échoué. Vérifiez l’espace disque et les permissions."))
+        }
+    }
+
+    private fun importBackupFrom(uri: Uri, passphrase: String) {
+        mutate(true, done = {
+            Toast.makeText(this, tr("Sauvegarde importée."), Toast.LENGTH_SHORT).show()
+        }) {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw SourceError(tr("Mot de passe incorrect ou fichier invalide."))
+            val payload = try {
+                Vault.decryptBackup(bytes, passphrase)
+            } catch (_: Exception) {
+                throw SourceError(tr("Mot de passe incorrect ou fichier invalide."))
+            }
+            val playerPrefs = getSharedPreferences("trame", Context.MODE_PRIVATE).edit()
+            payload.preferences.preferredAudio?.let { playerPrefs.putString("preferredAudioLanguage", it) }
+            payload.preferences.preferredSubtitle?.let { playerPrefs.putString("preferredSubtitleLanguage", it) }
+            payload.preferences.subtitleSize?.let { playerPrefs.putString("subtitleSize", it) }
+            playerPrefs.apply()
+            payload.preferences.language?.takeIf { it in InterfaceLanguage.options }?.let { lang ->
+                runOnUiThread { InterfaceLanguage.choose(this, lang) }
+            }
+            val existing = db.sources().map { it.uri.toString() }.toSet()
+            for (src in payload.sources) {
+                val parsed = Uri.parse(src.uri)
+                if (Catalog.web(parsed) && src.uri !in existing) {
+                    runCatching { db.load(Source(parsed, src.name, src.kind)) }
+                }
+            }
+            db.restoreActivityFromBackup(payload)
         }
     }
 

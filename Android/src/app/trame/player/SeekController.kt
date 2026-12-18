@@ -7,10 +7,15 @@ import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.LinearLayout
 import android.widget.MediaController.MediaPlayerControl
+import android.widget.PopupMenu
 import android.widget.SeekBar
 import java.util.Locale
 
-internal class SeekController(context: Context, private val onShown: (Boolean) -> Unit) : LinearLayout(context) {
+internal class SeekController(
+    context: Context,
+    private val onSpeedChanged: (Float) -> Unit = {},
+    private val onShown: (Boolean) -> Unit
+) : LinearLayout(context) {
     private var player: MediaPlayerControl? = null
     private var dragging = false
     private var cancelled = false
@@ -28,6 +33,8 @@ internal class SeekController(context: Context, private val onShown: (Boolean) -
     private val back = context.action("−10 s") { skip(-10_000) }
     private val ahead = context.action("+10 s") { skip(10_000) }
     private val aheadMinute = context.action("+1 min") { skip(60_000) }
+    private var currentSpeed = 1f
+    private val speedButton = context.action("1×") { showSpeedMenu() }
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
     private val fade = Runnable { if (!dragging && player?.isPlaying == true && !hasFocus()) hide() }
     private val tick = object : Runnable {
@@ -54,7 +61,9 @@ internal class SeekController(context: Context, private val onShown: (Boolean) -
         back.contentDescription = tr("Reculer de 10 secondes")
         ahead.contentDescription = tr("Avancer de 10 secondes")
         aheadMinute.contentDescription = tr("Avancer d’une minute")
-        for (button in listOf(backMinute, back, play, ahead, aheadMinute)) transport.addView(button)
+        speedButton.contentDescription = tr("Vitesse de lecture")
+        speedButton.tooltipText = tr("Vitesse de lecture")
+        for (button in listOf(backMinute, back, play, ahead, aheadMinute, speedButton)) transport.addView(button)
         addView(transport)
         bar.contentDescription = tr("Position de lecture")
         bar.max = 10000
@@ -82,6 +91,35 @@ internal class SeekController(context: Context, private val onShown: (Boolean) -
         cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
         return super.dispatchTouchEvent(event)
     }
+
+    private fun showSpeedMenu() {
+        removeCallbacks(fade)
+        val rates = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        val menu = PopupMenu(context, speedButton)
+        for (rate in rates) {
+            val label = formatRate(rate)
+            menu.menu.add(label).apply {
+                isCheckable = true
+                isChecked = rate == currentSpeed
+                setOnMenuItemClickListener {
+                    setSpeed(rate)
+                    onSpeedChanged(rate)
+                    scheduleHide()
+                    true
+                }
+            }
+        }
+        menu.setOnDismissListener { scheduleHide() }
+        menu.show()
+    }
+
+    fun setSpeed(rate: Float) {
+        currentSpeed = rate
+        speedButton.text = formatRate(rate)
+    }
+
+    private fun formatRate(rate: Float): String =
+        if (rate == rate.toInt().toFloat()) "${rate.toInt()}×" else "${rate}×"
 
     private fun target() = (duration.toLong() * bar.progress / bar.max).toInt()
 

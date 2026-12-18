@@ -119,6 +119,9 @@ Rétablir le son	Unmute	Activar sonido	Riattiva audio	Stummschaltung aufheben	De
 Plein écran	Full screen	Pantalla completa	Schermo intero	Vollbild	Volledig scherm
 Quitter le plein écran	Exit full screen	Salir de pantalla completa	Esci da schermo intero	Vollbild beenden	Volledig scherm verlaten
 Format vidéo	Video size	Tamaño de vídeo	Dimensioni video	Videoformat	Videoformaat
+Image entière	Whole picture	Imagen completa	Immagine intera	Ganzes Bild	Heel beeld
+Tout l’écran	Fill screen	Pantalla completa	Riempi schermo	Bildschirm füllen	Scherm vullen
+Recadrer	Crop	Recortar	Ritaglia	Zuschneiden	Bijsnijden
 Zoomer et recadrer	Zoom and crop	Ampliar y recortar	Ingrandisci e ritaglia	Zoomen und zuschneiden	Inzoomen en bijsnijden
 Afficher l’image entière	Show entire frame	Mostrar la imagen completa	Mostra l’intera immagine	Ganzes Bild anzeigen	Volledig beeld tonen
 Audio et sous-titres	Audio and subtitles	Audio y subtítulos	Audio e sottotitoli	Audio und Untertitel	Audio en ondertitels
@@ -260,3 +263,30 @@ Actualiser ou retirer des sources	Refresh or remove sources	Actualizar o quitar 
 Explorer	Explore	Explorar	Esplora	Entdecken	Verkennen
 Rechercher un titre, genre, acteur, 4K…	Search titles, genres, cast, 4K…	Buscar títulos, géneros, reparto, 4K…	Cerca titoli, generi, cast, 4K…	Titel, Genres, Besetzung, 4K suchen…	Zoek titels, genres, cast, 4K…
 Effacer le filtre	Clear filter	Quitar filtro	Rimuovi filtro	Filter zurücksetzen	Filter wissen
+Épisode suivant	Next episode	Episodio siguiente	Episodio successivo	Nächste Folge	Volgende aflevering
+Reprendre	Resume	Reanudar	Riprendi	Fortsetzen	Hervatten
+Verrouiller	Lock	Bloquear	Blocca	Sperren	Vergrendelen
+Déverrouiller	Unlock	Desbloquear	Sblocca	Entsperren	Ontgrendelen
+Luminosité	Brightness	Brillo	Luminosità	Helligkeit	Helderheid
+Décalage audio	Audio delay	Retardo de audio	Ritardo audio	Audio-Verzögerung	Audiovertraging
+Décalage sous-titres	Subtitle delay	Retardo de subtítulos	Ritardo sottotitoli	Untertitel-Verzögerung	Ondertitelvertraging
+Taille des sous-titres	Subtitle size	Tamaño de subtítulos	Dimensione sottotitoli	Untertitelgröße	Ondertitelgrootte
+Petite	Small	Pequeño	Piccolo	Klein	Klein
+Normale	Normal	Normal	Normale	Normal	Normaal
+Grande	Large	Grande	Grande	Groß	Groot
+Charger un sous-titre…	Load subtitle…	Cargar subtítulo…	Carica sottotitoli…	Untertitel laden…	Ondertiteling laden…
+Langue audio par défaut	Default audio language	Idioma de audio predeterminado	Lingua audio predefinita	Standard-Audiosprache	Standaard audiotaal
+Sous-titres par défaut	Default subtitles	Subtítulos predeterminados	Sottotitoli predefiniti	Standard-Untertitel	Standaard ondertitels
+Automatique	Automatic	Automático	Automatico	Automatisch	Automatisch
+Diffuser	Cast	Enviar	Trasmetti	Übertragen	Casten
+Cet appareil	This device	Este dispositivo	Questo dispositivo	Dieses Gerät	Dit apparaat
+Aucun appareil trouvé	No devices found	No se encontraron dispositivos	Nessun dispositivo trovato	Keine Geräte gefunden	Geen apparaten gevonden
+Sauvegarde	Backup	Copia de seguridad	Backup	Sicherung	Back-up
+Exporter une sauvegarde chiffrée…	Export encrypted backup…	Exportar copia cifrada…	Esporta backup crittografato…	Verschlüsselte Sicherung exportieren…	Versleutelde back-up exporteren…
+Importer une sauvegarde chiffrée…	Import encrypted backup…	Importar copia cifrada…	Importa backup crittografato…	Verschlüsselte Sicherung importieren…	Versleutelde back-up importeren…
+Mot de passe de chiffrement	Encryption password	Contraseña de cifrado	Password di crittografia	Verschlüsselungspasswort	Versleutelingswachtwoord
+Sauvegarde exportée.	Backup exported.	Copia de seguridad exportada.	Backup esportato.	Sicherung exportiert.	Back-up geëxporteerd.
+Sauvegarde importée.	Backup imported.	Copia de seguridad importada.	Backup importato.	Sicherung importiert.	Back-up geïmporteerd.
+Mot de passe incorrect ou fichier invalide.	Wrong password or invalid file.	Contraseña incorrecta o archivo no válido.	Password errata o file non valido.	Falsches Passwort oder ungültige Datei.	Onjuist wachtwoord of ongeldig bestand.
+Enregistrer	Save	Guardar	Salva	Speichern	Opslaan
+Importer	Import	Importar	Importa	Importieren	Importeren

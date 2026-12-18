@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Translucent disc aura -->
+    <path
+        android:fillColor="#28FFFFFF"
+        android:pathData="M12,4A8,8 0 1,1 4,12A8,8 0 0,1 12,4Z" />
+    <path
+        android:pathData="M7.5,7.5L16.5,16.5 M16.5,7.5L7.5,16.5"
+        android:strokeWidth="2.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -34,7 +34,7 @@ internal object InterfaceLanguage {
         tag = value
         context.getSharedPreferences("display", 0).edit().putString("interfaceLanguage", value).apply()
     }
-    fun context(base: Context): Context = base.createConfigurationContext(Configuration(base.resources.configuration).apply {
+    fun context(base: Context): Context = base.createConfigurationContext(Configuration().apply {
         setLocale(InterfaceLanguage.locale)
     })
     fun text(key: String): String = entries[key]?.get(locale.language) ?: key

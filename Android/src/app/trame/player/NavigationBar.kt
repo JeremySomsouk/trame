@@ -4,14 +4,18 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
+import kotlin.math.roundToInt
 
 internal class NavigationBar(
     context: Context,
@@ -28,14 +32,42 @@ internal class NavigationBar(
         tooltipText = tr("Navigation principale")
         imageTintList = ColorStateList.valueOf(coral)
         scaleType = ImageView.ScaleType.CENTER
-        background = RippleDrawable(ColorStateList.valueOf(0x28ffffff), context.shape(0xff302827.toInt(), 18), null)
+        background = RippleDrawable(
+            ColorStateList.valueOf(0x40ffffff),
+            GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x46ff967a, 0x24ff7857)
+            ).apply {
+                cornerRadius = context.dp(22).toFloat()
+                setStroke(context.dp(1), 0x68ff967a)
+            },
+            null
+        )
+        tactilePress()
         visibility = GONE
-        setOnClickListener { onExitCategory() }
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            onExitCategory()
+        }
     }
     private val indicator = View(context).apply {
-        background = context.shape(0xff42302b.toInt(), 18)
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0x52ff967a, 0x28ff7857)
+        ).apply {
+            cornerRadius = context.dp(22).toFloat()
+            setStroke(context.dp(1), 0x78ff967a)
+        }
+        pivotX = 0f
+        pivotY = 0f
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
+    private val accentPill = View(context).apply {
+        background = context.shape(coral, 2)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private fun tabRipple() = RippleDrawable(ColorStateList.valueOf(0x28ffffff), null, context.shape(paper, 18))
+
     private val tabs = Page.entries.map { page ->
         Button(context, null, android.R.attr.borderlessButtonStyle).apply {
             isAllCaps = false
@@ -53,8 +85,13 @@ internal class NavigationBar(
             setPadding(context.dp(2), context.dp(5), context.dp(2), context.dp(5))
             compoundDrawablePadding = context.dp(3)
             setCompoundDrawablesWithIntrinsicBounds(0, page.icon, 0, 0)
-            background = RippleDrawable(ColorStateList.valueOf(0x28ffffff), null, context.shape(paper, 18))
-            setOnClickListener { if (!isSelected) onSelect(page) }
+            background = tabRipple()
+            setOnClickListener {
+                if (!isSelected) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onSelect(page)
+                }
+            }
         }
     }
     private var selected: Page? = null
@@ -63,13 +100,23 @@ internal class NavigationBar(
     private var selectedIndex = 0
     private var columns = tabs.size
     private val categoryIcons = intArrayOf(R.drawable.ic_library, R.drawable.ic_live, R.drawable.ic_feature, R.drawable.ic_series)
+    private var pendingAnimate = false
+    private var pendingModeForward: Boolean? = null
+    private var indicatorAnimator: ValueAnimator? = null
+    private var currentIndicatorX = 0f
+    private var currentIndicatorW = 0
 
     init {
-        background = context.shape(0xff242429.toInt(), 23).apply {
-            setStroke(context.dp(1), 0xff454247.toInt())
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xf223242b.toInt(), 0xf615161b.toInt())
+        ).apply {
+            cornerRadius = context.dp(28).toFloat()
+            setStroke(context.dp(1), 0x34ffffff)
         }
-        elevation = context.dp(6).toFloat()
+        elevation = context.dp(12).toFloat()
         addView(indicator)
+        addView(accentPill)
         addView(backButton)
         tabs.forEach { addView(it) }
     }
@@ -82,7 +129,16 @@ internal class NavigationBar(
         selectedCategory = null
         selectedIndex = page.ordinal
         backButton.visibility = GONE
+        if (modeChanged) {
+            backButton.isPressed = false
+            backButton.jumpDrawablesToCurrentState()
+        }
         tabs.forEachIndexed { index, tab ->
+            if (modeChanged) {
+                tab.isPressed = false
+                tab.jumpDrawablesToCurrentState()
+                tab.background = tabRipple()
+            }
             val p = Page.entries[index]
             val active = index == selectedIndex
             tab.isSelected = active
@@ -93,14 +149,22 @@ internal class NavigationBar(
             tab.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0)
             tab.contentDescription = p.label
             tab.tooltipText = p.label
-            tab.setOnClickListener { if (!tab.isSelected) onSelect(p) }
+            tab.setOnClickListener {
+                if (!tab.isSelected) {
+                    tab.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onSelect(p)
+                }
+            }
             tab.compoundDrawableTintList = ColorStateList.valueOf(color)
             tab.setTextColor(color)
+            tab.typeface = Typeface.create("sans-serif-medium", if (active) Typeface.BOLD else Typeface.NORMAL)
+        }
+        val animate = isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
+        if (animate) {
+            pendingAnimate = true
+            if (modeChanged) pendingModeForward = false
         }
         requestLayout()
-        val animate = isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
-        if (modeChanged && animate) animateModeSwitch(forward = false)
-        placeIndicator(animate)
     }
 
     fun selectCategory(category: Category) {
@@ -112,6 +176,11 @@ internal class NavigationBar(
         selectedIndex = category.ordinal
         backButton.visibility = VISIBLE
         tabs.forEachIndexed { index, tab ->
+            if (modeChanged) {
+                tab.isPressed = false
+                tab.jumpDrawablesToCurrentState()
+                tab.background = tabRipple()
+            }
             val c = Category.entries[index]
             val active = index == selectedIndex
             tab.isSelected = active
@@ -119,39 +188,33 @@ internal class NavigationBar(
             tab.setCompoundDrawablesWithIntrinsicBounds(0, categoryIcons[index], 0, 0)
             tab.contentDescription = c.label
             tab.tooltipText = c.label
-            tab.setOnClickListener { if (!tab.isSelected) onSelectCategory(c) }
+            tab.setOnClickListener {
+                if (!tab.isSelected) {
+                    tab.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onSelectCategory(c)
+                }
+            }
             tab.compoundDrawableTintList = ColorStateList.valueOf(color)
             tab.setTextColor(color)
+            tab.typeface = Typeface.create("sans-serif-medium", if (active) Typeface.BOLD else Typeface.NORMAL)
+        }
+        val animate = isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
+        if (animate) {
+            pendingAnimate = true
+            if (modeChanged) pendingModeForward = true
         }
         requestLayout()
-        val animate = isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
-        if (modeChanged && animate) animateModeSwitch(forward = true)
-        placeIndicator(animate)
     }
 
     private fun animateModeSwitch(forward: Boolean) {
-        val shift = context.dp(12).toFloat() * if (forward) 1f else -1f
+        val shift = context.dp(8).toFloat() * if (forward) 1f else -1f
         val views: List<View> = if (forward) listOf(backButton) + tabs else tabs
         views.forEach { view ->
             view.animate().cancel()
-            view.alpha = 0f
+            view.alpha = 0.35f
             view.translationX = shift
-            view.animate().alpha(1f).translationX(0f).setDuration(200)
-                .setInterpolator(DecelerateInterpolator(1.5f)).start()
-        }
-    }
-
-    private fun placeIndicator(animate: Boolean) {
-        val target = tabs[selectedIndex]
-        indicator.animate().cancel()
-        val x = target.left.toFloat()
-        val y = target.top.toFloat()
-        if (animate) {
-            indicator.animate().translationX(x).translationY(y).setDuration(220)
-                .setInterpolator(DecelerateInterpolator(1.5f)).start()
-        } else {
-            indicator.translationX = x
-            indicator.translationY = y
+            view.animate().alpha(1f).translationX(0f).setDuration(170)
+                .setInterpolator(DecelerateInterpolator(1.6f)).start()
         }
     }
 
@@ -185,6 +248,10 @@ internal class NavigationBar(
         val exactWidth = MeasureSpec.makeMeasureSpec(cell, MeasureSpec.EXACTLY)
         tabs.forEach { it.measure(exactWidth, exactHeight) }
         indicator.measure(exactWidth, exactHeight)
+        accentPill.measure(
+            MeasureSpec.makeMeasureSpec(context.dp(20), MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(context.dp(3), MeasureSpec.EXACTLY)
+        )
         if (categoryMode) {
             backButton.measure(
                 MeasureSpec.makeMeasureSpec(backWidth, MeasureSpec.EXACTLY),
@@ -197,10 +264,14 @@ internal class NavigationBar(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         val w = indicator.measuredWidth
         val h = indicator.measuredHeight
-        val target = tabs[selectedIndex]
-        val oldLeft = target.left
-        val oldTop = target.top
-        indicator.layout(0, 0, w, h)
+        if (indicator.width != w || indicator.height != h) {
+            indicator.layout(0, 0, w, h)
+        }
+        val aw = accentPill.measuredWidth
+        val ah = accentPill.measuredHeight
+        if (accentPill.width != aw || accentPill.height != ah) {
+            accentPill.layout(0, 0, aw, ah)
+        }
         val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
         val backSlot = if (categoryMode) backWidth + backGap else 0
         if (categoryMode) {
@@ -214,6 +285,46 @@ internal class NavigationBar(
             val y = inset + (i / columns) * h
             tab.layout(x, y, x + w, y + h)
         }
-        if (changed || target.left != oldLeft || target.top != oldTop) placeIndicator(false)
+        val target = tabs[selectedIndex]
+        val targetX = target.left.toFloat()
+        val targetY = target.top.toFloat()
+        val accentOffsetY = targetY + h - context.dp(5)
+        if (pendingAnimate && currentIndicatorW > 0 && w > 0) {
+            pendingAnimate = false
+            val modeForward = pendingModeForward
+            pendingModeForward = null
+            val startX = currentIndicatorX
+            val startScale = (currentIndicatorW.toFloat() / w).coerceIn(0.2f, 3f)
+            indicatorAnimator?.cancel()
+            indicatorAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 230
+                interpolator = OvershootInterpolator(0.85f)
+                addUpdateListener { anim ->
+                    val t = anim.animatedValue as Float
+                    val x = startX + (targetX - startX) * t
+                    val sx = startScale + (1f - startScale) * t
+                    indicator.translationX = x
+                    indicator.translationY = targetY
+                    indicator.scaleX = sx
+                    accentPill.translationX = x + (w * sx - aw) * 0.5f
+                    accentPill.translationY = accentOffsetY
+                    currentIndicatorX = x
+                    currentIndicatorW = (w * sx).roundToInt().coerceAtLeast(1)
+                }
+                start()
+            }
+            if (modeForward != null) animateModeSwitch(modeForward)
+        } else {
+            pendingAnimate = false
+            pendingModeForward = null
+            indicatorAnimator?.cancel()
+            indicator.translationX = targetX
+            indicator.translationY = targetY
+            indicator.scaleX = 1f
+            accentPill.translationX = targetX + (w - aw) * 0.5f
+            accentPill.translationY = accentOffsetY
+            currentIndicatorX = targetX
+            currentIndicatorW = w
+        }
     }
 }

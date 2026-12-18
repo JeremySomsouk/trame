@@ -1,33 +1,56 @@
 package app.trame.player
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityManager
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.MediaController.MediaPlayerControl
+import android.widget.PopupMenu
 import android.widget.SeekBar
 import java.util.Locale
 
-internal class SeekController(context: Context, private val onShown: (Boolean) -> Unit) : LinearLayout(context) {
+internal class SeekController(
+    context: Context,
+    private val onSpeedChanged: (Float) -> Unit = {},
+    private val onShown: (Boolean) -> Unit
+) : LinearLayout(context) {
     private var player: MediaPlayerControl? = null
     private var dragging = false
     private var cancelled = false
     private var duration = 0
     private var displayedSecond = -1
     private var displayedDuration = -1
-    private val elapsed = context.label("0:00", 14f)
-    private val total = context.label("", 14f, muted)
+    private val elapsed = context.label("0:00", 14f).apply { fontFeatureSettings = "tnum" }
+    private val total = context.label("", 14f, muted).apply { fontFeatureSettings = "tnum" }
     private val bar = SeekBar(context)
     private val play = context.iconButton(R.drawable.ic_play, tr("Lecture")) {
         player?.let { if (it.isPlaying) it.pause() else it.start() }
         show()
+    }.apply {
+        imageTintList = ColorStateList.valueOf(ink)
+        coralGlowSurface(30)
     }
-    private val backMinute = context.action("−1 min") { skip(-60_000) }
-    private val back = context.action("−10 s") { skip(-10_000) }
-    private val ahead = context.action("+10 s") { skip(10_000) }
-    private val aheadMinute = context.action("+1 min") { skip(60_000) }
+    private val backMinute = context.action("−1m") { skip(-60_000) }
+    private val back = context.iconButton(R.drawable.ic_replay_10, tr("Reculer de 10 secondes")) { skip(-10_000) }.apply {
+        imageTintList = ColorStateList.valueOf(paper)
+        glassSurface(23, 0x26ffffff)
+    }
+    private val ahead = context.iconButton(R.drawable.ic_forward_10, tr("Avancer de 10 secondes")) { skip(10_000) }.apply {
+        imageTintList = ColorStateList.valueOf(paper)
+        glassSurface(23, 0x26ffffff)
+    }
+    private val aheadMinute = context.action("+1m") { skip(60_000) }
+    private var currentSpeed = 1f
+    private val speedButton = context.action("1×") { showSpeedMenu() }
+    private val utilityScrollRow = context.row()
+    private val trailingSlot = FrameLayout(context)
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
     private val fade = Runnable { if (!dragging && player?.isPlaying == true && !hasFocus()) hide() }
     private val tick = object : Runnable {
@@ -41,21 +64,70 @@ internal class SeekController(context: Context, private val onShown: (Boolean) -
     init {
         orientation = VERTICAL
         visibility = View.GONE
-        setBackgroundColor(0xeb17181a.toInt())
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0x00101113, 0xcc101113.toInt(), 0xf0101113.toInt())
+        )
         isClickable = true
-        pad(12, 0)
-        val timeline = context.row()
-        timeline.addView(elapsed)
-        timeline.addView(bar, LayoutParams(0, context.dp(48), 1f))
-        timeline.addView(total)
-        addView(timeline)
-        val transport = context.row().apply { gravity = Gravity.CENTER }
+        setPadding(context.dp(14), context.dp(16), context.dp(14), context.dp(10))
+        val transport = context.row().apply {
+            gravity = Gravity.CENTER
+        }
         backMinute.contentDescription = tr("Reculer d’une minute")
-        back.contentDescription = tr("Reculer de 10 secondes")
-        ahead.contentDescription = tr("Avancer de 10 secondes")
         aheadMinute.contentDescription = tr("Avancer d’une minute")
-        for (button in listOf(backMinute, back, play, ahead, aheadMinute)) transport.addView(button)
-        addView(transport)
+        speedButton.contentDescription = tr("Vitesse de lecture")
+        speedButton.tooltipText = tr("Vitesse de lecture")
+        for (pill in listOf(backMinute, aheadMinute, speedButton)) {
+            pill.textSize = 13f
+            pill.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            pill.minHeight = context.dp(38)
+            pill.minimumHeight = context.dp(38)
+            pill.pad(if (pill === speedButton) 12 else 10, 0)
+            pill.glassSurface(19, 0x2effffff)
+        }
+        val island = context.row().apply {
+            gravity = Gravity.CENTER
+            pad(8, 5)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xd824262e.toInt(), 0xd816181e.toInt())
+            ).apply {
+                cornerRadius = context.dp(35).toFloat()
+                setStroke(context.dp(1), 0x34ffffff)
+            }
+            elevation = context.dp(6).toFloat()
+        }
+        island.addView(back, LayoutParams(context.dp(46), context.dp(46)))
+        island.addView(play, LayoutParams(context.dp(60), context.dp(60)).apply {
+            marginStart = context.dp(8)
+            marginEnd = context.dp(8)
+        })
+        island.addView(ahead, LayoutParams(context.dp(46), context.dp(46)))
+        transport.addView(backMinute, LayoutParams(-2, context.dp(38)).apply { marginEnd = context.dp(6) })
+        transport.addView(island, LayoutParams(-2, -2))
+        transport.addView(aheadMinute, LayoutParams(-2, context.dp(38)).apply { marginStart = context.dp(6) })
+        addView(transport, LayoutParams(-1, -2).apply { bottomMargin = context.dp(6) })
+
+        val timeline = context.row()
+        timeline.addView(elapsed, LayoutParams(-2, -2).apply { marginEnd = context.dp(8) })
+        timeline.addView(bar, LayoutParams(0, context.dp(40), 1f))
+        timeline.addView(total, LayoutParams(-2, -2).apply { marginStart = context.dp(8) })
+        addView(timeline)
+        bar.progressTintList = ColorStateList.valueOf(coral)
+        bar.thumbTintList = ColorStateList.valueOf(coral)
+
+        utilityScrollRow.addView(speedButton, LayoutParams(-2, context.dp(38)).apply { marginEnd = context.dp(8) })
+        val utilityBar = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val scroller = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(utilityScrollRow)
+        }
+        utilityBar.addView(scroller, LayoutParams(0, -2, 1f))
+        utilityBar.addView(trailingSlot, LayoutParams(-2, -2).apply { marginStart = context.dp(8) })
+        addView(utilityBar, LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
         bar.contentDescription = tr("Position de lecture")
         bar.max = 10000
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -78,10 +150,51 @@ internal class SeekController(context: Context, private val onShown: (Boolean) -
         })
     }
 
+    fun setBottomActions(actions: List<View>, trailing: View) {
+        utilityScrollRow.removeAllViews()
+        utilityScrollRow.addView(speedButton, LayoutParams(-2, context.dp(38)).apply { marginEnd = context.dp(8) })
+        actions.forEachIndexed { index, view ->
+            utilityScrollRow.addView(view, LayoutParams(-2, context.dp(38)).apply {
+                if (index < actions.lastIndex) marginEnd = context.dp(8)
+            })
+        }
+        trailingSlot.removeAllViews()
+        trailingSlot.addView(trailing, FrameLayout.LayoutParams(context.dp(44), context.dp(44)))
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
         return super.dispatchTouchEvent(event)
     }
+
+    private fun showSpeedMenu() {
+        removeCallbacks(fade)
+        val rates = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        val menu = PopupMenu(context, speedButton)
+        for (rate in rates) {
+            val label = formatRate(rate)
+            menu.menu.add(label).apply {
+                isCheckable = true
+                isChecked = rate == currentSpeed
+                setOnMenuItemClickListener {
+                    setSpeed(rate)
+                    onSpeedChanged(rate)
+                    scheduleHide()
+                    true
+                }
+            }
+        }
+        menu.setOnDismissListener { scheduleHide() }
+        menu.show()
+    }
+
+    fun setSpeed(rate: Float) {
+        currentSpeed = rate
+        speedButton.text = formatRate(rate)
+    }
+
+    private fun formatRate(rate: Float): String =
+        if (rate == rate.toInt().toFloat()) "${rate.toInt()}×" else "${rate}×"
 
     private fun target() = (duration.toLong() * bar.progress / bar.max).toInt()
 

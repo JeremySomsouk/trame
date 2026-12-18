@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Translucent cinema letterbox frame -->
+    <path
+        android:fillColor="#28FFFFFF"
+        android:pathData="M4.5,5.5H19.5A1.5,1.5 0 0,1 21,7V17A1.5,1.5 0 0,1 19.5,18.5H4.5A1.5,1.5 0 0,1 3,17V7A1.5,1.5 0 0,1 4.5,5.5Z" />
+    <path
+        android:pathData="M4.5,5.5H19.5A1.5,1.5 0 0,1 21,7V17A1.5,1.5 0 0,1 19.5,18.5H4.5A1.5,1.5 0 0,1 3,17V7A1.5,1.5 0 0,1 4.5,5.5Z M6.8,11.2V8.5H9.5 M17.2,12.8V15.5H14.5"
+        android:strokeWidth="2.0"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -120,7 +120,12 @@ internal class FeaturePage(
             setPadding(0, 0, 0, context.dp(12))
         })
         val controls = context.row()
-        val play = context.action(if (item.episodes) tr("Épisodes") else tr("Regarder")) { watch(item) }.apply {
+        val playLabel = when {
+            item.episodes -> tr("Épisodes")
+            item.progress > 0f -> tr("Reprendre")
+            else -> tr("Regarder")
+        }
+        val play = context.action(playLabel) { watch(item) }.apply {
             surface(coral, 6)
             setTextColor(ink)
             pad(15, 0)
@@ -159,11 +164,22 @@ internal class FeaturePage(
                 contentDescription = if (item.episodes) tr("Épisodes de {0}", item.name) else tr("Lire") + " " + item.name
                 setOnClickListener { watch(item) }
             }
-            val image = artwork(item, 384).apply {
+            val thumbBox = FrameLayout(context).apply {
                 background = context.shape(panel, 5)
                 clipToOutline = true
             }
-            card.addView(image, -1, context.dp(height))
+            val image = artwork(item, 384)
+            thumbBox.addView(image, -1, -1)
+            if (item.progress > 0f) {
+                val track = FrameLayout(context).apply { setBackgroundColor(0x73000000) }
+                val fill = View(context).apply { setBackgroundColor(coral) }
+                track.addView(fill, FrameLayout.LayoutParams(
+                    (context.dp(width) * item.progress.coerceIn(0f, 1f)).toInt().coerceAtLeast(context.dp(4)),
+                    -1
+                ))
+                thumbBox.addView(track, FrameLayout.LayoutParams(-1, context.dp(3), Gravity.BOTTOM))
+            }
+            card.addView(thumbBox, -1, context.dp(height))
             card.addView(context.label(item.name, 15f, bold = true).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END

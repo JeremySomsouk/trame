@@ -1,5 +1,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:pathData="M3,11a9,9 0,1 1,2 7 M3,4v7h7 M12,7v5l3,2" android:fillColor="@android:color/transparent"
-        android:strokeColor="#FFFFFF" android:strokeWidth="1.65" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Translucent glass dial -->
+    <path
+        android:fillColor="#2AFFFFFF"
+        android:pathData="M12,4A8,8 0 1,1 4,12A8,8 0 0,1 12,4Z" />
+    <path
+        android:pathData="M4.2,12A7.8,7.8 0 1,0 6.5,6.5L4,9 M4,5V9H8 M12,7.8V12.2L15.2,14.1"
+        android:strokeWidth="2.0"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>

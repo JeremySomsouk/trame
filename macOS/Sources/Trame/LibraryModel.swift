@@ -15,6 +15,7 @@ final class Library: ObservableObject {
   @Published private(set) var catalogRevision = 0
   @Published private(set) var favoritesRevision = 0
   @Published private(set) var recentRevision = 0
+  @Published private(set) var progressRevision = 0
   private let store: LibraryStore
   private var index = LibraryIndex.editions
   private var activity = LibraryActivity()
@@ -67,10 +68,137 @@ final class Library: ObservableObject {
   }
 
   func clearHistory() {
-    guard ready, !activity.recent.isEmpty else { return }
+    guard ready, !activity.recent.isEmpty || !activity.progress.isEmpty else { return }
     activity.recent.removeAll()
+    activity.progress.removeAll()
     recentRevision += 1
+    progressRevision += 1
     saveActivity()
+  }
+
+  func progress(for film: Film) -> WatchProgress? {
+    activity.progress[film.libraryKey]
+  }
+
+  func resumePosition(for film: Film) -> Double {
+    progress(for: film)?.resumePosition ?? 0
+  }
+
+  func resumePosition(forURL url: URL) -> Double {
+    activity.progress[Film.mediaKey(for: url.absoluteString)]?.resumePosition ?? 0
+  }
+
+  func recordProgress(_ film: Film, position: Double, duration: Double) {
+    let key = film.libraryKey
+    guard ready, index.byKey[key] != nil else { return }
+    updateProgress(forKey: key, position: position, duration: duration)
+  }
+
+  func recordProgress(url: URL, position: Double, duration: Double) {
+    guard ready else { return }
+    updateProgress(forKey: Film.mediaKey(for: url.absoluteString), position: position, duration: duration)
+  }
+
+  private func updateProgress(forKey key: String, position: Double, duration: Double) {
+    guard duration.isFinite, duration > 0, position.isFinite, position >= 0 else { return }
+    if position / duration >= 0.92 {
+      if activity.progress.removeValue(forKey: key) != nil {
+        progressRevision += 1
+        saveActivity()
+      }
+      return
+    }
+    guard position >= 10 else { return }
+    if let existing = activity.progress[key],
+      abs(existing.position - position) < 2,
+      abs(existing.duration - duration) < 2
+    {
+      return
+    }
+    activity.progress[key] = WatchProgress(position: position, duration: duration)
+    progressRevision += 1
+    saveActivity()
+  }
+
+  func exportBackup(
+    passphrase: String, preferences: BackupPreferences
+  ) throws -> Data {
+    let payload = BackupPayload(
+      sources: index.sources.map { info in
+        let kind = info.id.lastPathComponent.lowercased() == "player_api.php"
+          ? "xtream" : "playlist"
+        return BackupSource(uri: info.id.absoluteString, name: info.name, kind: kind)
+      },
+      favorites: Array(activity.favorites),
+      recent: activity.recent,
+      progress: activity.progress.map { key, value in
+        BackupProgress(
+          url: key,
+          positionMs: Int64((value.position * 1000).rounded()),
+          durationMs: Int64((value.duration * 1000).rounded()))
+      },
+      preferences: preferences
+    )
+    return try Vault.encryptBackup(payload, passphrase: passphrase)
+  }
+
+  func importBackup(
+    _ data: Data, passphrase: String, applyPreferences: @MainActor (BackupPreferences) -> Void
+  ) throws {
+    let payload = try Vault.decryptBackup(data, passphrase: passphrase)
+    applyPreferences(payload.preferences)
+
+    var merged = activity
+    merged.favorites.formUnion(payload.favorites)
+    for key in payload.recent.reversed() where !merged.recent.contains(key) {
+      merged.recent.insert(key, at: 0)
+    }
+    if merged.recent.count > 40 {
+      merged.recent = Array(merged.recent.prefix(40))
+    }
+    for entry in payload.progress where entry.durationMs > 0 && entry.positionMs >= 10_000 {
+      let wp = WatchProgress(
+        position: Double(entry.positionMs) / 1000.0,
+        duration: Double(entry.durationMs) / 1000.0)
+      if wp.resumePosition > 0 {
+        merged.progress[entry.url] = wp
+      }
+    }
+    activity = index.migrateActivity(merged)
+    favoritesRevision += 1
+    recentRevision += 1
+    progressRevision += 1
+    saveActivity()
+
+    let existing = Set(index.sources.map(\.id))
+    let newURLs = payload.sources.compactMap { URL(string: $0.uri) }
+      .filter { !$0.isFileURL && !existing.contains($0) }
+    if !newURLs.isEmpty {
+      // Merge remaining remote sources in the background and re-apply imported activity once loaded.
+      let importedFavorites = Set(payload.favorites)
+      let importedRecent = payload.recent
+      let importedProgress = payload.progress
+      add(newURLs, playlist: true) { [weak self] in
+        guard let self else { return }
+        var updated = self.activity
+        updated.favorites.formUnion(importedFavorites)
+        for key in importedRecent.reversed() where !updated.recent.contains(key) {
+          updated.recent.insert(key, at: 0)
+        }
+        updated.recent = Array(updated.recent.prefix(40))
+        for entry in importedProgress where entry.durationMs > 0 && entry.positionMs >= 10_000 {
+          let wp = WatchProgress(
+            position: Double(entry.positionMs) / 1000.0,
+            duration: Double(entry.durationMs) / 1000.0)
+          if wp.resumePosition > 0 { updated.progress[entry.url] = wp }
+        }
+        self.activity = self.index.migrateActivity(updated)
+        self.favoritesRevision += 1
+        self.recentRevision += 1
+        self.progressRevision += 1
+        self.saveActivity()
+      }
+    }
   }
 
   private func saveActivity() {

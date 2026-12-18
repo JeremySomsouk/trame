@@ -30,7 +30,7 @@ struct HomePage: View {
         ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
-    .task(id: [library.catalogRevision, library.recentRevision, library.favoritesRevision]) {
+    .task(id: [library.catalogRevision, library.recentRevision, library.favoritesRevision, library.progressRevision]) {
       guard let result = try? await library.homeSelection(), !Task.isCancelled else { return }
       selection = result
     }
@@ -51,8 +51,11 @@ struct HomePage: View {
               Button {
                 play(film)
               } label: {
+                let resuming = library.resumePosition(for: film) > 0
                 Label(
-                  film.opensEpisodes == true ? tr("Voir les épisodes") : tr("Regarder"),
+                  film.opensEpisodes == true
+                    ? tr("Voir les épisodes")
+                    : tr(resuming ? "Reprendre" : "Regarder"),
                   systemImage: film.opensEpisodes == true ? "list.bullet" : "play.fill"
                 )
                 .font(.headline).foregroundStyle(.black)
@@ -62,7 +65,10 @@ struct HomePage: View {
               FavoriteButton(film: film, library: library)
             }.padding(.top, 4)
           }.frame(maxWidth: .infinity, alignment: .leading)
-          Poster(film: film, loadPosters: loadPosters, maxPixelSize: 960)
+          Poster(
+            film: film, loadPosters: loadPosters, maxPixelSize: 960,
+            progress: (library.progress(for: film)?.resumePosition ?? 0) > 0
+              ? (library.progress(for: film)?.fraction ?? 0) : 0)
             .aspectRatio(portrait(film) ? 2.0 / 3 : 16.0 / 9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .frame(maxWidth: 325, maxHeight: 204, alignment: .trailing)
@@ -107,7 +113,10 @@ struct HomePage: View {
               play(film)
             } label: {
               VStack(alignment: .leading, spacing: 7) {
-                Poster(film: film, loadPosters: loadPosters, maxPixelSize: 480)
+                Poster(
+                  film: film, loadPosters: loadPosters, maxPixelSize: 480,
+                  progress: (library.progress(for: film)?.resumePosition ?? 0) > 0
+                    ? (library.progress(for: film)?.fraction ?? 0) : 0)
                   .frame(width: portrait(film) ? 108 : 208, height: 156)
                   .clipShape(RoundedRectangle(cornerRadius: 6))
                 Text(film.title).font(.headline).lineLimit(2)

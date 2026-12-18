@@ -1,5 +1,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:pathData="M20,4v6h-6 M19.6,9a8,8 0,1 0,0.2 6" android:fillColor="@android:color/transparent"
-        android:strokeColor="#FFFFFF" android:strokeWidth="1.65" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Translucent orbital disc -->
+    <path
+        android:fillColor="#2AFFFFFF"
+        android:pathData="M12,4A8,8 0 1,1 4,12A8,8 0 0,1 12,4Z" />
+    <path
+        android:pathData="M19.5,11.5A7.5,7.5 0 0,0 6.8,6.7 M15.5,4.2L19.8,4.6L19.3,8.9 M4.5,12.5A7.5,7.5 0 0,0 17.2,17.3 M8.5,19.8L4.2,19.4L4.7,15.1"
+        android:strokeWidth="2.0"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>

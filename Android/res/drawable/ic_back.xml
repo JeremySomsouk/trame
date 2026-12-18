@@ -1,13 +1,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="22dp"
-    android:height="22dp"
+    android:width="24dp"
+    android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Translucent directional backdrop -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
+        android:fillColor="#2CFFFFFF"
+        android:pathData="M12,4A8,8 0 1,1 4,12A8,8 0 0,1 12,4Z" />
+    <path
+        android:pathData="M14.5,7.2L9.2,12L14.5,16.8"
         android:strokeWidth="2.2"
+        android:strokeColor="#FFFFFFFF"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M15,18l-6,-6l6,-6"/>
+        android:strokeLineJoin="round" />
 </vector>

@@ -1,11 +1,26 @@
 import SwiftUI
 
 @MainActor
+final class PlaybackWindowState: ObservableObject {
+  @Published var isFullScreen = false
+  var toggleFullScreen: () -> Void = {}
+  var exitFullScreen: () -> Void = {}
+}
+
+@MainActor
 final class PlaybackWindow: NSObject, ObservableObject, NSWindowDelegate {
   private(set) var window: NSWindow?
   private var filmID: Film.ID?
+  private let windowState = PlaybackWindowState()
 
-  func open(_ film: Film, ready: @escaping @MainActor () -> Void) {
+  func open(
+    _ film: Film,
+    resumePosition: Double = 0,
+    onProgress: @escaping @MainActor (Double, Double) -> Void = { _, _ in },
+    episodeResume: @escaping @MainActor (URL) -> Double = { _ in 0 },
+    episodeProgress: @escaping @MainActor (URL, Double, Double) -> Void = { _, _, _ in },
+    ready: @escaping @MainActor () -> Void
+  ) {
     let playerWindow: NSWindow
     if let window {
       playerWindow = window
@@ -19,15 +34,29 @@ final class PlaybackWindow: NSObject, ObservableObject, NSWindowDelegate {
       playerWindow.delegate = self
       playerWindow.center()
       window = playerWindow
+      windowState.isFullScreen = playerWindow.styleMask.contains(.fullScreen)
+      windowState.toggleFullScreen = { [weak playerWindow] in
+        playerWindow?.toggleFullScreen(nil)
+      }
+      windowState.exitFullScreen = { [weak playerWindow] in
+        if playerWindow?.styleMask.contains(.fullScreen) == true {
+          playerWindow?.toggleFullScreen(nil)
+        }
+      }
     }
 
     if filmID != film.id {
       let close: @MainActor () -> Void = { [weak playerWindow] in playerWindow?.performClose(nil) }
       let content = Group {
         if film.opensEpisodes == true {
-          SeriesEpisodes(series: film, ready: ready, close: close)
+          SeriesEpisodes(
+            series: film, windowState: windowState,
+            episodeResume: episodeResume, episodeProgress: episodeProgress,
+            ready: ready, close: close)
         } else {
-          Cinema(film: film, ready: ready, close: close)
+          Cinema(
+            film: film, resumePosition: resumePosition, onProgress: onProgress,
+            windowState: windowState, ready: ready, close: close)
         }
       }.preferredColorScheme(.dark)
       playerWindow.contentView = NSHostingView(rootView: content)
@@ -37,7 +66,16 @@ final class PlaybackWindow: NSObject, ObservableObject, NSWindowDelegate {
     playerWindow.makeKeyAndOrderFront(nil)
   }
 
+  func windowDidEnterFullScreen(_ notification: Notification) {
+    windowState.isFullScreen = true
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    windowState.isFullScreen = false
+  }
+
   func windowWillClose(_ notification: Notification) {
+    windowState.isFullScreen = false
     window?.contentView = nil
     window = nil
     filmID = nil

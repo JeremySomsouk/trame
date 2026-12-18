@@ -7,7 +7,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.animation.OvershootInterpolator
 import android.widget.*
 import kotlin.math.roundToInt
 
@@ -47,6 +50,49 @@ internal fun Context.shape(color: Int, radius: Int = 0) = GradientDrawable().app
 internal fun View.surface(color: Int, radius: Int = 0) {
     background = RippleDrawable(ColorStateList.valueOf(0x30ffffff), context.shape(color, radius), null)
 }
+internal fun View.pillSurface(fill: Int, stroke: Int = 0x26ffffff, radius: Int = 20) {
+    val bg = context.shape(fill, radius).apply {
+        setStroke(context.dp(1).coerceAtLeast(1), stroke)
+    }
+    background = RippleDrawable(ColorStateList.valueOf(0x38ffffff), bg, null)
+}
+internal fun View.glassSurface(radius: Int = 20, stroke: Int = 0x32ffffff) {
+    val bg = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(0x30ffffff, 0x16ffffff)
+    ).apply {
+        cornerRadius = context.dp(radius).toFloat()
+        setStroke(context.dp(1).coerceAtLeast(1), stroke)
+    }
+    background = RippleDrawable(ColorStateList.valueOf(0x44ffffff), bg, null)
+}
+internal fun View.coralGlowSurface(radius: Int = 28) {
+    val bg = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(0xffffb199.toInt(), coral, 0xffe65f3e.toInt())
+    ).apply {
+        cornerRadius = context.dp(radius).toFloat()
+        setStroke(context.dp(1).coerceAtLeast(1), 0x66ffffff)
+    }
+    background = RippleDrawable(ColorStateList.valueOf(0x48ffffff), bg, null)
+    elevation = context.dp(6).toFloat()
+}
+internal fun View.tactilePress() {
+    setOnTouchListener { v, event ->
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                v.animate().cancel()
+                v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                v.animate().cancel()
+                v.animate().scaleX(1f).scaleY(1f).setDuration(180)
+                    .setInterpolator(OvershootInterpolator(1.6f)).start()
+            }
+        }
+        false
+    }
+}
 internal fun Context.label(value: String, size: Float, color: Int = paper, bold: Boolean = false) =
     TextView(this).apply {
         text = value
@@ -69,22 +115,31 @@ internal fun Context.iconButton(icon: Int, description: String, action: () -> Un
         scaleType = ImageView.ScaleType.CENTER
         minimumWidth = dp(48)
         minimumHeight = dp(48)
-        surface(panel, 6)
-        setOnClickListener { action() }
+        glassSurface(24, 0x2cffffff)
+        tactilePress()
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            action()
+        }
     }
 
 internal fun Context.action(label: String, action: () -> Unit) =
     Button(this, null, android.R.attr.borderlessButtonStyle).apply {
         text = label
         textSize = 14f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         isAllCaps = false
         letterSpacing = 0f
         minWidth = 0
         minimumWidth = 0
-        minHeight = dp(48)
-        minimumHeight = dp(48)
-        pad(10, 0)
+        minHeight = dp(44)
+        minimumHeight = dp(44)
+        pad(12, 0)
         setTextColor(paper)
-        surface(panel, 6)
-        setOnClickListener { action() }
+        glassSurface(14, 0x2cffffff)
+        tactilePress()
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            action()
+        }
     }

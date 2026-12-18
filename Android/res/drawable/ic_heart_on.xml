@@ -1,5 +1,14 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:pathData="M20.8,5.7c-2.2,-2.2 -5.5,-1.9 -7.5,0.3L12,7.4 10.7,6c-2,-2.2 -5.3,-2.5 -7.5,-0.3 -2.2,2.3 -1.9,5.7 0.4,8L12,21l8.4,-7.3c2.3,-2.3 2.6,-5.7 0.4,-8z" android:fillColor="#ffffff"
-        android:strokeColor="#FFFFFF" android:strokeWidth="1.65" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Outer luminous glow halo -->
+    <path
+        android:fillColor="#38FFFFFF"
+        android:pathData="M12,21.5C12,21.5 2.5,15.6 2.5,9.1C2.5,5.6 5.2,3 8.6,3C10.3,3 11.5,3.8 12,4.8C12.5,3.8 13.7,3 15.4,3C18.8,3 21.5,5.6 21.5,9.1C21.5,15.6 12,21.5 12,21.5Z" />
+    <!-- Crisp solid heart core -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,19.8C12,19.8 4.2,14.8 4.2,9.3C4.2,6.6 6.3,4.6 8.8,4.6C10.3,4.6 11.4,5.4 12,6.4C12.6,5.4 13.7,4.6 15.2,4.6C17.7,4.6 19.8,6.6 19.8,9.3C19.8,14.8 12,19.8 12,19.8Z" />
 </vector>

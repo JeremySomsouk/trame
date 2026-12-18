@@ -234,7 +234,6 @@ class PlayerActivity : Activity() {
         framingButton.contentDescription = tr("Format vidéo")
         framingButton.tooltipText = tr("Format vidéo")
         actionRow.addView(framingButton)
-        applyDisplayMode()
         nextEpisodeButton = action(tr("Épisode suivant")) { playNextEpisode() }
         nextEpisodeButton.visibility = if (hasNextEpisode()) View.VISIBLE else View.GONE
         actionRow.addView(nextEpisodeButton)
@@ -304,6 +303,7 @@ class PlayerActivity : Activity() {
                 Gravity.CENTER
             )
         )
+        applyDisplayMode()
         controls = SeekController(this, onSpeedChanged = { rate ->
             playbackSpeed = rate
             applySpeed()
@@ -646,7 +646,7 @@ class PlayerActivity : Activity() {
         }
         framingButton.text = label
         compatibility?.setDisplayMode(activeDisplayMode())
-        video.requestLayout()
+        if (::video.isInitialized) video.requestLayout()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -796,6 +796,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun updateCastButton() {
+        if (isFinishing || isDestroyed || !::castButton.isInitialized) return
         val vlc = compatibility
         if (!useVLC || vlc == null) {
             castButton.visibility = View.GONE
@@ -998,8 +999,10 @@ class PlayerActivity : Activity() {
     private fun supportsPip(): Boolean =
         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
-    private fun isCurrentlyPlaying(): Boolean =
-        compatibility?.isPlaying ?: video.isPlaying
+    private fun isCurrentlyPlaying(): Boolean {
+        if (!::video.isInitialized) return compatibility?.isPlaying == true
+        return compatibility?.isPlaying ?: video.isPlaying
+    }
 
     private fun currentVideoAspect(): Rational? {
         val raw = if (useVLC) compatibility?.displayAspectRatio
@@ -1084,7 +1087,7 @@ class PlayerActivity : Activity() {
                 resumeLookupDone = true
                 val key = progressKey()
                 Library.writes.execute {
-                    val saved = Library.open(applicationContext).savedPosition(key)
+                    val saved = runCatching { Library.open(applicationContext).savedPosition(key) }.getOrDefault(0)
                     runOnUiThread {
                         if (!active || isFinishing) return@runOnUiThread
                         if (saved > 0 && position == 0) position = saved

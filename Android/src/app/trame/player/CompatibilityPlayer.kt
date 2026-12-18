@@ -35,7 +35,7 @@ internal class CompatibilityPlayer(
     private val engine = LibVLC(context, buildOptions(context))
     private val pendingChoices = Bundle(choices)
     private val player = MediaPlayer(engine)
-    private val castManager = CastManager(engine, onCastChanged)
+    private val castManager = runCatching { CastManager(engine, onCastChanged) }.getOrNull()
     private val surface = VLCVideoLayout(context)
     private var descriptor: AssetFileDescriptor? = null
     private var pendingOpen: CancellationSignal? = null
@@ -98,11 +98,11 @@ internal class CompatibilityPlayer(
         }
     }
 
-    fun castDevices(): List<RendererItem> = castManager.devices
-    fun activeRenderer(): RendererItem? = castManager.active
+    fun castDevices(): List<RendererItem> = castManager?.devices.orEmpty()
+    fun activeRenderer(): RendererItem? = castManager?.active
     fun setRenderer(item: RendererItem?) {
         if (closed) return
-        castManager.select(item)
+        castManager?.select(item)
         player.setRenderer(item)
     }
 
@@ -334,7 +334,7 @@ internal class CompatibilityPlayer(
         surface.keepScreenOn = false
         pendingOpen?.cancel()
         controls.hide()
-        castManager.close()
+        castManager?.close()
         audioManager.abandonAudioFocusRequest(focus)
         player.setEventListener(null)
         player.setRenderer(null)

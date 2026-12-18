@@ -22,32 +22,35 @@ internal class CastManager(
     init {
         val descriptions = runCatching { RendererDiscoverer.list(libVLC) }.getOrNull().orEmpty()
         for (desc in descriptions) {
-            val discoverer = RendererDiscoverer(libVLC, desc.name)
-            discoverer.setEventListener { event ->
-                val item = event.item ?: return@setEventListener
-                when (event.type) {
-                    RendererDiscoverer.Event.ItemAdded -> {
-                        item.retain()
-                        main.post {
-                            found[item.name]?.release()
-                            found[item.name] = item
-                            onDevicesChanged()
+            runCatching {
+                val discoverer = RendererDiscoverer(libVLC, desc.name)
+                discoverer.setEventListener { event ->
+                    val item = event.item ?: return@setEventListener
+                    when (event.type) {
+                        RendererDiscoverer.Event.ItemAdded -> {
+                            item.retain()
+                            main.post {
+                                found[item.name]?.release()
+                                found[item.name] = item
+                                onDevicesChanged()
+                            }
                         }
-                    }
-                    RendererDiscoverer.Event.ItemDeleted -> {
-                        main.post {
-                            val removed = found.remove(item.name)
-                            if (active?.name == item.name) active = null
-                            removed?.release()
-                            onDevicesChanged()
+                        RendererDiscoverer.Event.ItemDeleted -> {
+                            main.post {
+                                val removed = found.remove(item.name)
+                                if (active?.name == item.name) active = null
+                                removed?.release()
+                                onDevicesChanged()
+                            }
                         }
                     }
                 }
-            }
-            if (runCatching { discoverer.start() }.getOrDefault(false)) {
-                discoverers.add(discoverer)
-            } else {
-                discoverer.release()
+                if (discoverer.start()) {
+                    discoverers.add(discoverer)
+                } else {
+                    discoverer.setEventListener(null)
+                    discoverer.release()
+                }
             }
         }
     }

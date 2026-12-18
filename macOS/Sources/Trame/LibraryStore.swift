@@ -11,9 +11,47 @@ struct LibrarySourceInfo: Identifiable, Sendable {
   let needsPosterMetadata: Bool
 }
 
+struct WatchProgress: Codable, Equatable, Sendable {
+  var position: Double
+  var duration: Double
+
+  var fraction: Double {
+    guard duration.isFinite, duration > 0, position.isFinite, position >= 0 else { return 0 }
+    return min(1, position / duration)
+  }
+
+  var resumePosition: Double {
+    guard duration.isFinite, duration > 0, position >= 10, fraction < 0.92 else { return 0 }
+    return position
+  }
+}
+
 struct LibraryActivity: Codable, Equatable, Sendable {
   var favorites: Set<String> = []
   var recent: [String] = []
+  var progress: [String: WatchProgress] = [:]
+
+  init(
+    favorites: Set<String> = [],
+    recent: [String] = [],
+    progress: [String: WatchProgress] = [:]
+  ) {
+    self.favorites = favorites
+    self.recent = recent
+    self.progress = progress
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case favorites, recent, progress
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    favorites = try container.decodeIfPresent(Set<String>.self, forKey: .favorites) ?? []
+    recent = try container.decodeIfPresent([String].self, forKey: .recent) ?? []
+    progress =
+      try container.decodeIfPresent([String: WatchProgress].self, forKey: .progress) ?? [:]
+  }
 }
 
 private struct SourceRecord: Codable {
@@ -63,8 +101,16 @@ struct LibraryIndex: Sendable {
       let migrated = Film.mediaKey(for: key)
       return byKey[migrated] == nil ? nil : migrated
     }
+    var migratedProgress: [String: WatchProgress] = [:]
+    for (key, value) in saved.progress {
+      if let resolved = resolve(key) {
+        migratedProgress[resolved] = value
+      }
+    }
     return LibraryActivity(
-      favorites: Set(saved.favorites.compactMap(resolve)), recent: saved.recent.compactMap(resolve))
+      favorites: Set(saved.favorites.compactMap(resolve)),
+      recent: saved.recent.compactMap(resolve),
+      progress: migratedProgress)
   }
 
   static let editions = LibraryIndex(

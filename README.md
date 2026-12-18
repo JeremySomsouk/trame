@@ -6,9 +6,11 @@ Built around a streaming Rust catalog engine and native macOS and Android apps, 
 
 Trame is an open-source IPTV and media player for macOS and Android. Open a local video, stream an HLS (.m3u8) URL, import an M3U playlist or connect an Xtream Codes account to browse live TV, video on demand (VOD) and series. Bring your own media or try the three bundled short films.
 
-Browse live channels, movies and episodes by provider category, save favorites and switch audio tracks or subtitles during playback. The interface supports English, French, Spanish, Italian, German and Dutch, including Belgian regional settings. Choose **Settings → Language** on Mac or Android.
+Browse live channels, movies and episodes by provider category, save favorites, resume playback from where you left off, jump directly to the next episode, and set default audio or subtitle languages (plus per-track delay and external `.srt`/`.vtt` subtitles in VLC). Export and import encrypted backups (`.tramebackup`) across macOS and Android from **Settings**. The interface supports English, French, Spanish, Italian, German and Dutch, including Belgian regional settings. Choose **Settings → Language** on Mac or Android.
 
-On Android, playback starts with VLC and falls back to the system player if VLC reports a playback error. Tap the video to show the controls. The top bar lets you switch players or enter landscape full screen with either player. Every video opens with its entire frame visible at the original aspect ratio. Spread two fingers to zoom in and pinch them together to return to the full frame. In full screen, **Video size** also lets you switch directly to a centered crop or restore the whole picture. Press Back to leave full screen and keep watching. Double-tap the right half of the video to skip ahead ten seconds, or the left half to go back ten seconds. The playback bar also offers ten-second and one-minute skips in either direction.
+On macOS, double-click the video or press `F` for immersive full screen with auto-hiding controls (`Esc` exits full screen), while VLC playback keeps the display awake automatically.
+
+On Android, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. Tap the video to show controls (including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next episode**), swipe vertically on the left or right half for brightness or volume, spread two fingers to zoom in, and double-tap either side to skip ten seconds.
 
 ## Install
 

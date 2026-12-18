@@ -13,6 +13,8 @@ struct PlayerControls<Tracks: View>: View {
   @Binding var speed: Double
   let togglePlay: () -> Void
   let seek: (Double) -> Void
+  var isFullScreen: Bool = false
+  var toggleFullScreen: () -> Void = { NSApp.keyWindow?.toggleFullScreen(nil) }
   @ViewBuilder let tracks: () -> Tracks
 
   var body: some View {
@@ -63,9 +65,11 @@ struct PlayerControls<Tracks: View>: View {
         }.menuStyle(.borderlessButton).fixedSize()
           .accessibilityLabel(tr("Vitesse de lecture")).help(tr("Vitesse de lecture"))
         tracks()
-        tool(tr("Plein écran"), "arrow.up.left.and.arrow.down.right") {
-          NSApp.keyWindow?.toggleFullScreen(nil)
-        }
+        tool(
+          tr(isFullScreen ? "Quitter le plein écran" : "Plein écran"),
+          isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+          action: toggleFullScreen
+        ).keyboardShortcut("f", modifiers: [])
       }.controlSize(.small)
     }
     .environment(\.locale, Locale(identifier: language))

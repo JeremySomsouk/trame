@@ -41,10 +41,14 @@ final class Transport: ObservableObject {
   private var url: URL?
   private var resumeTime: CMTime?
   private var seekOnReady = false
+  private var appliedPreferredTracks = false
 
-  func start(_ url: URL, ready: @escaping @MainActor () -> Void) {
+  func start(_ url: URL, offset: Double = 0, ready: @escaping @MainActor () -> Void) {
     stop()
     self.url = url
+    if offset.isFinite && offset > 0 {
+      resumeTime = CMTime(seconds: offset, preferredTimescale: 600)
+    }
     onFirstPlayback = ready
     open(url)
   }
@@ -230,6 +234,52 @@ final class Transport: ObservableObject {
       tracks.contains { $0.assetTrack?.mediaType == .audio }
       && !tracks.contains { $0.assetTrack?.mediaType == .video || $0.assetTrack == nil }
     if onlyAudio != audioOnly { audioOnly = onlyAudio }
+    if !appliedPreferredTracks {
+      appliedPreferredTracks = true
+      Task { @MainActor [weak self] in
+        await self?.applyPreferredTracks(to: item)
+      }
+    }
+  }
+
+  private func applyPreferredTracks(to item: AVPlayerItem) async {
+    guard player.currentItem === item else { return }
+    let audioPref = UserDefaults.standard.string(forKey: "preferredAudioLanguage") ?? ""
+    let subPref = UserDefaults.standard.string(forKey: "preferredSubtitleLanguage") ?? ""
+    if !audioPref.isEmpty,
+      let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
+      let match = Self.matchingOption(in: group.options, languageCode: audioPref)
+    {
+      guard player.currentItem === item else { return }
+      item.select(match, in: group)
+    }
+    if !subPref.isEmpty,
+      let group = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+    {
+      guard player.currentItem === item else { return }
+      if subPref == "off" {
+        if group.allowsEmptySelection { item.select(nil, in: group) }
+      } else if let match = Self.matchingOption(in: group.options, languageCode: subPref) {
+        item.select(match, in: group)
+      }
+    }
+  }
+
+  private static func matchingOption(
+    in options: [AVMediaSelectionOption], languageCode: String
+  ) -> AVMediaSelectionOption? {
+    let target = languageCode.lowercased()
+    return options.first { option in
+      if let code = option.locale?.language.languageCode?.identifier.lowercased(), code == target {
+        return true
+      }
+      if let id = option.locale?.identifier.lowercased(),
+        id == target || id.hasPrefix(target + "-") || id.hasPrefix(target + "_")
+      {
+        return true
+      }
+      return false
+    }
   }
 
   private func fail(_ item: AVPlayerItem, error: NSError?) {
@@ -265,6 +315,7 @@ final class Transport: ObservableObject {
       self.timeObserver = nil
     }
     reachedEnd = false
+    appliedPreferredTracks = false
     if playing { playing = false }
     seekableRanges.removeAll()
     timeline.elapsed = 0

@@ -169,3 +169,41 @@ func playbackControlsPauseSeekAndResume(format: String) async throws {
   try await waitUntil { enabledControl("Lecture")?.accessibilityPerformPress?() == true }
   try await waitUntil { controls()["Pause"] != nil && seconds() > 6.3 }
 }
+
+@Test func displaySleepInhibitorTogglesAndDeduplicates() {
+  var inhibitor: DisplaySleepInhibitor? = DisplaySleepInhibitor()
+  #expect(inhibitor?.isActive == false)
+
+  inhibitor?.setActive(false)
+  #expect(inhibitor?.isActive == false)
+
+  inhibitor?.setActive(true)
+  #expect(inhibitor?.isActive == true)
+  inhibitor?.setActive(true)
+  #expect(inhibitor?.isActive == true)
+
+  inhibitor?.setActive(false)
+  #expect(inhibitor?.isActive == false)
+
+  inhibitor?.setActive(true)
+  #expect(inhibitor?.isActive == true)
+  inhibitor = nil
+}
+
+@MainActor
+@Test func compatibilityPlayerDisplaySleepPolicy() {
+  #expect(CompatibilityPlayer.shouldPreventDisplaySleep(wantsPlayback: true, state: .playing))
+  #expect(CompatibilityPlayer.shouldPreventDisplaySleep(wantsPlayback: true, state: .buffering))
+
+  for state in [
+    VLCMediaPlayerState.opening, .paused, .stopped, .ended, .error, .esAdded,
+  ] {
+    #expect(!CompatibilityPlayer.shouldPreventDisplaySleep(wantsPlayback: true, state: state))
+  }
+
+  for state in [
+    VLCMediaPlayerState.opening, .buffering, .playing, .paused, .stopped, .ended, .error,
+  ] {
+    #expect(!CompatibilityPlayer.shouldPreventDisplaySleep(wantsPlayback: false, state: state))
+  }
+}

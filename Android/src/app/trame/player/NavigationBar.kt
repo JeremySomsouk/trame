@@ -63,6 +63,11 @@ internal class NavigationBar(
     private var selectedIndex = 0
     private var columns = tabs.size
     private val categoryIcons = intArrayOf(R.drawable.ic_library, R.drawable.ic_live, R.drawable.ic_feature, R.drawable.ic_series)
+    private var pendingAnimate = false
+    private var pendingModeForward: Boolean? = null
+    private var indicatorAnimator: ValueAnimator? = null
+    private var currentIndicatorX = 0f
+    private var currentIndicatorW = 0
 
     init {
         background = context.shape(0xff242429.toInt(), 23).apply {
@@ -97,10 +102,12 @@ internal class NavigationBar(
             tab.compoundDrawableTintList = ColorStateList.valueOf(color)
             tab.setTextColor(color)
         }
-        requestLayout()
         val animate = isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
-        if (modeChanged && animate) animateModeSwitch(forward = false)
-        placeIndicator(animate)
+        if (animate) {
+            pendingAnimate = true
+            if (modeChanged) pendingModeForward = false
+        }
+        requestLayout()
     }
 
     fun selectCategory(category: Category) {
@@ -123,36 +130,34 @@ internal class NavigationBar(
             tab.compoundDrawableTintList = ColorStateList.valueOf(color)
             tab.setTextColor(color)
         }
-        requestLayout()
         val animate = isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
-        if (modeChanged && animate) animateModeSwitch(forward = true)
-        placeIndicator(animate)
+        if (animate) {
+            pendingAnimate = true
+            if (modeChanged) pendingModeForward = true
+        }
+        requestLayout()
     }
 
     private fun animateModeSwitch(forward: Boolean) {
-        val shift = context.dp(12).toFloat() * if (forward) 1f else -1f
+        val shift = context.dp(8).toFloat() * if (forward) 1f else -1f
         val views: List<View> = if (forward) listOf(backButton) + tabs else tabs
         views.forEach { view ->
             view.animate().cancel()
-            view.alpha = 0f
+            view.alpha = 0.35f
             view.translationX = shift
-            view.animate().alpha(1f).translationX(0f).setDuration(200)
-                .setInterpolator(DecelerateInterpolator(1.5f)).start()
+            view.animate().alpha(1f).translationX(0f).setDuration(170)
+                .setInterpolator(DecelerateInterpolator(1.6f)).start()
         }
     }
 
-    private fun placeIndicator(animate: Boolean) {
-        val target = tabs[selectedIndex]
-        indicator.animate().cancel()
-        val x = target.left.toFloat()
-        val y = target.top.toFloat()
-        if (animate) {
-            indicator.animate().translationX(x).translationY(y).setDuration(220)
-                .setInterpolator(DecelerateInterpolator(1.5f)).start()
-        } else {
-            indicator.translationX = x
-            indicator.translationY = y
+    private fun applyIndicatorGeometry(x: Float, y: Float, w: Int, h: Int) {
+        if (indicator.measuredWidth != w || indicator.measuredHeight != h || indicator.width != w || indicator.height != h) {
+            indicator.layout(0, 0, w, h)
         }
+        indicator.translationX = x
+        indicator.translationY = y
+        currentIndicatorX = x
+        currentIndicatorW = w
     }
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
@@ -197,10 +202,6 @@ internal class NavigationBar(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         val w = indicator.measuredWidth
         val h = indicator.measuredHeight
-        val target = tabs[selectedIndex]
-        val oldLeft = target.left
-        val oldTop = target.top
-        indicator.layout(0, 0, w, h)
         val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
         val backSlot = if (categoryMode) backWidth + backGap else 0
         if (categoryMode) {
@@ -214,6 +215,33 @@ internal class NavigationBar(
             val y = inset + (i / columns) * h
             tab.layout(x, y, x + w, y + h)
         }
-        if (changed || target.left != oldLeft || target.top != oldTop) placeIndicator(false)
+        val target = tabs[selectedIndex]
+        val targetX = target.left.toFloat()
+        val targetY = target.top.toFloat()
+        if (pendingAnimate && currentIndicatorW > 0) {
+            pendingAnimate = false
+            val modeForward = pendingModeForward
+            pendingModeForward = null
+            val startX = currentIndicatorX
+            val startW = currentIndicatorW
+            indicatorAnimator?.cancel()
+            indicatorAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 200
+                interpolator = DecelerateInterpolator(1.8f)
+                addUpdateListener { anim ->
+                    val t = anim.animatedFraction
+                    val interpX = startX + (targetX - startX) * t
+                    val interpW = (startW + (w - startW) * t).toInt().coerceAtLeast(1)
+                    applyIndicatorGeometry(interpX, targetY, interpW, h)
+                }
+                start()
+            }
+            if (modeForward != null) animateModeSwitch(modeForward)
+        } else {
+            pendingAnimate = false
+            pendingModeForward = null
+            indicatorAnimator?.cancel()
+            applyIndicatorGeometry(targetX, targetY, w, h)
+        }
     }
 }

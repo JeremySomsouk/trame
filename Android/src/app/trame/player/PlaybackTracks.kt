@@ -14,7 +14,7 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
     private var player: MediaPlayer? = null
     private var audioChoice = state?.getString("audioChoice")
     private var subtitleChoice = state?.getString("subtitleChoice")
-    val caption = context.label("", 16f).apply {
+    val caption = context.label("", captionSp()).apply {
         gravity = Gravity.CENTER
         setTextColor(android.graphics.Color.WHITE)
         setBackgroundColor(0xc0000000.toInt())
@@ -22,8 +22,19 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
         visibility = View.GONE
     }
 
+    private fun captionSp(): Float = when (context.getSharedPreferences("trame", Context.MODE_PRIVATE).getString("subtitleSize", "normal")) {
+        "small" -> 13f
+        "large" -> 21f
+        else -> 16f
+    }
+
+    fun refreshCaptionSize() {
+        caption.textSize = captionSp()
+    }
+
     fun attach(next: MediaPlayer?) {
         player = next
+        refreshCaptionSize()
         caption.visibility = View.GONE
         if (next == null) return
         next.setOnTimedTextListener { sender, cue ->
@@ -32,13 +43,41 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
                 caption.visibility = if (caption.text.isNullOrBlank()) View.GONE else View.VISIBLE
             }
         }
-        if (audioChoice == null && subtitleChoice == null) return
         runCatching {
             val tracks = next.trackInfo
-            tracks.forEachIndexed { i, info ->
-                if (key(i, info) == audioChoice || key(i, info) == subtitleChoice) next.selectTrack(i)
+            if (audioChoice != null || subtitleChoice != null) {
+                tracks.forEachIndexed { i, info ->
+                    if (key(i, info) == audioChoice || key(i, info) == subtitleChoice) next.selectTrack(i)
+                }
+                if (subtitleChoice == "off") disableSubtitles(next)
+            } else {
+                val prefs = context.getSharedPreferences("trame", Context.MODE_PRIVATE)
+                val prefAudio = prefs.getString("preferredAudioLanguage", "").orEmpty()
+                val prefSub = prefs.getString("preferredSubtitleLanguage", "").orEmpty()
+                if (prefAudio.isNotEmpty()) {
+                    val idx = tracks.indices.firstOrNull {
+                        tracks[it].trackType == TrackInfo.MEDIA_TRACK_TYPE_AUDIO &&
+                            tracks[it].language.equals(prefAudio, ignoreCase = true)
+                    }
+                    if (idx != null) {
+                        next.selectTrack(idx)
+                        audioChoice = key(idx, tracks[idx])
+                    }
+                }
+                if (prefSub == "off") {
+                    disableSubtitles(next)
+                    subtitleChoice = "off"
+                } else if (prefSub.isNotEmpty()) {
+                    val idx = tracks.indices.firstOrNull {
+                        isSubtitle(tracks[it].trackType) &&
+                            tracks[it].language.equals(prefSub, ignoreCase = true)
+                    }
+                    if (idx != null) {
+                        next.selectTrack(idx)
+                        subtitleChoice = key(idx, tracks[idx])
+                    }
+                }
             }
-            if (subtitleChoice == "off") disableSubtitles(next)
         }
     }
 
@@ -105,6 +144,20 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
                                 }
                             }
                         }
+                    }
+                }
+            }
+            val sizeSub = menu.menu.addSubMenu(tr("Taille des sous-titres"))
+            val prefs = context.getSharedPreferences("trame", Context.MODE_PRIVATE)
+            val currentSize = prefs.getString("subtitleSize", "normal")
+            for ((key, label) in listOf("small" to tr("Petite"), "normal" to tr("Normale"), "large" to tr("Grande"))) {
+                sizeSub.add(label).apply {
+                    isCheckable = true
+                    isChecked = currentSize == key
+                    setOnMenuItemClickListener {
+                        prefs.edit().putString("subtitleSize", key).apply()
+                        refreshCaptionSize()
+                        true
                     }
                 }
             }

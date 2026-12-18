@@ -13,20 +13,30 @@ internal data class Source(val uri: Uri, val name: String, val kind: String, val
 
 internal data class Title(
     val url: String, val name: String, val group: String, val source: String, val favorite: Boolean,
-    val episodes: Boolean, val xtream: Boolean, val category: Category, val poster: String?
+    val episodes: Boolean, val xtream: Boolean, val category: Category, val poster: String?,
+    val progress: Float = 0f
 ) {
     val subtitle: String get() = if (group.isBlank()) InterfaceLanguage.sourceName(source) else InterfaceLanguage.path(group) + " · " + InterfaceLanguage.sourceName(source)
     val favoriteAction: String get() = if (favorite) tr("Retirer {0} des favoris", name) else tr("Ajouter {0} aux favoris", name)
 
     companion object {
         const val columns = """min(f._id) AS _id, f.url, f.title, f.genre, s.name, coalesce(a.favorite,0),
-            max(f.episodes), max(s.kind='xtream'), f.category, max(f.poster)"""
+            max(f.episodes), max(s.kind='xtream'), f.category, max(f.poster),
+            coalesce(a.position_ms,0), coalesce(a.duration_ms,0)"""
 
-        fun read(c: Cursor) = Title(
-            c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getInt(5) != 0,
-            c.getInt(6) != 0, c.getInt(7) != 0,
-            Category.entries.find { it.code == c.getInt(8) } ?: Category.ALL, c.getString(9)
-        )
+        fun read(c: Cursor): Title {
+            val posMs = c.getLong(10)
+            val durMs = c.getLong(11)
+            val progress = if (durMs > 0 && posMs >= 10_000 && posMs < durMs * 0.92) {
+                (posMs.toFloat() / durMs).coerceIn(0f, 1f)
+            } else 0f
+            return Title(
+                c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getInt(5) != 0,
+                c.getInt(6) != 0, c.getInt(7) != 0,
+                Category.entries.find { it.code == c.getInt(8) } ?: Category.ALL, c.getString(9),
+                progress
+            )
+        }
     }
 }
 
@@ -37,7 +47,7 @@ internal data class HomeFeed(
 )
 
 internal class Library private constructor(private val app: Context) :
-    SQLiteOpenHelper(app, "library.db", null, 8) {
+    SQLiteOpenHelper(app, "library.db", null, 9) {
     companion object {
         val writes = Executors.newSingleThreadExecutor()
         private var instance: Library? = null
@@ -114,6 +124,20 @@ internal class Library private constructor(private val app: Context) :
             createIndexesAndSearch(db)
             rebuildSearchIndex(db)
         }
+        if (old < 9) {
+            db.execSQL("ALTER TABLE activity ADD COLUMN position_ms INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE activity ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0")
+            db.rawQuery("SELECT id, uri FROM source WHERE kind IN ('playlist','xtream')", null).use { rows ->
+                while (rows.moveToNext()) {
+                    val sid = rows.getLong(0)
+                    val rawUri = rows.getString(1)
+                    val protected = Vault.protectLocal(rawUri)
+                    if (protected != rawUri) {
+                        db.execSQL("UPDATE source SET uri=? WHERE id=?", arrayOf<Any>(protected, sid))
+                    }
+                }
+            }
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -123,7 +147,7 @@ internal class Library private constructor(private val app: Context) :
             url TEXT NOT NULL, title TEXT NOT NULL, genre TEXT NOT NULL, episodes INTEGER NOT NULL DEFAULT 0, category INTEGER NOT NULL DEFAULT 0, poster TEXT, UNIQUE(source,url))""")
         createFacets(db)
         db.execSQL("CREATE INDEX film_url ON film(url)")
-        db.execSQL("CREATE TABLE activity (url TEXT PRIMARY KEY, favorite INTEGER DEFAULT 0, played INTEGER DEFAULT 0)")
+        db.execSQL("CREATE TABLE activity (url TEXT PRIMARY KEY, favorite INTEGER DEFAULT 0, played INTEGER DEFAULT 0, position_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0)")
         createIndexesAndSearch(db)
         db.execSQL("INSERT INTO source(id,uri,name,kind) VALUES(1,'editions','Éditions Trame','edition')")
         for (edition in editions) {
@@ -186,11 +210,28 @@ internal class Library private constructor(private val app: Context) :
         return Catalog.withRows(app, source) { rows -> replace(source, rows) }
     }
 
+    private fun findSourceId(db: SQLiteDatabase, plainUri: String): Long? =
+        db.rawQuery("SELECT id, uri FROM source", null).use { rows ->
+            while (rows.moveToNext()) {
+                if (Vault.unprotectLocal(rows.getString(1)) == plainUri) return@use rows.getLong(0)
+            }
+            null
+        }
+
     private fun replace(source: Source, rows: MediaRows) = transaction { db ->
-        val origin = arrayOf(source.uri.toString())
-        db.execSQL("INSERT OR IGNORE INTO source(uri,name,kind) VALUES(?,?,?)",
-            arrayOf(source.uri.toString(), source.name, source.kind))
-        val id = db.rawQuery("SELECT id FROM source WHERE uri=?", origin).use { it.moveToFirst(); it.getLong(0) }
+        val plainUri = source.uri.toString()
+        val existingId = findSourceId(db, plainUri)
+        val id = existingId ?: run {
+            val storedUri = if (source.kind == "playlist" || source.kind == "xtream") {
+                Vault.protectLocal(plainUri)
+            } else plainUri
+            db.compileStatement("INSERT INTO source(uri,name,kind) VALUES(?,?,?)").use { stmt ->
+                stmt.bindString(1, storedUri)
+                stmt.bindString(2, source.name)
+                stmt.bindString(3, source.kind)
+                stmt.executeInsert()
+            }
+        }
         db.execSQL("DELETE FROM film WHERE source=?", arrayOf(id))
         val ftsInsert = if (hasFts(db)) {
             db.compileStatement("INSERT OR REPLACE INTO film_fts(rowid,title,taxonomy,facets) VALUES(?,?,?,?)")
@@ -243,15 +284,17 @@ internal class Library private constructor(private val app: Context) :
     fun pendingPosters(): List<Source> = readableDatabase.rawQuery(
         "SELECT uri,name,kind,id FROM source WHERE poster_pending=1 ORDER BY id DESC", null
     ).use { rows -> buildList {
-        while (rows.moveToNext()) add(Source(Uri.parse(rows.getString(0)), rows.getString(1), rows.getString(2), rows.getLong(3)))
+        while (rows.moveToNext()) {
+            add(Source(Uri.parse(Vault.unprotectLocal(rows.getString(0))), rows.getString(1), rows.getString(2), rows.getLong(3)))
+        }
     } }
 
     fun recoverPosters(source: Source) = Catalog.withRows(app, source) { rows ->
         transaction { db ->
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             // A refresh or removal can finish while the catalogue is downloading.
-            val args = arrayOf(source.id.toString(), source.uri.toString())
-            val pending = db.rawQuery("SELECT 1 FROM source WHERE id=? AND uri=? AND poster_pending=1", args)
+            val args = arrayOf(source.id.toString())
+            val pending = db.rawQuery("SELECT 1 FROM source WHERE id=? AND poster_pending=1", args)
                 .use { it.moveToFirst() }
             if (!pending) return@transaction
             db.compileStatement("UPDATE film SET poster=? WHERE source=? AND url=?").use { update ->
@@ -452,10 +495,20 @@ internal class Library private constructor(private val app: Context) :
 
     fun sources(): List<Source> = readableDatabase.rawQuery(
         "SELECT uri,name,kind,id FROM source WHERE kind<>'edition' ORDER BY id DESC", null
-    ).use { c -> buildList { while (c.moveToNext()) add(Source(Uri.parse(c.getString(0)), c.getString(1), c.getString(2), c.getLong(3))) } }
+    ).use { c -> buildList {
+        while (c.moveToNext()) {
+            add(Source(Uri.parse(Vault.unprotectLocal(c.getString(0))), c.getString(1), c.getString(2), c.getLong(3)))
+        }
+    } }
 
     fun remove(source: Source) = transaction { db ->
-        db.delete("source", "uri=? AND kind<>'edition'", arrayOf(source.uri.toString()))
+        if (source.id > 0) {
+            db.delete("source", "id=? AND kind<>'edition'", arrayOf(source.id.toString()))
+        } else {
+            findSourceId(db, source.uri.toString())?.let { sid ->
+                db.delete("source", "id=? AND kind<>'edition'", arrayOf(sid.toString()))
+            }
+        }
         db.execSQL("DELETE FROM activity WHERE NOT EXISTS (SELECT 1 FROM film WHERE film.url=activity.url)")
     }
 
@@ -466,7 +519,7 @@ internal class Library private constructor(private val app: Context) :
 
     fun clearHistory() = transaction { db ->
         db.execSQL("DELETE FROM activity WHERE played>0 AND favorite=0")
-        db.execSQL("UPDATE activity SET played=0 WHERE played>0")
+        db.execSQL("UPDATE activity SET played=0, position_ms=0, duration_ms=0 WHERE played>0 OR position_ms>0")
     }
 
     fun played(url: String) = transaction { db ->
@@ -474,5 +527,64 @@ internal class Library private constructor(private val app: Context) :
         db.execSQL("UPDATE activity SET played=? WHERE url=?", arrayOf<Any>(System.currentTimeMillis(), url))
         db.execSQL("""UPDATE activity SET played=0 WHERE played>0 AND url NOT IN
             (SELECT url FROM activity ORDER BY played DESC LIMIT 40)""")
+    }
+
+    fun savedPosition(url: String): Int = readableDatabase.rawQuery(
+        "SELECT position_ms, duration_ms FROM activity WHERE url=?", arrayOf(url)
+    ).use { c ->
+        if (!c.moveToFirst()) return@use 0
+        val pos = c.getLong(0)
+        val dur = c.getLong(1)
+        if (dur > 0 && pos >= 10_000 && pos < dur * 0.92) pos.toInt() else 0
+    }
+
+    fun saveProgress(url: String, positionMs: Int, durationMs: Int) {
+        if (durationMs <= 0) return
+        transaction { db ->
+            db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(url))
+            if (positionMs >= durationMs * 0.92) {
+                db.execSQL("UPDATE activity SET position_ms=0, duration_ms=0 WHERE url=?", arrayOf(url))
+            } else if (positionMs >= 10_000) {
+                db.execSQL("UPDATE activity SET position_ms=?, duration_ms=? WHERE url=?",
+                    arrayOf<Any>(positionMs.toLong(), durationMs.toLong(), url))
+            }
+        }
+    }
+
+    fun exportBackup(passphrase: String, preferences: BackupPreferences): ByteArray {
+        val db = readableDatabase
+        val sourceList = sources().filter { it.refreshable }.map {
+            BackupSource(it.uri.toString(), it.name, it.kind)
+        }
+        val favList = db.rawQuery("SELECT url FROM activity WHERE favorite=1", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        }
+        val recList = db.rawQuery("SELECT url FROM activity WHERE played>0 ORDER BY played DESC LIMIT 40", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        }
+        val progList = db.rawQuery("SELECT url, position_ms, duration_ms FROM activity WHERE position_ms>=10000 AND duration_ms>0", null).use { c ->
+            buildList { while (c.moveToNext()) add(BackupProgress(c.getString(0), c.getLong(1), c.getLong(2))) }
+        }
+        return Vault.encryptBackup(BackupPayload(sourceList, favList, recList, progList, preferences), passphrase)
+    }
+
+    fun restoreActivityFromBackup(payload: BackupPayload) = transaction { db ->
+        for (url in payload.favorites) {
+            db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(url))
+            db.execSQL("UPDATE activity SET favorite=1 WHERE url=?", arrayOf(url))
+        }
+        val now = System.currentTimeMillis()
+        payload.recent.forEachIndexed { index, url ->
+            db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(url))
+            db.execSQL("UPDATE activity SET played=max(played, ?) WHERE url=?",
+                arrayOf<Any>(now - index * 1000L, url))
+        }
+        for (p in payload.progress) {
+            if (p.durationMs > 0 && p.positionMs >= 10_000 && p.positionMs < p.durationMs * 0.92) {
+                db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(p.url))
+                db.execSQL("UPDATE activity SET position_ms=?, duration_ms=? WHERE url=?",
+                    arrayOf<Any>(p.positionMs, p.durationMs, p.url))
+            }
+        }
     }
 }

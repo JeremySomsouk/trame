@@ -3,13 +3,9 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Subtle translucent badge -->
     <path
-        android:fillColor="#24FFFFFF"
-        android:pathData="M9.5,6L15.5,12L9.5,18Z" />
-    <path
-        android:pathData="M9.5,6.5L15,12L9.5,17.5"
-        android:strokeWidth="2.1"
+        android:pathData="M9.5,6.5 L15,12 L9.5,17.5"
+        android:strokeWidth="2.0"
         android:strokeColor="#FFFFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />

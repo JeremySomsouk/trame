@@ -774,6 +774,34 @@ class PlayerActivity : Activity() {
 
     private fun hasNextEpisode(): Boolean = episodeIndex >= 0 && episodeIndex + 1 < episodeUrls.size
 
+    private fun playPreviousEpisode() {
+        val player: MediaController.MediaPlayerControl = compatibility ?: video
+        if (ready && player.currentPosition > 5_000) {
+            player.seekTo(0)
+            controls.show()
+            return
+        }
+        if (episodeIndex <= 0 || episodeIndex > episodeUrls.size) {
+            if (ready) player.seekTo(0)
+            return
+        }
+        saveCurrentProgress()
+        episodeIndex--
+        uri = Uri.parse(episodeUrls[episodeIndex])
+        playbackUri = uri
+        val prevTitle = episodeTitles.getOrNull(episodeIndex).orEmpty()
+        titleLabel.text = prevTitle
+        intent.putExtra("title", prevTitle)
+        nextEpisodeButton.visibility = if (hasNextEpisode()) View.VISIBLE else View.GONE
+        position = 0
+        playing = true
+        fallbackTried = false
+        vlcChoices = Bundle()
+        releasePlayer()
+        open()
+        updateMediaSessionMetadata()
+    }
+
     private fun playNextEpisode() {
         if (!hasNextEpisode()) return
         val player: MediaController.MediaPlayerControl = compatibility ?: video
@@ -829,10 +857,11 @@ class PlayerActivity : Activity() {
     private fun Button.styleActionPill() {
         textSize = 13f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        minHeight = dp(38)
-        minimumHeight = dp(38)
+        minHeight = dp(48)
+        minimumHeight = dp(48)
         pad(12, 0)
-        glassSurface(18, 0x30ffffff)
+        glassSurface(24, 0x30ffffff)
+        tvFocusRing(24, 1.05f)
     }
 
     private fun pillAction(iconRes: Int, label: String, onClick: () -> Unit): Button =
@@ -889,9 +918,17 @@ class PlayerActivity : Activity() {
         builder.show()
     }
 
+    @Suppress("DEPRECATION")
     private fun pickSubtitleFile() {
         val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-        startActivityForResult(picker, REQ_SUBTITLE)
+        try {
+            startActivityForResult(picker, REQ_SUBTITLE)
+        } catch (_: android.content.ActivityNotFoundException) {
+            AlertDialog.Builder(this)
+                .setMessage(tr("Aucun sélecteur de fichiers n’est disponible sur cet appareil. Utilisez une adresse ou le QR code."))
+                .setPositiveButton(tr("Fermer"), null)
+                .show()
+        }
     }
 
     @Deprecated("Document picker callback")
@@ -1041,11 +1078,53 @@ class PlayerActivity : Activity() {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_MEDIA_PLAY -> player.start()
                     KeyEvent.KEYCODE_MEDIA_PAUSE -> if (player.canPause()) player.pause()
+                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> controls.skipBy(10_000)
+                    KeyEvent.KEYCODE_MEDIA_REWIND -> controls.skipBy(-10_000)
+                    KeyEvent.KEYCODE_MEDIA_NEXT -> if (hasNextEpisode()) playNextEpisode()
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> playPreviousEpisode()
                     else -> if (!player.isPlaying) player.start() else if (player.canPause()) player.pause()
                 }
                 controls.show()
             }
             return true
+        }
+        if (ready && !locked && event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (!controls.isShowing()) {
+                        controls.show()
+                        controls.focusPlay()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (!controls.isShowing()) {
+                        controls.show()
+                        controls.focusPlay()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (!controls.hasFocus()) {
+                        controls.skipBy(-10_000)
+                        controls.show()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (!controls.hasFocus()) {
+                        controls.skipBy(10_000)
+                        controls.show()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_BACK -> {
+                    if (controls.isShowing() && isTv()) {
+                        controls.hide()
+                        return true
+                    }
+                }
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -1053,8 +1132,12 @@ class PlayerActivity : Activity() {
     private companion object {
         const val ACTION_PIP_TOGGLE = "app.trame.player.PIP_TOGGLE"
         const val REQ_SUBTITLE = 42
-        val mediaKeys = setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK)
+        val mediaKeys = setOf(
+            KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND,
+            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        )
     }
 
     private fun supportsPip(): Boolean =

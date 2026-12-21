@@ -10,11 +10,11 @@ Browse live channels, movies and episodes by provider category, save favorites, 
 
 On macOS, double-click the video or press `F` for immersive full screen with auto-hiding controls (`Esc` exits full screen), while VLC playback keeps the display awake automatically.
 
-On Android, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. Tap the video to show controls (including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next episode**), swipe vertically on the left or right half for brightness or volume, spread two fingers to zoom in, and double-tap either side to skip ten seconds.
+On Android and Android TV, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. Tap the video or use an Android TV remote (D-pad and media keys) to control playback, including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next / Previous episode**. On Android TV, scan a local Wi-Fi QR code from **Settings → Set up from phone** to enter Xtream or M3U credentials from your phone without typing on a remote.
 
 ## Install
 
-Download the Mac ZIP or Android APK from [GitHub Releases](https://github.com/JeremySomsouk/trame/releases/latest). On macOS 14 or later, unzip the download and move Trame to Applications. On Android 8 or later, open the APK to install it.
+Download the Mac ZIP or Android / Android TV APK from [GitHub Releases](https://github.com/JeremySomsouk/trame/releases/latest). On macOS 14 or later, unzip the download and move Trame to Applications. On Android 8 or later (phones, tablets, and Android TV boxes), open or sideload the APK to install it. Both apps check GitHub Releases for new versions and support one-click in-app updates from **Settings → Check for updates**.
 
 ## Architecture
 

@@ -64,14 +64,18 @@ internal class SeekController(
     init {
         orientation = VERTICAL
         visibility = View.GONE
+        clipChildren = false
+        clipToPadding = false
         background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(0x00101113, 0xcc101113.toInt(), 0xf0101113.toInt())
         )
         isClickable = true
-        setPadding(context.dp(14), context.dp(16), context.dp(14), context.dp(10))
+        setPadding(context.dp(14), context.dp(16), context.dp(14), context.dp(12))
         val transport = context.row().apply {
             gravity = Gravity.CENTER
+            clipChildren = false
+            clipToPadding = false
         }
         backMinute.contentDescription = tr("Reculer d’une minute")
         aheadMinute.contentDescription = tr("Avancer d’une minute")
@@ -80,13 +84,15 @@ internal class SeekController(
         for (pill in listOf(backMinute, aheadMinute, speedButton)) {
             pill.textSize = 13f
             pill.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            pill.minHeight = context.dp(38)
-            pill.minimumHeight = context.dp(38)
+            pill.minHeight = context.dp(48)
+            pill.minimumHeight = context.dp(48)
             pill.pad(if (pill === speedButton) 12 else 10, 0)
-            pill.glassSurface(19, 0x2effffff)
+            pill.glassSurface(24, 0x2effffff)
         }
         val island = context.row().apply {
             gravity = Gravity.CENTER
+            clipChildren = false
+            clipToPadding = false
             pad(8, 5)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -116,13 +122,19 @@ internal class SeekController(
         bar.progressTintList = ColorStateList.valueOf(coral)
         bar.thumbTintList = ColorStateList.valueOf(coral)
 
+        utilityScrollRow.clipChildren = false
+        utilityScrollRow.clipToPadding = false
         utilityScrollRow.addView(speedButton, LayoutParams(-2, context.dp(38)).apply { marginEnd = context.dp(8) })
         val utilityBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
         }
         val scroller = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
             addView(utilityScrollRow)
         }
         utilityBar.addView(scroller, LayoutParams(0, -2, 1f))
@@ -130,6 +142,8 @@ internal class SeekController(
         addView(utilityBar, LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
         bar.contentDescription = tr("Position de lecture")
         bar.max = 10000
+        bar.keyProgressIncrement = 100
+        bar.tvFocusRing(10, 1.0f)
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(view: SeekBar) {
                 dragging = true
@@ -148,6 +162,16 @@ internal class SeekController(
                 scheduleHide()
             }
         })
+    }
+
+    fun isShowing(): Boolean = visibility == View.VISIBLE
+
+    fun focusPlay() {
+        play.post { play.requestFocus() }
+    }
+
+    fun skipBy(deltaMs: Int) {
+        skip(deltaMs)
     }
 
     fun setBottomActions(actions: List<View>, trailing: View) {

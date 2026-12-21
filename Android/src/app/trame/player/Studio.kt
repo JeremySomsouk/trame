@@ -1,11 +1,17 @@
 package app.trame.player
 
+import android.animation.ValueAnimator
+import android.app.UiModeManager
 import android.content.Context
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.Build
+import android.text.InputType
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -14,16 +20,25 @@ import android.view.animation.OvershootInterpolator
 import android.widget.*
 import kotlin.math.roundToInt
 
-internal enum class Page(private val key: String, private val compactKey: String, val icon: Int) {
-    HOME("À l’affiche", "Affiche", R.drawable.ic_feature), LIBRARY("Bibliothèque", "Titres", R.drawable.ic_library),
-    FAVORITES("Favoris", "Favoris", R.drawable.ic_heart), RECENT("Historique", "Récents", R.drawable.ic_history);
+internal enum class Page(
+    private val key: String,
+    private val compactKey: String,
+    val icon: Int,
+    val activeIcon: Int
+) {
+    HOME("À l’affiche", "Affiche", R.drawable.ic_home, R.drawable.ic_home_on),
+    LIBRARY("Bibliothèque", "Titres", R.drawable.ic_library, R.drawable.ic_library_on),
+    FAVORITES("Favoris", "Favoris", R.drawable.ic_heart, R.drawable.ic_heart_on),
+    RECENT("Historique", "Récents", R.drawable.ic_history, R.drawable.ic_history_on);
     val label get() = tr(key)
     val compactLabel get() = tr(compactKey)
 }
 
-internal enum class Category(val code: Int, private val key: String, val icon: Int) {
-    ALL(0, "Tous", R.drawable.ic_play), LIVE(1, "Direct", R.drawable.ic_live),
-    MOVIES(2, "Films", R.drawable.ic_feature), SERIES(3, "Séries", R.drawable.ic_series);
+internal enum class Category(val code: Int, private val key: String, val icon: Int, val activeIcon: Int) {
+    ALL(0, "Tous", R.drawable.ic_library, R.drawable.ic_library_on),
+    LIVE(1, "Direct", R.drawable.ic_live, R.drawable.ic_live_on),
+    MOVIES(2, "Films", R.drawable.ic_feature, R.drawable.ic_feature_on),
+    SERIES(3, "Séries", R.drawable.ic_series, R.drawable.ic_series_on);
     val label get() = tr(key)
 }
 
@@ -37,25 +52,43 @@ internal val editions = listOf(
     Edition("orbite", "Orbite solaire", R.drawable.orbite)
 )
 
+internal object Spacing {
+    const val XS = 6
+    const val SM = 8
+    const val MD = 12
+    const val LG = 16
+    const val XL = 20
+}
+
 internal val ink = Color.rgb(16, 17, 19)
 internal val panel = Color.rgb(26, 27, 31)
 internal val coral = Color.rgb(255, 150, 122)
 internal val muted = Color.rgb(184, 183, 190)
 internal val paper = Color.rgb(246, 243, 240)
+
 internal fun Context.dp(n: Int) = (resources.displayMetrics.density * n).roundToInt()
+
+internal fun Context.isTv(): Boolean {
+    val uiMode = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    return uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+}
+
 internal fun Context.shape(color: Int, radius: Int = 0) = GradientDrawable().apply {
     setColor(color)
     cornerRadius = dp(radius).toFloat()
 }
+
 internal fun View.surface(color: Int, radius: Int = 0) {
     background = RippleDrawable(ColorStateList.valueOf(0x30ffffff), context.shape(color, radius), null)
 }
+
 internal fun View.pillSurface(fill: Int, stroke: Int = 0x26ffffff, radius: Int = 20) {
     val bg = context.shape(fill, radius).apply {
         setStroke(context.dp(1).coerceAtLeast(1), stroke)
     }
     background = RippleDrawable(ColorStateList.valueOf(0x38ffffff), bg, null)
 }
+
 internal fun View.glassSurface(radius: Int = 20, stroke: Int = 0x32ffffff) {
     val bg = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
@@ -66,6 +99,7 @@ internal fun View.glassSurface(radius: Int = 20, stroke: Int = 0x32ffffff) {
     }
     background = RippleDrawable(ColorStateList.valueOf(0x44ffffff), bg, null)
 }
+
 internal fun View.coralGlowSurface(radius: Int = 28) {
     val bg = GradientDrawable(
         GradientDrawable.Orientation.TL_BR,
@@ -77,8 +111,42 @@ internal fun View.coralGlowSurface(radius: Int = 28) {
     background = RippleDrawable(ColorStateList.valueOf(0x48ffffff), bg, null)
     elevation = context.dp(6).toFloat()
 }
+
+internal fun View.markHeading() {
+    if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+}
+
+internal fun View.tvFocusRing(radius: Int = 14, scale: Float = 1.04f) {
+    isFocusable = true
+    val ring = GradientDrawable().apply {
+        setColor(0x1aff967a)
+        cornerRadius = context.dp(radius).toFloat()
+        setStroke(context.dp(2).coerceAtLeast(2), coral)
+    }
+    val states = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), ring)
+        addState(intArrayOf(), GradientDrawable().apply { setColor(Color.TRANSPARENT) })
+    }
+    foreground = states
+    val baseElevation = elevation
+    val previousListener = onFocusChangeListener
+    onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+        previousListener?.onFocusChange(v, hasFocus)
+        if (scale != 1f && ValueAnimator.areAnimatorsEnabled()) {
+            v.animate().cancel()
+            v.animate()
+                .scaleX(if (hasFocus) scale else 1f)
+                .scaleY(if (hasFocus) scale else 1f)
+                .setDuration(120)
+                .start()
+        }
+        v.elevation = if (hasFocus) maxOf(baseElevation, context.dp(6).toFloat()) else baseElevation
+    }
+}
+
 internal fun View.tactilePress() {
     setOnTouchListener { v, event ->
+        if (!ValueAnimator.areAnimatorsEnabled()) return@setOnTouchListener false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 v.animate().cancel()
@@ -93,6 +161,7 @@ internal fun View.tactilePress() {
         false
     }
 }
+
 internal fun Context.label(value: String, size: Float, color: Int = paper, bold: Boolean = false) =
     TextView(this).apply {
         text = value
@@ -106,6 +175,37 @@ internal fun Context.row() = LinearLayout(this).apply { gravity = Gravity.CENTER
 internal fun weight() = LinearLayout.LayoutParams(0, -2, 1f)
 internal fun View.pad(x: Int, y: Int) = setPadding(context.dp(x), context.dp(y), context.dp(x), context.dp(y))
 
+internal fun Context.inputField(placeholder: String, type: Int = InputType.TYPE_TEXT_VARIATION_NORMAL) =
+    EditText(this).apply {
+        hint = placeholder
+        isSingleLine = true
+        inputType = InputType.TYPE_CLASS_TEXT or type
+        textSize = 15f
+        setTextColor(paper)
+        setHintTextColor(muted)
+        minHeight = dp(48)
+        pad(14, 12)
+        val normal = shape(panel, 12).apply { setStroke(dp(1).coerceAtLeast(1), 0x34ffffff) }
+        val focused = shape(panel, 12).apply { setStroke(dp(2).coerceAtLeast(2), coral) }
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(), normal)
+        }
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+    }
+
+internal fun Context.styledSpinner() = Spinner(this).apply {
+    minimumHeight = dp(48)
+    pad(12, 8)
+    val normal = shape(panel, 12).apply { setStroke(dp(1).coerceAtLeast(1), 0x34ffffff) }
+    val focused = shape(panel, 12).apply { setStroke(dp(2).coerceAtLeast(2), coral) }
+    background = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), focused)
+        addState(intArrayOf(), normal)
+    }
+    isFocusable = true
+}
+
 internal fun Context.iconButton(icon: Int, description: String, action: () -> Unit) =
     ImageButton(this).apply {
         setImageResource(icon)
@@ -116,6 +216,7 @@ internal fun Context.iconButton(icon: Int, description: String, action: () -> Un
         minimumWidth = dp(48)
         minimumHeight = dp(48)
         glassSurface(24, 0x2cffffff)
+        tvFocusRing(24, 1.08f)
         tactilePress()
         setOnClickListener {
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -132,11 +233,12 @@ internal fun Context.action(label: String, action: () -> Unit) =
         letterSpacing = 0f
         minWidth = 0
         minimumWidth = 0
-        minHeight = dp(44)
-        minimumHeight = dp(44)
-        pad(12, 0)
+        minHeight = dp(48)
+        minimumHeight = dp(48)
+        pad(14, 0)
         setTextColor(paper)
         glassSurface(14, 0x2cffffff)
+        tvFocusRing(14, 1.03f)
         tactilePress()
         setOnClickListener {
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

@@ -2,13 +2,19 @@ package app.trame.player
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.database.Cursor
+import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,9 +26,13 @@ import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.view.inputmethod.InputMethodManager
@@ -45,6 +55,11 @@ class MainActivity : Activity() {
     private lateinit var search: EditText
     private lateinit var resultCount: TextView
     private lateinit var loadingSignal: LoadingSignal
+    private lateinit var contentLoader: LoadingSignal
+    private val showLoader = Runnable {
+        if (available) contentLoader.visibility = View.VISIBLE
+    }
+    private var setupServer: RemoteSetupServer? = null
     private lateinit var settingsButton: ImageButton
     private lateinit var clearSearch: Button
     private lateinit var quickFilterScroll: HorizontalScrollView
@@ -89,13 +104,52 @@ class MainActivity : Activity() {
             isFocusableInTouchMode = true
             setBackgroundColor(ink)
         }
-        val header = row().apply { pad(16, 4) }
-        header.addView(ImageView(this).apply { setImageResource(R.drawable.trame) }, dp(32), dp(32))
-        header.addView(label("Trame", 25f, bold = true).apply {
-            letterSpacing = -0.055f
-            setPadding(dp(8), 0, 0, 0)
+        val header = row().apply { setPadding(dp(16), dp(10), dp(16), dp(6)) }
+        val brandMark = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(panel)
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), 0x26FFFFFF)
+            }
+            clipToOutline = true
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.trame)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams(-1, -1))
+        }
+        header.addView(brandMark, dp(34), dp(34))
+        header.addView(label("Trame", 22f, paper, bold = true).apply {
+            letterSpacing = -0.04f
+            setPadding(dp(10), 0, 0, 0)
         }, weight())
-        settingsButton = iconButton(R.drawable.ic_settings, tr("Paramètres")) { settingsMenu() }
+        settingsButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_settings)
+            contentDescription = tr("Paramètres")
+            tooltipText = tr("Paramètres")
+            imageTintList = ColorStateList.valueOf(0xE6F6F3F0.toInt())
+            scaleType = ImageView.ScaleType.CENTER
+            background = InsetDrawable(
+                RippleDrawable(
+                    ColorStateList.valueOf(0x30FFFFFF),
+                    GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(0xF020222A.toInt(), 0xF514151A.toInt())
+                    ).apply {
+                        cornerRadius = dp(21).toFloat()
+                        setStroke(dp(1).coerceAtLeast(1), 0x28FFFFFF)
+                    },
+                    null
+                ),
+                dp(3)
+            )
+            tvFocusRing(24, 1.08f)
+            tactilePress()
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                settingsMenu()
+            }
+        }
         header.addView(settingsButton, dp(48), dp(48))
         root.addView(header)
         loadingSignal = LoadingSignal(this, tr("Import en cours…")).apply {
@@ -105,7 +159,14 @@ class MainActivity : Activity() {
         root.addView(loadingSignal)
         val body = FrameLayout(this)
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
-        home = FeaturePage(this, ::open, { item -> mutate { db.toggle(item.url) } }, ::bindPoster, posters::cancel) { path ->
+        home = FeaturePage(
+            this,
+            ::open,
+            { item -> mutate { db.toggle(item.url) } },
+            ::bindPoster,
+            posters::cancel,
+            onAddSource = { if (isTv()) showPhoneSetup() else settingsMenu() }
+        ) { path ->
             sourceId = null
             category = Category.ALL
             group = path
@@ -114,6 +175,7 @@ class MainActivity : Activity() {
         body.addView(home)
         list = ListView(this).apply {
             divider = null
+            selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
             itemsCanFocus = true
             isVerticalScrollBarEnabled = false
         }
@@ -122,6 +184,13 @@ class MainActivity : Activity() {
         list.adapter = films
         list.setRecyclerListener { view -> (view as? FilmRow)?.let { posters.cancel(it.poster) } }
         body.addView(list)
+        contentLoader = LoadingSignal(this, tr("Chargement…")).apply {
+            pillSurface(panel, 0x34ffffff, 18)
+            pad(Spacing.XL, Spacing.MD)
+            elevation = dp(8).toFloat()
+            visibility = View.GONE
+        }
+        body.addView(contentLoader, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
         navigation = NavigationBar(
             this,
@@ -136,7 +205,7 @@ class MainActivity : Activity() {
             onExitCategory = { navigate(Page.HOME) }
         )
         val nav = row().apply {
-            setPadding(dp(10), dp(6), dp(10), dp(10))
+            setPadding(dp(16), dp(6), dp(16), dp(14))
             clipToPadding = false
             clipChildren = false
         }
@@ -149,6 +218,106 @@ class MainActivity : Activity() {
         body.addView(nav, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         home.clipToPadding = false
         list.clipToPadding = false
+        val collapseThreshold = dp(28)
+        val expandThreshold = dp(20)
+        var homeScrollAccum = 0
+        home.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+            if (page != Page.HOME) return@setOnScrollChangeListener
+            if (scrollY <= dp(8)) {
+                homeScrollAccum = 0
+                navigation.setCollapsed(false)
+                return@setOnScrollChangeListener
+            }
+            val dy = scrollY - oldScrollY
+            if (dy == 0) return@setOnScrollChangeListener
+            if ((dy > 0 && homeScrollAccum < 0) || (dy < 0 && homeScrollAccum > 0)) {
+                homeScrollAccum = 0
+            }
+            homeScrollAccum += dy
+            if (homeScrollAccum > collapseThreshold && scrollY > dp(32)) {
+                homeScrollAccum = 0
+                navigation.setCollapsed(true)
+            } else if (homeScrollAccum < -expandThreshold) {
+                homeScrollAccum = 0
+                navigation.setCollapsed(false)
+            }
+        }
+        var listScrollState = AbsListView.OnScrollListener.SCROLL_STATE_IDLE
+        var listScrollAccum = 0
+        var lastFirstItem = 0
+        var lastFirstTop = 0
+        var lastFirstHeight = 0
+        var listTracking = false
+        list.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView, scrollState: Int) {
+                val wasIdle = listScrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE
+                listScrollState = scrollState
+                if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                    listScrollAccum = 0
+                    listTracking = false
+                } else if (wasIdle) {
+                    val child = view.getChildAt(0)
+                    lastFirstItem = view.firstVisiblePosition
+                    lastFirstTop = child?.top ?: 0
+                    lastFirstHeight = child?.height ?: 0
+                    listScrollAccum = 0
+                    listTracking = child != null
+                }
+            }
+            override fun onScroll(
+                view: AbsListView,
+                firstVisibleItem: Int,
+                visibleItemCount: Int,
+                totalItemCount: Int
+            ) {
+                if (page == Page.HOME || visibleItemCount == 0) return
+                val child = view.getChildAt(0) ?: return
+                val top = child.top
+                val height = child.height
+                if (firstVisibleItem == 0 && top >= view.paddingTop - dp(8)) {
+                    listScrollAccum = 0
+                    lastFirstItem = 0
+                    lastFirstTop = top
+                    lastFirstHeight = height
+                    listTracking = true
+                    navigation.setCollapsed(false)
+                    return
+                }
+                if (listScrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                    listTracking = false
+                    return
+                }
+                if (!listTracking) {
+                    lastFirstItem = firstVisibleItem
+                    lastFirstTop = top
+                    lastFirstHeight = height
+                    listTracking = true
+                    return
+                }
+                val dy = when {
+                    firstVisibleItem == lastFirstItem -> lastFirstTop - top
+                    firstVisibleItem == lastFirstItem + 1 -> (lastFirstHeight + lastFirstTop) - top
+                    firstVisibleItem == lastFirstItem - 1 -> lastFirstTop - (height + top)
+                    firstVisibleItem > lastFirstItem -> collapseThreshold + 1
+                    else -> -(expandThreshold + 1)
+                }
+                lastFirstItem = firstVisibleItem
+                lastFirstTop = top
+                lastFirstHeight = height
+                if (dy == 0) return
+                if ((dy > 0 && listScrollAccum < 0) || (dy < 0 && listScrollAccum > 0)) {
+                    listScrollAccum = 0
+                }
+                listScrollAccum += dy
+                if (listScrollAccum > collapseThreshold && view.canScrollVertically(-1)) {
+                    listScrollAccum = 0
+                    navigation.setCollapsed(true)
+                } else if (listScrollAccum < -expandThreshold) {
+                    listScrollAccum = 0
+                    navigation.setCollapsed(false)
+                }
+            }
+        })
         fun updateScrollInsets() {
             val bottom = if (nav.visibility == View.VISIBLE) nav.height else 0
             if (home.paddingBottom != bottom) home.setPadding(0, 0, 0, bottom)
@@ -165,12 +334,16 @@ class MainActivity : Activity() {
             if (typing != editing || landscape != wide) {
                 if (landscape != wide) {
                     (settingsButton.parent as? ViewGroup)?.removeView(settingsButton)
-                    (if (wide) nav else header).addView(settingsButton, dp(48), dp(48))
+                    val lp = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                        if (wide) marginStart = dp(Spacing.SM)
+                    }
+                    (if (wide) nav else header).addView(settingsButton, lp)
                 }
                 typing = editing
                 landscape = wide
                 header.visibility = if (editing || wide) View.GONE else View.VISIBLE
                 nav.visibility = if (editing) View.GONE else View.VISIBLE
+                if (!editing) navigation.setCollapsed(false, animate = false)
                 updateScrollInsets()
                 showPage()
             }
@@ -188,6 +361,24 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {}
         })
         if (loadPosters) recoverPosterMetadata()
+        AppUpdater.checkForUpdates(this, manual = false)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MENU -> {
+                    settingsMenu()
+                    return true
+                }
+                KeyEvent.KEYCODE_SEARCH -> {
+                    if (page == Page.HOME) navigate(Page.LIBRARY)
+                    search.requestFocus()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun recoverPosterMetadata() {
@@ -206,15 +397,21 @@ class MainActivity : Activity() {
     }
 
     private fun browserHeader(term: String): View {
-        val header = column().apply { pad(16, 8) }
-        heading = label("", 27f, bold = true)
+        val header = column().apply {
+            pad(Spacing.LG, Spacing.MD)
+            clipChildren = false
+            clipToPadding = false
+        }
+        heading = label("", 27f, bold = true).apply { markHeading() }
         clearHistory = action(tr("Effacer tout l’historique")) { mutate { db.clearHistory() } }.apply { setTextColor(coral) }
         val titleRow = row().apply {
             addView(heading, weight())
-            addView(clearHistory, LinearLayout.LayoutParams(-2, -2))
+            addView(clearHistory, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(Spacing.SM) })
         }
         header.addView(titleRow)
-        selector = row().apply { setPadding(0, dp(8), 0, 0) }
+        selector = row().apply {
+            clipChildren = false
+        }
         playlist = action(tr("Toutes les sources")) { chooseSource() }.apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             isSingleLine = true
@@ -226,10 +423,18 @@ class MainActivity : Activity() {
             val target = selected
             if (target != null) syncSource(target) else syncAllSources()
         }
-        selector.addView(sync, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
-        header.addView(selector)
-        val searchBar = row().apply { pillSurface(0xff1e2026.toInt(), 0x26ffffff, 16) }
-        val glass = ImageView(this).apply { setImageResource(R.drawable.ic_search); setColorFilter(muted); pad(8, 0) }
+        selector.addView(sync, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(Spacing.SM) })
+        header.addView(selector, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(Spacing.MD) })
+        val searchBar = row().apply {
+            pillSurface(0xff1e2026.toInt(), 0x26ffffff, 16)
+            tvFocusRing(16, 1.0f)
+        }
+        val glass = ImageView(this).apply {
+            setImageResource(R.drawable.ic_search)
+            setColorFilter(muted)
+            pad(8, 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         searchBar.addView(glass, dp(36), dp(48))
         search = EditText(this).apply {
             hint = tr("Rechercher un titre, genre, acteur, 4K…")
@@ -240,7 +445,7 @@ class MainActivity : Activity() {
             setTextColor(paper)
             setHintTextColor(muted)
             background = null
-            pad(2, 0)
+            pad(4, 0)
             minHeight = dp(48)
             setText(term)
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
@@ -257,14 +462,17 @@ class MainActivity : Activity() {
             visibility = if (term.isEmpty()) View.GONE else View.VISIBLE
         }
         searchBar.addView(clearSearch, LinearLayout.LayoutParams(-2, dp(48)))
-        header.addView(searchBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        quickFilterRow = row()
+        header.addView(searchBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(Spacing.MD) })
+        quickFilterRow = row().apply { clipChildren = false }
         quickFilterScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, dp(2), 0, dp(2))
             visibility = View.GONE
             addView(quickFilterRow)
         }
-        header.addView(quickFilterScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        header.addView(quickFilterScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(Spacing.MD) })
         categoryRow = row()
         categories = Category.entries.map { item ->
             action(item.label) {
@@ -274,17 +482,17 @@ class MainActivity : Activity() {
                     showPage()
                     refresh()
                 }
-            }.apply { pad(2, 0); categoryRow.addView(this, weight()) }
+            }.apply { pad(4, 0); categoryRow.addView(this, weight()) }
         }
-        header.addView(categoryRow, header.indexOfChild(searchBar), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        header.addView(categoryRow, header.indexOfChild(searchBar), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(Spacing.MD) })
         groupButton = action(tr("Catégories")) { chooseGroup() }.apply {
             setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_filter, 0, R.drawable.ic_chevron, 0)
-            compoundDrawablePadding = dp(8)
+            compoundDrawablePadding = dp(Spacing.SM)
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
         }
-        header.addView(groupButton, -1, -2)
+        header.addView(groupButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(Spacing.MD) })
         val info = row()
         resultCount = label("", 13f, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         info.addView(resultCount)
@@ -294,8 +502,9 @@ class MainActivity : Activity() {
             textSize = 13f
             contentDescription = tr("Charger les affiches")
             minHeight = dp(48)
-            switchPadding = dp(6)
+            switchPadding = dp(Spacing.SM)
             isChecked = loadPosters
+            tvFocusRing(10, 1.02f)
             setOnCheckedChangeListener { _, enabled ->
                 loadPosters = enabled
                 preferences.edit().putBoolean("loadPosters", enabled).apply()
@@ -307,7 +516,7 @@ class MainActivity : Activity() {
             }
         }
         info.addView(posterSwitch)
-        header.addView(info)
+        header.addView(info, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(Spacing.SM) })
         return header
     }
 
@@ -367,7 +576,7 @@ class MainActivity : Activity() {
                 list.alpha = 1f
             }
         }
-        heading.text = page.label
+        heading.text = if (page == Page.LIBRARY && category != Category.ALL) category.label else page.label
         heading.visibility = if (typing || landscape) View.GONE else View.VISIBLE
         val library = page == Page.LIBRARY
         selector.visibility = if (library && !typing && sources.isNotEmpty()) View.VISIBLE else View.GONE
@@ -413,10 +622,17 @@ class MainActivity : Activity() {
     private fun chooseGroup() {
         val id = sourceId
         val type = category
+        val loading = AlertDialog.Builder(this)
+            .setTitle(tr("Catégories"))
+            .setView(LoadingSignal(this, tr("Chargement des catégories…")).apply { pad(Spacing.XL, Spacing.LG) })
+            .setNegativeButton(tr("Fermer"), null)
+            .show()
         reads.execute {
             val index = runCatching { CategoryIndex(db.groups(id, type)) }.getOrNull()
             runOnUiThread {
-                if (!available || page != Page.LIBRARY || id != sourceId || type != category) return@runOnUiThread
+                if (!available || !loading.isShowing) return@runOnUiThread
+                loading.dismiss()
+                if (page != Page.LIBRARY || id != sourceId || type != category) return@runOnUiThread
                 if (index == null) showError(tr("Impossible de lire les catégories."))
                 else showCategoryPicker(index, group, ::selectGroup)
             }
@@ -451,6 +667,9 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         generation++
         handler.removeCallbacks(delayed)
+        handler.removeCallbacks(showLoader)
+        setupServer?.stop()
+        setupServer = null
         posters.close()
         posterRecovery.shutdownNow()
         reads.shutdown()
@@ -479,11 +698,17 @@ class MainActivity : Activity() {
         val type = if (library) category else Category.ALL
         val id = if (library) sourceId else null
         val genre = if (library) group else ""
+        handler.removeCallbacks(showLoader)
+        handler.postDelayed(showLoader, 120)
         reads.execute {
             if (section == Page.HOME) {
                 val feed = runCatching { db.home() }.getOrNull()
                 runOnUiThread {
-                    if (available && token == generation) home.render(feed)
+                    if (available && token == generation) {
+                        handler.removeCallbacks(showLoader)
+                        contentLoader.visibility = View.GONE
+                        home.render(feed)
+                    }
                 }
                 return@execute
             }
@@ -500,6 +725,8 @@ class MainActivity : Activity() {
             } else emptyList()
             runOnUiThread {
                 if (!available || token != generation) { cursor?.close(); return@runOnUiThread }
+                handler.removeCallbacks(showLoader)
+                contentLoader.visibility = View.GONE
                 renderQuickFilters(if (library && !typing) chips else emptyList())
                 val count = cursor?.count ?: 0
                 resultCount.text = when {
@@ -526,14 +753,20 @@ class MainActivity : Activity() {
         val progressTrack = FrameLayout(context)
         val progressFill = View(context)
         val title = context.label("", 16f, bold = true)
+        val typeBadge = context.label("", 10.5f, coral, bold = true).apply {
+            isSingleLine = true
+            setPadding(dp(6), dp(1), dp(6), dp(1))
+            visibility = View.GONE
+        }
         val subtitle = context.label("", 13f, muted)
         val heart = iconButton(R.drawable.ic_heart, tr("Favori")) {}
         init {
             gravity = Gravity.CENTER_VERTICAL
-            pad(16, 6)
+            pad(Spacing.LG, Spacing.SM)
             minimumHeight = dp(68)
             isFocusable = true
-            surface(ink)
+            surface(ink, 10)
+            tvFocusRing(10, 1.01f)
             posterBox.background = shape(panel, 4)
             posterBox.clipToOutline = true
             posterBox.addView(poster, FrameLayout.LayoutParams(-1, -1))
@@ -544,11 +777,17 @@ class MainActivity : Activity() {
             posterBox.addView(progressTrack, FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM))
             addView(posterBox, dp(64), dp(40))
             val words = context.column().apply { pad(10, 0) }
-            for (label in listOf(title, subtitle)) {
-                label.isSingleLine = true
-                label.ellipsize = TextUtils.TruncateAt.END
-                words.addView(label)
+            title.isSingleLine = true
+            title.ellipsize = TextUtils.TruncateAt.END
+            words.addView(title)
+            val metaRow = context.row().apply {
+                setPadding(0, dp(2), 0, 0)
+                addView(typeBadge, LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+                subtitle.isSingleLine = true
+                subtitle.ellipsize = TextUtils.TruncateAt.END
+                addView(subtitle, weight())
             }
+            words.addView(metaRow, LayoutParams(-1, -2))
             addView(words, weight())
             heart.surface(ink, 5)
             addView(heart, dp(48), dp(48))
@@ -561,6 +800,21 @@ class MainActivity : Activity() {
             val item = Title.read(c)
             title.text = item.name
             subtitle.text = item.subtitle
+            val showBadge = page != Page.LIBRARY || category == Category.ALL
+            val badgeSpec = if (!showBadge) null else when {
+                item.episodes || item.category == Category.SERIES -> Triple(tr("Série"), 0x247AA2FF, 0xFF9BB8FF.toInt())
+                item.category == Category.LIVE -> Triple(tr("Direct"), 0x24FF6B6B, 0xFFFF8C8C.toInt())
+                item.category == Category.MOVIES -> Triple(tr("Film"), 0x22FF967A, 0xFFFFB199.toInt())
+                else -> null
+            }
+            if (badgeSpec != null) {
+                typeBadge.text = badgeSpec.first
+                typeBadge.setTextColor(badgeSpec.third)
+                typeBadge.background = shape(badgeSpec.second, 6)
+                typeBadge.visibility = View.VISIBLE
+            } else {
+                typeBadge.visibility = View.GONE
+            }
             bindPoster(poster, item, 384)
             if (item.progress > 0f) {
                 progressTrack.visibility = View.VISIBLE
@@ -598,16 +852,16 @@ class MainActivity : Activity() {
             val pill = action(text) {
                 selectGroup(if (chip.active) (chip.clearsTo ?: "") else chip.path)
             }.apply {
-                minHeight = dp(36)
-                minimumHeight = dp(36)
-                pad(12, 0)
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+                pad(14, 0)
                 textSize = 13f
                 setTextColor(if (chip.active) coral else paper)
                 if (chip.active) setTypeface(null, Typeface.BOLD)
-                surface(if (chip.active) 0xff372825.toInt() else panel, 18)
+                surface(if (chip.active) 0xff372825.toInt() else panel, 24)
                 if (isLeafActive) contentDescription = tr("Effacer le filtre") + " " + tr(chip.rawLabel)
             }
-            quickFilterRow.addView(pill, LinearLayout.LayoutParams(-2, dp(36)).apply {
+            quickFilterRow.addView(pill, LinearLayout.LayoutParams(-2, dp(48)).apply {
                 if (index < chips.lastIndex) marginEnd = dp(8)
             })
         }
@@ -804,138 +1058,474 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setMessage(message).setPositiveButton(tr("Fermer"), null).show()
     }
 
-    private fun settingsMenu() {
-        val body = column().apply { pad(16, 8) }
-        lateinit var dialog: AlertDialog
+    @Suppress("DEPRECATION")
+    private fun safeStartPicker(intent: Intent, requestCode: Int) {
+        try {
+            startActivityForResult(intent, requestCode)
+        } catch (_: android.content.ActivityNotFoundException) {
+            showError(tr("Aucun sélecteur de fichiers n’est disponible sur cet appareil. Utilisez une adresse ou le QR code."))
+        }
+    }
 
-        fun sectionTitle(text: String) {
-            body.addView(label(text, 12f, coral, bold = true).apply {
-                setPadding(dp(4), dp(12), dp(4), dp(6))
-            })
+    private fun showOptionSheet(
+        title: String,
+        options: List<String>,
+        selectedIndex: Int = -1,
+        onSelect: (Int) -> Unit
+    ) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val card = column().apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF22242C.toInt(), 0xFF15161B.toInt())
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), 0x28FFFFFF)
+            }
+            elevation = dp(16).toFloat()
+            pad(18, 18)
         }
 
-        fun cardItem(title: String, subtitle: String? = null, onClick: () -> Unit) {
-            val item = column().apply {
-                background = shape(panel, 10)
-                pad(14, 12)
+        val headerRow = row().apply {
+            setPadding(dp(4), 0, 0, dp(12))
+            addView(label(title, 17f, paper, bold = true).apply {
+                letterSpacing = -0.02f
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                markHeading()
+            }, weight())
+            addView(ImageButton(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_close)
+                contentDescription = tr("Fermer")
+                tooltipText = tr("Fermer")
+                imageTintList = ColorStateList.valueOf(0xCCF6F3F0.toInt())
+                scaleType = ImageView.ScaleType.CENTER
+                background = InsetDrawable(
+                    RippleDrawable(
+                        ColorStateList.valueOf(0x38FFFFFF),
+                        shape(0x14FFFFFF, 18).apply { setStroke(dp(1).coerceAtLeast(1), 0x22FFFFFF) },
+                        null
+                    ),
+                    dp(6)
+                )
+                tvFocusRing(24, 1.06f)
+                tactilePress()
+                setOnClickListener { dialog.dismiss() }
+            }, dp(48), dp(48))
+        }
+        card.addView(headerRow)
+
+        val listBox = column().apply {
+            background = GradientDrawable().apply {
+                setColor(0xFF111217.toInt())
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), 0x1AFFFFFF)
+            }
+            clipToOutline = true
+        }
+        options.forEachIndexed { idx, text ->
+            if (idx > 0) {
+                listBox.addView(View(this).apply { setBackgroundColor(0x14FFFFFF) },
+                    LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { marginStart = dp(16) })
+            }
+            val active = idx == selectedIndex
+            val item = row().apply {
+                minimumHeight = dp(50)
+                pad(16, 12)
                 isClickable = true
-                isFocusable = true
+                background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, shape(paper, 0))
+                tvFocusRing(10, 1.01f)
                 setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    dialog.dismiss()
+                    onSelect(idx)
+                }
+                addView(label(text, 14.5f, if (active) coral else paper, bold = active), weight())
+                if (active) {
+                    addView(View(this@MainActivity).apply {
+                        background = shape(coral, 4)
+                    }, LinearLayout.LayoutParams(dp(8), dp(8)))
+                }
+            }
+            listBox.addView(item, LinearLayout.LayoutParams(-1, -2))
+        }
+        card.addView(ScrollView(this).apply { addView(listBox) })
+
+        dialog.setContentView(card)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0.68f)
+            val dm = resources.displayMetrics
+            setLayout(minOf(dm.widthPixels - dp(40), dp(360)), WindowManager.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.CENTER)
+        }
+        dialog.show()
+    }
+
+    private fun settingsMenu() {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val card = column().apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF22242C.toInt(), 0xFF15161B.toInt())
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), 0x28FFFFFF)
+            }
+            elevation = dp(16).toFloat()
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        val headerRow = row().apply {
+            setPadding(dp(20), dp(18), dp(16), dp(14))
+            val badge = FrameLayout(this@MainActivity).apply {
+                background = GradientDrawable().apply {
+                    setColor(0x1EFF967A)
+                    cornerRadius = dp(18).toFloat()
+                    setStroke(dp(1).coerceAtLeast(1), 0x42FF967A)
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_settings)
+                    imageTintList = ColorStateList.valueOf(coral)
+                    scaleType = ImageView.ScaleType.CENTER
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, FrameLayout.LayoutParams(-1, -1))
+            }
+            addView(badge, dp(36), dp(36))
+            val titleCol = column().apply {
+                setPadding(dp(12), 0, dp(8), 0)
+                addView(label(tr("Paramètres"), 19f, paper, bold = true).apply {
+                    letterSpacing = -0.02f
+                    markHeading()
+                })
+                addView(label("Trame v${AppUpdater.currentVersion(this@MainActivity)}", 12f, muted))
+            }
+            addView(titleCol, weight())
+            addView(ImageButton(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_close)
+                contentDescription = tr("Fermer")
+                tooltipText = tr("Fermer")
+                imageTintList = ColorStateList.valueOf(0xCCF6F3F0.toInt())
+                scaleType = ImageView.ScaleType.CENTER
+                background = InsetDrawable(
+                    RippleDrawable(
+                        ColorStateList.valueOf(0x38FFFFFF),
+                        shape(0x14FFFFFF, 18).apply { setStroke(dp(1).coerceAtLeast(1), 0x22FFFFFF) },
+                        null
+                    ),
+                    dp(6)
+                )
+                tvFocusRing(24, 1.06f)
+                tactilePress()
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    dialog.dismiss()
+                }
+            }, dp(48), dp(48))
+        }
+        card.addView(headerRow, LinearLayout.LayoutParams(-1, -2))
+        card.addView(View(this).apply { setBackgroundColor(0x18FFFFFF) },
+            LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
+
+        val body = column().apply {
+            setPadding(dp(18), dp(6), dp(18), dp(20))
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        fun section(title: String, block: LinearLayout.() -> Unit) {
+            body.addView(label(title.uppercase(InterfaceLanguage.locale), 11f, 0xD8FF967A.toInt(), bold = true).apply {
+                letterSpacing = 0.08f
+                setPadding(dp(6), dp(16), dp(6), dp(8))
+                markHeading()
+            })
+            val groupCard = column().apply {
+                background = GradientDrawable().apply {
+                    setColor(0xFF111217.toInt())
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(1).coerceAtLeast(1), 0x1AFFFFFF)
+                }
+                clipToOutline = true
+            }
+            groupCard.block()
+            body.addView(groupCard, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        fun LinearLayout.rowItem(
+            title: String,
+            subtitle: String? = null,
+            value: String? = null,
+            onClick: () -> Unit
+        ) {
+            if (childCount > 0) {
+                addView(View(this@MainActivity).apply { setBackgroundColor(0x14FFFFFF) },
+                    LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { marginStart = dp(16) })
+            }
+            val item = row().apply {
+                minimumHeight = dp(52)
+                setPadding(dp(16), dp(11), dp(12), dp(11))
+                isClickable = true
+                background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, shape(paper, 0))
+                tvFocusRing(10, 1.01f)
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     dialog.dismiss()
                     onClick()
                 }
-                addView(label(title, 15f, bold = true))
-                if (subtitle != null) {
-                    addView(label(subtitle, 12f, muted).apply { setPadding(0, dp(2), 0, 0) })
+                val textCol = column().apply {
+                    addView(label(title, 14.5f, paper, bold = true).apply {
+                        isSingleLine = true
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    if (subtitle != null) {
+                        addView(label(subtitle, 12f, muted).apply {
+                            setPadding(0, dp(2), 0, 0)
+                        })
+                    }
                 }
+                addView(textCol, weight())
+                if (value != null) {
+                    addView(label(value, 12.5f, coral, bold = true).apply {
+                        isSingleLine = true
+                        setPadding(dp(8), 0, dp(4), 0)
+                    })
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_chevron)
+                    imageTintList = ColorStateList.valueOf(0x66F6F3F0)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(4) })
             }
-            val lp = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
-            body.addView(item, lp)
+            addView(item, LinearLayout.LayoutParams(-1, -2))
         }
 
         fun openPicker(mediaOnly: Boolean) {
             val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
             if (mediaOnly) picker.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "audio/*"))
-            startActivityForResult(picker, if (mediaOnly) 10 else 11)
+            safeStartPicker(picker, if (mediaOnly) 10 else 11)
         }
 
-        sectionTitle(tr("Ajouter une source"))
-        cardItem(tr("Playlist M3U"), tr("Importer depuis un fichier ou une adresse")) {
-            val opts = arrayOf(tr("Fichier"), tr("Adresse"))
-            AlertDialog.Builder(this).setTitle(tr("Playlist M3U")).setItems(opts) { _, i ->
-                if (i == 0) openPicker(false) else address("playlist")
-            }.show()
-        }
-        cardItem(tr("Compte Xtream"), tr("Serveur, identifiant et mot de passe")) {
-            address("xtream")
-        }
-        cardItem(tr("Vidéo ou audio"), tr("Ouvrir un fichier local ou une adresse")) {
-            val opts = arrayOf(tr("Fichier"), tr("Adresse"))
-            AlertDialog.Builder(this).setTitle(tr("Vidéo ou audio")).setItems(opts) { _, i ->
-                if (i == 0) openPicker(true) else address("media")
-            }.show()
-        }
-
-        sectionTitle(tr("Bibliothèque"))
-        cardItem(tr("Gérer les sources"), tr("Actualiser ou retirer des sources")) {
-            manage()
+        section(tr("Ajouter une source")) {
+            rowItem(tr("Configurer depuis un téléphone"), tr("Scanner un QR code pour saisir Xtream ou M3U")) {
+                showPhoneSetup()
+            }
+            rowItem(tr("Compte Xtream"), tr("Serveur, identifiant et mot de passe")) {
+                address("xtream")
+            }
+            rowItem(tr("Playlist M3U"), tr("Importer depuis un fichier ou une adresse")) {
+                showOptionSheet(tr("Playlist M3U"), listOf(tr("Fichier"), tr("Adresse"))) { i ->
+                    if (i == 0) openPicker(false) else address("playlist")
+                }
+            }
+            rowItem(tr("Vidéo ou audio"), tr("Ouvrir un fichier local ou une adresse")) {
+                showOptionSheet(tr("Vidéo ou audio"), listOf(tr("Fichier"), tr("Adresse"))) { i ->
+                    if (i == 0) openPicker(true) else address("media")
+                }
+            }
         }
 
-        sectionTitle(tr("Préférences"))
-        cardItem(tr("Langue"), InterfaceLanguage.options[InterfaceLanguage.tag]) {
-            val languages = InterfaceLanguage.options
-            AlertDialog.Builder(this).setTitle(tr("Langue")).setSingleChoiceItems(
-                languages.values.toTypedArray(), languages.keys.indexOf(InterfaceLanguage.tag)
-            ) { d, index ->
-                d.dismiss()
-                InterfaceLanguage.choose(this, languages.keys.elementAt(index))
-                recreate()
-            }.show()
+        section(tr("Bibliothèque")) {
+            rowItem(tr("Gérer les sources"), tr("Actualiser ou retirer des sources")) {
+                manage()
+            }
         }
+
         val playerPrefs = getSharedPreferences("trame", Context.MODE_PRIVATE)
         val audioOpts = listOf("" to tr("Automatique"), "fr" to "Français", "en" to "English",
             "es" to "Español", "it" to "Italiano", "de" to "Deutsch", "nl" to "Nederlands")
         val currentAudio = playerPrefs.getString("preferredAudioLanguage", "").orEmpty()
-        cardItem(tr("Langue audio par défaut"), audioOpts.find { it.first == currentAudio }?.second ?: tr("Automatique")) {
-            val selected = audioOpts.indexOfFirst { it.first == currentAudio }.coerceAtLeast(0)
-            AlertDialog.Builder(this).setTitle(tr("Langue audio par défaut"))
-                .setSingleChoiceItems(audioOpts.map { it.second }.toTypedArray(), selected) { d, idx ->
-                    playerPrefs.edit().putString("preferredAudioLanguage", audioOpts[idx].first).apply()
-                    d.dismiss()
-                }.show()
-        }
         val subOpts = listOf("" to tr("Automatique"), "off" to tr("Désactivés"), "fr" to "Français",
             "en" to "English", "es" to "Español", "it" to "Italiano", "de" to "Deutsch", "nl" to "Nederlands")
         val currentSub = playerPrefs.getString("preferredSubtitleLanguage", "").orEmpty()
-        cardItem(tr("Sous-titres par défaut"), subOpts.find { it.first == currentSub }?.second ?: tr("Automatique")) {
-            val selected = subOpts.indexOfFirst { it.first == currentSub }.coerceAtLeast(0)
-            AlertDialog.Builder(this).setTitle(tr("Sous-titres par défaut"))
-                .setSingleChoiceItems(subOpts.map { it.second }.toTypedArray(), selected) { d, idx ->
-                    playerPrefs.edit().putString("preferredSubtitleLanguage", subOpts[idx].first).apply()
-                    d.dismiss()
-                }.show()
-        }
         val sizeOpts = listOf("small" to tr("Petite"), "normal" to tr("Normale"), "large" to tr("Grande"))
         val currentSize = playerPrefs.getString("subtitleSize", "normal")
-        cardItem(tr("Taille des sous-titres"), sizeOpts.find { it.first == currentSize }?.second ?: tr("Normale")) {
-            val selected = sizeOpts.indexOfFirst { it.first == currentSize }.coerceAtLeast(1)
-            AlertDialog.Builder(this).setTitle(tr("Taille des sous-titres"))
-                .setSingleChoiceItems(sizeOpts.map { it.second }.toTypedArray(), selected) { d, idx ->
+
+        section(tr("Préférences")) {
+            rowItem(tr("Langue"), value = InterfaceLanguage.options[InterfaceLanguage.tag]) {
+                val languages = InterfaceLanguage.options
+                showOptionSheet(
+                    tr("Langue"),
+                    languages.values.toList(),
+                    languages.keys.indexOf(InterfaceLanguage.tag)
+                ) { index ->
+                    InterfaceLanguage.choose(this@MainActivity, languages.keys.elementAt(index))
+                    recreate()
+                }
+            }
+            rowItem(tr("Langue audio par défaut"), value = audioOpts.find { it.first == currentAudio }?.second ?: tr("Automatique")) {
+                val selected = audioOpts.indexOfFirst { it.first == currentAudio }.coerceAtLeast(0)
+                showOptionSheet(tr("Langue audio par défaut"), audioOpts.map { it.second }, selected) { idx ->
+                    playerPrefs.edit().putString("preferredAudioLanguage", audioOpts[idx].first).apply()
+                }
+            }
+            rowItem(tr("Sous-titres par défaut"), value = subOpts.find { it.first == currentSub }?.second ?: tr("Automatique")) {
+                val selected = subOpts.indexOfFirst { it.first == currentSub }.coerceAtLeast(0)
+                showOptionSheet(tr("Sous-titres par défaut"), subOpts.map { it.second }, selected) { idx ->
+                    playerPrefs.edit().putString("preferredSubtitleLanguage", subOpts[idx].first).apply()
+                }
+            }
+            rowItem(tr("Taille des sous-titres"), value = sizeOpts.find { it.first == currentSize }?.second ?: tr("Normale")) {
+                val selected = sizeOpts.indexOfFirst { it.first == currentSize }.coerceAtLeast(1)
+                showOptionSheet(tr("Taille des sous-titres"), sizeOpts.map { it.second }, selected) { idx ->
                     playerPrefs.edit().putString("subtitleSize", sizeOpts[idx].first).apply()
-                    d.dismiss()
-                }.show()
+                }
+            }
         }
 
-        sectionTitle(tr("Sauvegarde"))
-        cardItem(tr("Exporter une sauvegarde chiffrée…")) {
-            val create = Intent(Intent.ACTION_CREATE_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/octet-stream")
-                .putExtra(Intent.EXTRA_TITLE, "trame-backup.tramebackup")
-            startActivityForResult(create, 12)
+        section(tr("Sauvegarde")) {
+            rowItem(tr("Exporter une sauvegarde chiffrée…")) {
+                val create = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/octet-stream")
+                    .putExtra(Intent.EXTRA_TITLE, "trame-backup.tramebackup")
+                safeStartPicker(create, 12)
+            }
+            rowItem(tr("Importer une sauvegarde chiffrée…")) {
+                val openDoc = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                safeStartPicker(openDoc, 13)
+            }
         }
-        cardItem(tr("Importer une sauvegarde chiffrée…")) {
-            val openDoc = Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("*/*")
-            startActivityForResult(openDoc, 13)
+
+        section(tr("Mises à jour")) {
+            rowItem(tr("Vérifier les mises à jour"), value = "v${AppUpdater.currentVersion(this@MainActivity)}") {
+                AppUpdater.checkForUpdates(this@MainActivity, manual = true)
+            }
         }
+
+        val scroller = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            addView(body)
+        }
+        card.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        dialog.setContentView(card)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0.68f)
+            val dm = resources.displayMetrics
+            val w = minOf(dm.widthPixels - dp(32), dp(420))
+            val h = minOf((dm.heightPixels * 0.84f).toInt(), dp(680))
+            setLayout(w, h)
+            setGravity(Gravity.CENTER)
+        }
+        dialog.show()
+    }
+
+    private fun showPhoneSetup() {
+        setupServer?.stop()
+        lateinit var dialog: AlertDialog
+        val server = RemoteSetupServer { payload ->
+            runOnUiThread {
+                if (!available) return@runOnUiThread
+                setupServer?.stop()
+                setupServer = null
+                if (dialog.isShowing) dialog.dismiss()
+                Toast.makeText(this, tr("Configuration reçue depuis votre téléphone."), Toast.LENGTH_SHORT).show()
+                when (payload) {
+                    is RemoteSetupPayload.Xtream -> {
+                        val base = Uri.parse(payload.serverUrl)
+                        val sections = listOf("live", "movies", "series")
+                        val labels = listOf("Direct", "Films", "Séries")
+                        val indices = when (payload.section) {
+                            "live" -> 0..0
+                            "movies" -> 1..1
+                            "series" -> 2..2
+                            else -> sections.indices
+                        }
+                        val pending = try {
+                            indices.map { i ->
+                                val uri = NativeCore.login(base.toString(), payload.username, payload.password, sections[i])
+                                Source(Uri.parse(uri), "${base.host} · ${labels[i]}", "xtream")
+                            }
+                        } catch (e: SourceError) {
+                            showError(e.message ?: tr("Vérifiez le fichier, la connexion ou les identifiants."))
+                            return@runOnUiThread
+                        }
+                        importSources { pending }
+                    }
+                    is RemoteSetupPayload.Playlist -> {
+                        val base = Uri.parse(payload.url)
+                        val name = payload.name.ifEmpty { base.host.orEmpty() }
+                        importSources { listOf(Source(base, name, "playlist")) }
+                    }
+                }
+            }
+        }
+        val url = try {
+            server.start()
+        } catch (_: Exception) {
+            null
+        }
+        if (url == null) {
+            server.stop()
+            showError(tr("Connectez cet appareil au Wi-Fi ou à Ethernet pour utiliser la configuration par QR code."))
+            return
+        }
+        setupServer = server
+        val qrBitmap = runCatching { QrCode.toBitmap(url, dp(220)) }.getOrNull()
+        val body = column().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            pad(Spacing.XL, Spacing.LG)
+        }
+        body.addView(label(tr("Scannez ce QR code avec votre téléphone sur le même réseau Wi-Fi."), 14f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(Spacing.LG))
+        })
+        if (qrBitmap != null) {
+            val qrCard = FrameLayout(this).apply {
+                background = shape(android.graphics.Color.WHITE, 14)
+                pad(Spacing.MD, Spacing.MD)
+                addView(ImageView(this@MainActivity).apply {
+                    setImageBitmap(qrBitmap)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }, FrameLayout.LayoutParams(dp(210), dp(210), Gravity.CENTER))
+            }
+            body.addView(qrCard, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(Spacing.LG) })
+        }
+        body.addView(label(tr("Ou ouvrez cette adresse dans un navigateur :"), 12f, muted).apply {
+            gravity = Gravity.CENTER
+        })
+        body.addView(label(url, 14f, coral, bold = true).apply {
+            gravity = Gravity.CENTER
+            setTextIsSelectable(true)
+            setPadding(0, dp(Spacing.XS), 0, dp(Spacing.LG))
+        })
+        body.addView(LoadingSignal(this, tr("En attente de votre téléphone…")).apply {
+            gravity = Gravity.CENTER
+        })
 
         dialog = AlertDialog.Builder(this)
-            .setTitle(tr("Paramètres"))
+            .setTitle(tr("Configurer depuis un téléphone"))
             .setView(ScrollView(this).apply { addView(body) })
             .setNegativeButton(tr("Fermer"), null)
             .create()
+        dialog.setOnDismissListener {
+            if (setupServer === server) {
+                server.stop()
+                setupServer = null
+            }
+        }
         dialog.show()
     }
 
     private fun address(kind: String) {
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0) }
-        fun field(label: String, type: Int) = EditText(this).apply {
-            hint = label
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or type
-            form.addView(this)
+        val form = column().apply {
+            pad(Spacing.XL, Spacing.LG)
+            clipChildren = false
+            clipToPadding = false
+        }
+        fun field(placeholder: String, type: Int) = inputField(placeholder, type).also {
+            form.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(Spacing.MD) })
         }
         val url = field("https://…", InputType.TYPE_TEXT_VARIATION_URI)
         val playlistName = if (kind == "playlist") field(tr("Nom de la playlist (facultatif)"), InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) else null
@@ -943,20 +1533,32 @@ class MainActivity : Activity() {
         val pass = if (kind == "xtream") field(tr("Mot de passe"), InputType.TYPE_TEXT_VARIATION_PASSWORD) else null
         val sections = listOf("live", "movies", "series")
         val labels = listOf("Direct", "Films", "Séries")
-        val picker = if (kind == "xtream") Spinner(this).also {
+        val picker = if (kind == "xtream") styledSpinner().also {
             it.contentDescription = tr("Catalogue")
             it.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf(tr("Tout le catalogue")) + labels.map { tr(it) })
-            form.addView(it)
+            form.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(Spacing.MD) })
         } else null
-        form.addView(TextView(this).apply {
-            text = tr("Les adresses et identifiants sont conservés dans la bibliothèque de cet appareil. En HTTP, ils circulent en clair.")
-            setTextColor(muted)
-            setPadding(0, dp(8), 0, 0)
+        form.addView(label(
+            tr("Les adresses et identifiants sont conservés dans la bibliothèque de cet appareil. En HTTP, ils circulent en clair."),
+            12f,
+            muted
+        ).apply {
+            setPadding(0, dp(Spacing.XS), 0, 0)
         })
-        val dialog = AlertDialog.Builder(this).setTitle(when (kind) {
+        val builder = AlertDialog.Builder(this).setTitle(when (kind) {
             "xtream" -> tr("Serveur Xtream"); "playlist" -> tr("Adresse de la playlist"); else -> tr("Adresse du média")
-        }).setView(ScrollView(this).apply { addView(form) }).setNegativeButton(tr("Annuler"), null).setPositiveButton(tr("Ajouter"), null).create()
+        }).setView(ScrollView(this).apply { addView(form) })
+            .setNegativeButton(tr("Annuler"), null)
+            .setPositiveButton(tr("Ajouter"), null)
+        if (kind == "xtream" || kind == "playlist") {
+            builder.setNeutralButton(tr("Configurer par QR code"), null)
+        }
+        val dialog = builder.create()
         dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+            dialog.dismiss()
+            showPhoneSetup()
+        }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val base = Uri.parse(url.text.toString().trim())
             if (!Catalog.web(base)) { url.error = tr("Adresse HTTP ou HTTPS requise"); return@setOnClickListener }
@@ -1004,12 +1606,11 @@ class MainActivity : Activity() {
     }
 
     private fun promptPassphrase(title: String, positiveLabel: String, onSubmit: (String) -> Unit) {
-        val input = EditText(this).apply {
-            hint = tr("Mot de passe de chiffrement")
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val input = inputField(tr("Mot de passe de chiffrement"), InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val box = column().apply {
+            pad(Spacing.XL, Spacing.LG)
+            addView(input, LinearLayout.LayoutParams(-1, -2))
         }
-        val box = column().apply { pad(20, 8); addView(input) }
         AlertDialog.Builder(this)
             .setTitle(title)
             .setView(box)

@@ -12,6 +12,25 @@ On macOS, double-click the video or press `F` for immersive full screen with aut
 
 On Android and Android TV, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. Tap the video or use an Android TV remote (D-pad and media keys) to control playback, including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next / Previous episode**. On Android TV, scan a local Wi-Fi QR code from **Settings → Set up from phone** to enter Xtream or M3U credentials from your phone without typing on a remote.
 
+## Preview
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/images/mock-home.png" alt="Trame home screen with floating pill navigation bar" width="260" /><br />
+      <sub><b>Featured &amp; Floating Pill Navbar</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/mock-library.png" alt="Trame library with Film, Series, and Live badges and retracted navigation pill" width="260" /><br />
+      <sub><b>Library Badges &amp; Retracted Navbar</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/mock-settings.png" alt="Trame cinema-glass Settings and in-app updater" width="260" /><br />
+      <sub><b>Settings, QR Setup &amp; Updates</b></sub>
+    </td>
+  </tr>
+</table>
+
 ## Install
 
 Download the Mac ZIP or Android / Android TV APK from [GitHub Releases](https://github.com/JeremySomsouk/trame/releases/latest). On macOS 14 or later, unzip the download and move Trame to Applications. On Android 8 or later (phones, tablets, and Android TV boxes), open or sideload the APK to install it. Both apps check GitHub Releases for new versions and support one-click in-app updates from **Settings → Check for updates**.

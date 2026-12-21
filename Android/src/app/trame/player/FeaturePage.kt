@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.widget.*
 
@@ -27,7 +28,11 @@ internal class FeaturePage(
         isFillViewport = true
         clipChildren = false
         val body = context.column().apply {
-            pad(Spacing.LG, Spacing.MD)
+            if (context.isTv()) {
+                setPadding(context.dp(24), context.dp(18), context.dp(24), context.dp(24))
+            } else {
+                pad(Spacing.LG, Spacing.MD)
+            }
             clipChildren = false
             clipToPadding = false
         }
@@ -104,6 +109,11 @@ internal class FeaturePage(
         }
     }
 
+    fun focusPrimary() {
+        val target = heroPlayButton ?: findFirstFocusable()
+        target?.post { target.requestFocus() }
+    }
+
     private fun discoverRail(filters: List<QuickFilter>) {
         if (filters.isEmpty()) return
         sections.addView(context.label(tr("Explorer"), 18f, bold = true).apply {
@@ -126,6 +136,15 @@ internal class FeaturePage(
                 textSize = 13f
                 surface(panel, 24)
                 tvFocusRing(24, 1.05f)
+                if (context.isTv()) {
+                    val prevFocus = onFocusChangeListener
+                    onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+                        prevFocus?.onFocusChange(v, hasFocus)
+                        if (hasFocus) {
+                            scroll.smoothScrollTo((v.left - (scroll.width - v.width) / 2).coerceAtLeast(0), 0)
+                        }
+                    }
+                }
             }
             pills.addView(button, LinearLayout.LayoutParams(-2, context.dp(48)).apply {
                 if (index < filters.lastIndex) marginEnd = context.dp(Spacing.SM)
@@ -149,8 +168,8 @@ internal class FeaturePage(
         val caption = context.column().apply {
             id = View.generateViewId()
             gravity = Gravity.BOTTOM
-            minimumHeight = context.dp(300)
-            setPadding(context.dp(18), context.dp(96), context.dp(18), context.dp(18))
+            minimumHeight = context.dp(if (context.isTv()) 236 else 300)
+            setPadding(context.dp(18), context.dp(if (context.isTv()) 64 else 96), context.dp(18), context.dp(18))
         }
         fun backdrop() = RelativeLayout.LayoutParams(-1, -1).apply {
             addRule(RelativeLayout.ALIGN_TOP, caption.id)
@@ -204,7 +223,7 @@ internal class FeaturePage(
         }
         val play = context.action(playLabel) { watch(item) }.apply {
             surface(coral, 8)
-            tvFocusRing(8, 1.05f)
+            tvFocusRing(8, 1.05f, lightRing = true)
             setTextColor(ink)
             pad(16, 0)
             val icon = context.getDrawable(R.drawable.ic_play)!!.mutate().apply {
@@ -242,7 +261,8 @@ internal class FeaturePage(
             clipChildren = false
         }
         val personal = items.any { item -> editions.none { it.url == item.url } }
-        val height = if (personal) 138 else 87
+        val tv = context.isTv()
+        val height = if (personal) { if (tv) 150 else 138 } else { if (tv) 104 else 87 }
         for ((index, item) in items.withIndex()) {
             val portrait = personal && (item.category == Category.MOVIES || item.category == Category.SERIES)
             val width = if (portrait) height * 2 / 3 else height * 16 / 9
@@ -253,6 +273,23 @@ internal class FeaturePage(
                 contentDescription = if (item.episodes) tr("Épisodes de {0}", item.name) else tr("Lire") + " " + item.name
                 setOnClickListener { watch(item) }
                 setOnLongClickListener { onLongPress(item); true }
+                if (tv) {
+                    val prevFocus = onFocusChangeListener
+                    onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+                        prevFocus?.onFocusChange(v, hasFocus)
+                        if (hasFocus) {
+                            rail.smoothScrollTo((v.left - (rail.width - v.width) / 2).coerceAtLeast(0), 0)
+                        }
+                    }
+                    setOnKeyListener { _, keyCode, event ->
+                        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+                            (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_INFO)
+                        ) {
+                            onLongPress(item)
+                            true
+                        } else false
+                    }
+                }
             }
             val thumbBox = FrameLayout(context).apply {
                 background = context.shape(panel, 5)

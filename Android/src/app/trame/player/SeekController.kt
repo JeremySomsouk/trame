@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityManager
@@ -13,6 +15,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.MediaController.MediaPlayerControl
 import android.widget.PopupMenu
+import android.widget.ScrollView
 import android.widget.SeekBar
 import java.util.Locale
 
@@ -36,6 +39,7 @@ internal class SeekController(
     }.apply {
         imageTintList = ColorStateList.valueOf(ink)
         coralGlowSurface(30)
+        tvFocusRing(30, 1.08f, lightRing = true)
     }
     private val backMinute = context.action("−1m") { skip(-60_000) }
     private val back = context.iconButton(R.drawable.ic_replay_10, tr("Reculer de 10 secondes")) { skip(-10_000) }.apply {
@@ -51,8 +55,12 @@ internal class SeekController(
     private val speedButton = context.action("1×") { showSpeedMenu() }
     private val utilityScrollRow = context.row()
     private val trailingSlot = FrameLayout(context)
+    private var menuOpen = false
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
-    private val fade = Runnable { if (!dragging && player?.isPlaying == true && !hasFocus()) hide() }
+    private val fade = Runnable {
+        val focusBlocking = if (context.isTv()) (menuOpen || !hasWindowFocus()) else hasFocus()
+        if (!dragging && player?.isPlaying == true && !focusBlocking) hide()
+    }
     private val tick = object : Runnable {
         override fun run() {
             if (visibility == View.VISIBLE && player != null) {
@@ -164,8 +172,22 @@ internal class SeekController(
 
     fun isShowing(): Boolean = visibility == View.VISIBLE
 
+    fun resetHideTimer() {
+        scheduleHide(if (context.isTv()) 5000 else 3500)
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (context.isTv() && hasWindowFocus && isShowing()) {
+            resetHideTimer()
+        }
+    }
+
     fun focusPlay() {
-        play.post { play.requestFocus() }
+        post {
+            if (play.isEnabled && play.requestFocus()) return@post
+            findFirstFocusable()?.requestFocus()
+        }
     }
 
     fun skipBy(deltaMs: Int) {
@@ -192,6 +214,59 @@ internal class SeekController(
     private fun showSpeedMenu() {
         removeCallbacks(fade)
         val rates = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        if (context.isTv()) {
+            menuOpen = true
+            var activeRow: View? = null
+            val dialog = context.trameDialog(tr("Vitesse de lecture"), maxWidthDp = 360) { dlg ->
+                val box = context.column().apply { pad(18, 14) }
+                val listBox = context.column().apply {
+                    background = GradientDrawable().apply {
+                        setColor(0xFF111217.toInt())
+                        cornerRadius = context.dp(16).toFloat()
+                        setStroke(context.dp(1).coerceAtLeast(1), 0x1AFFFFFF)
+                    }
+                    clipToOutline = true
+                }
+                rates.forEachIndexed { idx, rate ->
+                    if (idx > 0) {
+                        listBox.addView(View(context).apply { setBackgroundColor(0x14FFFFFF) },
+                            LayoutParams(-1, context.dp(1).coerceAtLeast(1)).apply { marginStart = context.dp(16) })
+                    }
+                    val active = rate == currentSpeed
+                    val item = context.row().apply {
+                        minimumHeight = context.dp(50)
+                        pad(16, 12)
+                        isClickable = true
+                        background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, context.shape(paper, 0))
+                        tvFocusRing(10, 1.01f)
+                        setOnClickListener {
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            setSpeed(rate)
+                            onSpeedChanged(rate)
+                            dlg.dismiss()
+                        }
+                        addView(context.label(formatRate(rate), 15f, if (active) coral else paper, bold = active), weight())
+                        if (active) {
+                            addView(View(context).apply { background = context.shape(coral, 4) },
+                                LayoutParams(context.dp(8), context.dp(8)))
+                        }
+                    }
+                    if (active) activeRow = item
+                    listBox.addView(item, LayoutParams(-1, -2))
+                }
+                box.addView(listBox)
+                addView(ScrollView(context).apply { addView(box) })
+            }
+            dialog.setOnDismissListener {
+                menuOpen = false
+                resetHideTimer()
+            }
+            dialog.setOnShowListener {
+                activeRow?.post { activeRow?.requestFocus() }
+            }
+            dialog.show()
+            return
+        }
         val menu = PopupMenu(context, speedButton)
         for (rate in rates) {
             val label = formatRate(rate)
@@ -238,7 +313,7 @@ internal class SeekController(
         player = next
     }
 
-    fun show(timeout: Int = 3500) {
+    fun show(timeout: Int = if (context.isTv()) 5000 else 3500) {
         if (player == null) return
         visibility = View.VISIBLE
         onShown(true)
@@ -246,7 +321,7 @@ internal class SeekController(
         scheduleHide(timeout)
     }
 
-    private fun scheduleHide(timeout: Int = 3500) {
+    private fun scheduleHide(timeout: Int = if (context.isTv()) 5000 else 3500) {
         removeCallbacks(fade)
         if (timeout > 0 && !accessibility.isTouchExplorationEnabled) postDelayed(fade, timeout.toLong())
     }
@@ -281,6 +356,11 @@ internal class SeekController(
         back.isEnabled = seekable && current.canSeekBackward()
         backMinute.isEnabled = back.isEnabled
         aheadMinute.isEnabled = ahead.isEnabled
+        if (context.isTv()) {
+            for (btn in listOf(play, back, ahead, backMinute, aheadMinute, bar)) {
+                btn.alpha = if (btn.isEnabled) 1f else 0.38f
+            }
+        }
         if (duration != displayedDuration) {
             total.text = if (duration > 0) time(duration) else "—"
             displayedDuration = duration

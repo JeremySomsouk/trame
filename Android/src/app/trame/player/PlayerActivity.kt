@@ -2,6 +2,7 @@ package app.trame.player
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -17,6 +18,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
+import android.graphics.drawable.RippleDrawable
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.MediaPlayer
@@ -31,6 +33,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.util.Rational
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.Gravity
 import android.view.MotionEvent
@@ -83,6 +86,7 @@ class PlayerActivity : Activity() {
     private lateinit var upNextCard: LinearLayout
     private lateinit var upNextCaption: TextView
     private lateinit var upNextTitle: TextView
+    private lateinit var upNextPlayButton: Button
     private var upNextDismissedFor = -1
     private lateinit var trackButton: View
     private lateinit var controls: SeekController
@@ -99,6 +103,7 @@ class PlayerActivity : Activity() {
     private lateinit var framingButton: Button
     private lateinit var fullscreenButton: ImageButton
     private var fullscreenBack: OnBackInvokedCallback? = null
+    private var tvOverlayBack: OnBackInvokedCallback? = null
     private lateinit var mediaSession: MediaSession
     private val mainHandler = Handler(Looper.getMainLooper())
     private val progressTick = object : Runnable {
@@ -134,7 +139,7 @@ class PlayerActivity : Activity() {
     }
     private var fallbackTried = false
     private lateinit var vlcChoices: Bundle
-    private var errorDialog: AlertDialog? = null
+    private var errorDialog: Dialog? = null
     private lateinit var video: VideoView
     private var systemPlayer: MediaPlayer? = null
     private lateinit var tracks: PlaybackTracks
@@ -240,6 +245,7 @@ class PlayerActivity : Activity() {
         lockButton = iconButton(R.drawable.ic_lock, tr("Verrouiller")) { setLocked(true) }.apply {
             imageTintList = ColorStateList.valueOf(paper)
             glassSurface(22, 0x32ffffff)
+            if (isTv()) visibility = View.GONE
         }
         bar.addView(lockButton, dp(44), dp(44))
         topOverlay.addView(bar)
@@ -280,6 +286,7 @@ class PlayerActivity : Activity() {
         }.apply {
             imageTintList = ColorStateList.valueOf(paper)
             glassSurface(22, 0x32ffffff)
+            if (isTv()) visibility = View.GONE
         }
         screen = FrameLayout(this)
         root.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -334,12 +341,13 @@ class PlayerActivity : Activity() {
             applySpeed()
         }) { showing ->
             topOverlay.visibility = if (!locked && (!ready || showing)) View.VISIBLE else View.GONE
+            syncTvOverlayBack()
         }
         controls.setSpeed(playbackSpeed)
         controls.setBottomActions(listOf(trackButton, framingButton, nextEpisodeButton, switchPlayer), fullscreenButton)
         screen.addView(View(this).apply {
             contentDescription = tr("Afficher ou masquer les commandes de lecture")
-            isFocusable = true
+            isFocusable = !isTv()
             setOnClickListener {
                 if (locked) {
                     unlockButton.visibility = View.VISIBLE
@@ -506,13 +514,15 @@ class PlayerActivity : Activity() {
             }
             addView(upNextTitle)
             val actions = row().apply {
-                addView(primaryCta(tr("Lancer")) {
+                upNextPlayButton = primaryCta(tr("Lancer")) {
                     upNextCard.visibility = View.GONE
                     playNextEpisode()
-                }.apply { pad(14, 0) }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8) })
+                }.apply { pad(14, 0) }
+                addView(upNextPlayButton, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8) })
                 addView(secondaryCta(tr("Annuler")) {
                     upNextDismissedFor = episodeIndex
                     upNextCard.visibility = View.GONE
+                    syncTvOverlayBack()
                 }.apply { pad(14, 0) }, LinearLayout.LayoutParams(-2, dp(48)))
             }
             addView(actions)
@@ -576,6 +586,24 @@ class PlayerActivity : Activity() {
             insets
         }
         setContentView(root)
+        if (isTv()) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.insetsController?.apply {
+                    systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsets.Type.systemBars())
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    )
+            }
+        }
         if (state?.getBoolean("fullscreen") == true) setFullscreen(true)
 
         video.setOnPreparedListener { player ->
@@ -765,8 +793,36 @@ class PlayerActivity : Activity() {
     override fun onBackPressed() {
         when {
             locked -> setLocked(false)
+            isTv() && controls.isShowing() -> controls.hide()
+            isTv() && upNextCard.visibility == View.VISIBLE -> {
+                upNextDismissedFor = episodeIndex
+                upNextCard.visibility = View.GONE
+                syncTvOverlayBack()
+            }
             fullscreen -> leaveFullscreen()
             else -> super.onBackPressed()
+        }
+    }
+
+    private fun syncTvOverlayBack() {
+        if (Build.VERSION.SDK_INT < 33 || !isTv()) return
+        val overlayVisible = (::controls.isInitialized && controls.isShowing()) ||
+            (::upNextCard.isInitialized && upNextCard.visibility == View.VISIBLE)
+        if (overlayVisible && tvOverlayBack == null) {
+            tvOverlayBack = OnBackInvokedCallback {
+                if (controls.isShowing()) {
+                    controls.hide()
+                } else if (upNextCard.visibility == View.VISIBLE) {
+                    upNextDismissedFor = episodeIndex
+                    upNextCard.visibility = View.GONE
+                    syncTvOverlayBack()
+                }
+            }.also {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
+            }
+        } else if (!overlayVisible && tvOverlayBack != null) {
+            tvOverlayBack?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
+            tvOverlayBack = null
         }
     }
 
@@ -824,7 +880,10 @@ class PlayerActivity : Activity() {
 
     private fun updateUpNext() {
         if (!hasNextEpisode() || locked || upNextDismissedFor == episodeIndex || !ready) {
-            if (upNextCard.visibility == View.VISIBLE) upNextCard.visibility = View.GONE
+            if (upNextCard.visibility == View.VISIBLE) {
+                upNextCard.visibility = View.GONE
+                syncTvOverlayBack()
+            }
             return
         }
         val player: MediaController.MediaPlayerControl = compatibility ?: video
@@ -836,12 +895,20 @@ class PlayerActivity : Activity() {
             val secs = ((remainingMs + 999) / 1000).coerceAtLeast(1)
             upNextCaption.text = tr("Épisode suivant dans {0} s", secs)
             upNextTitle.text = episodeTitles.getOrNull(episodeIndex + 1).orEmpty()
-            if (upNextCard.visibility != View.VISIBLE) upNextCard.visibility = View.VISIBLE
+            if (upNextCard.visibility != View.VISIBLE) {
+                upNextCard.visibility = View.VISIBLE
+                syncTvOverlayBack()
+                if (isTv() && !controls.isShowing()) {
+                    upNextPlayButton.post { upNextPlayButton.requestFocus() }
+                }
+            }
         } else if (remainingMs <= 0) {
             upNextCard.visibility = View.GONE
+            syncTvOverlayBack()
             playNextEpisode()
         } else if (upNextCard.visibility == View.VISIBLE) {
             upNextCard.visibility = View.GONE
+            syncTvOverlayBack()
         }
     }
 
@@ -988,6 +1055,56 @@ class PlayerActivity : Activity() {
         val labels = mutableListOf(tr("Cet appareil"))
         labels.addAll(devices.map { it.displayName })
         val selected = if (active == null) 0 else devices.indexOfFirst { it.name == active.name }.let { if (it >= 0) it + 1 else 0 }
+        if (isTv()) {
+            if (devices.isEmpty() && active == null) {
+                messageSheet(tr("Diffuser"), tr("Aucun appareil trouvé"))
+                return
+            }
+            var activeRow: View? = null
+            val dialog = trameDialog(tr("Diffuser"), maxWidthDp = 420) { dlg ->
+                val box = column().apply { pad(18, 14) }
+                val listBox = column().apply {
+                    background = GradientDrawable().apply {
+                        setColor(0xFF111217.toInt())
+                        cornerRadius = dp(16).toFloat()
+                        setStroke(dp(1).coerceAtLeast(1), 0x1AFFFFFF)
+                    }
+                    clipToOutline = true
+                }
+                labels.forEachIndexed { idx, text ->
+                    if (idx > 0) {
+                        listBox.addView(View(this@PlayerActivity).apply { setBackgroundColor(0x14FFFFFF) },
+                            LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { marginStart = dp(16) })
+                    }
+                    val isSelected = idx == selected
+                    val item = row().apply {
+                        minimumHeight = dp(50)
+                        pad(16, 12)
+                        isClickable = true
+                        background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, shape(paper, 0))
+                        tvFocusRing(10, 1.01f)
+                        setOnClickListener {
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            vlc.setRenderer(if (idx == 0) null else devices[idx - 1])
+                            updateCastButton()
+                            dlg.dismiss()
+                        }
+                        addView(label(text, 14.5f, if (isSelected) coral else paper, bold = isSelected), weight())
+                        if (isSelected) {
+                            addView(View(this@PlayerActivity).apply { background = shape(coral, 4) },
+                                LinearLayout.LayoutParams(dp(8), dp(8)))
+                        }
+                    }
+                    if (isSelected) activeRow = item
+                    listBox.addView(item, LinearLayout.LayoutParams(-1, -2))
+                }
+                box.addView(listBox)
+                addView(ScrollView(this@PlayerActivity).apply { addView(box) })
+            }
+            dialog.setOnShowListener { activeRow?.post { activeRow?.requestFocus() } }
+            dialog.show()
+            return
+        }
         val builder = AlertDialog.Builder(this).setTitle(tr("Diffuser")).setNegativeButton(tr("Fermer"), null)
         if (devices.isEmpty() && active == null) {
             builder.setMessage(tr("Aucun appareil trouvé"))
@@ -1074,14 +1191,33 @@ class PlayerActivity : Activity() {
         }
         releasePlayer()
         progress.visibility = View.GONE
-        errorDialog = AlertDialog.Builder(this).setTitle(tr("Lecture indisponible"))
-            .setMessage(tr("Ce média n’a pu être lu ni avec VLC ni avec le lecteur Android."))
-            .setPositiveButton(tr("Réessayer")) { _, _ ->
-                fallbackTried = false
-                open()
-            }
-            .setNegativeButton(tr("Fermer")) { _, _ -> finish() }
-            .setOnCancelListener { finish() }.show()
+        errorDialog = if (isTv()) {
+            trameDialog(tr("Lecture indisponible"), maxWidthDp = 420, onCancel = { finish() }) { dialog ->
+                val body = column().apply { pad(20, 16) }
+                body.addView(label(tr("Ce média n’a pu être lu ni avec VLC ni avec le lecteur Android."), 14.5f, muted).apply {
+                    setLineSpacing(dp(3).toFloat(), 1f)
+                })
+                body.addView(primaryCta(tr("Réessayer")) {
+                    dialog.dismiss()
+                    fallbackTried = false
+                    open()
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
+                body.addView(secondaryCta(tr("Fermer")) {
+                    dialog.dismiss()
+                    finish()
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+                addView(body)
+            }.also { it.show() }
+        } else {
+            AlertDialog.Builder(this).setTitle(tr("Lecture indisponible"))
+                .setMessage(tr("Ce média n’a pu être lu ni avec VLC ni avec le lecteur Android."))
+                .setPositiveButton(tr("Réessayer")) { _, _ ->
+                    fallbackTried = false
+                    open()
+                }
+                .setNegativeButton(tr("Fermer")) { _, _ -> finish() }
+                .setOnCancelListener { finish() }.show()
+        }
     }
 
     private fun open() {
@@ -1172,6 +1308,10 @@ class PlayerActivity : Activity() {
             return true
         }
         if (ready && !locked && event.action == KeyEvent.ACTION_DOWN) {
+            val tv = isTv()
+            if (tv && controls.isShowing() && event.keyCode in dpadKeys) {
+                controls.resetHideTimer()
+            }
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                     if (!controls.isShowing()) {
@@ -1188,21 +1328,29 @@ class PlayerActivity : Activity() {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (!controls.hasFocus()) {
+                    val shouldSkip = if (tv) !controls.isShowing() else !controls.hasFocus()
+                    if (shouldSkip) {
                         controls.skipBy(-10_000)
                         controls.show()
                         return true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (!controls.hasFocus()) {
+                    val shouldSkip = if (tv) !controls.isShowing() else !controls.hasFocus()
+                    if (shouldSkip) {
                         controls.skipBy(10_000)
                         controls.show()
                         return true
                     }
                 }
                 KeyEvent.KEYCODE_BACK -> {
-                    if (controls.isShowing() && isTv()) {
+                    if (tv && upNextCard.visibility == View.VISIBLE && !controls.isShowing()) {
+                        upNextDismissedFor = episodeIndex
+                        upNextCard.visibility = View.GONE
+                        syncTvOverlayBack()
+                        return true
+                    }
+                    if (controls.isShowing() && tv) {
                         controls.hide()
                         return true
                     }
@@ -1215,6 +1363,11 @@ class PlayerActivity : Activity() {
     private companion object {
         const val ACTION_PIP_TOGGLE = "app.trame.player.PIP_TOGGLE"
         const val REQ_SUBTITLE = 42
+        val dpadKeys = setOf(
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER
+        )
         val mediaKeys = setOf(
             KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK,

@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.app.Dialog
 import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
@@ -18,11 +19,16 @@ import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import kotlin.math.roundToInt
 
@@ -76,7 +82,10 @@ internal fun Context.dp(n: Int) = (resources.displayMetrics.density * n).roundTo
 
 internal fun Context.isTv(): Boolean {
     val uiMode = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-    return uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    if (uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true
+    if (packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
+    @Suppress("DEPRECATION")
+    return packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
 }
 
 internal fun Context.shape(color: Int, radius: Int = 0) = GradientDrawable().apply {
@@ -122,12 +131,16 @@ internal fun View.markHeading() {
     if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
 }
 
-internal fun View.tvFocusRing(radius: Int = 14, scale: Float = 1.04f) {
+internal fun View.tvFocusRing(radius: Int = 14, scale: Float = 1.04f, lightRing: Boolean = false) {
     isFocusable = true
+    val tv = context.isTv()
+    val strokeColor = if (tv && lightRing) paper else coral
+    val fillColor = if (tv && lightRing) 0x24FFFFFF else if (tv) 0x28FF967A else 0x1aff967a
+    val strokeWidth = if (tv) context.dp(3).coerceAtLeast(3) else context.dp(2).coerceAtLeast(2)
     val ring = GradientDrawable().apply {
-        setColor(0x1aff967a)
+        setColor(fillColor)
         cornerRadius = context.dp(radius).toFloat()
-        setStroke(context.dp(2).coerceAtLeast(2), coral)
+        setStroke(strokeWidth, strokeColor)
     }
     val states = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_focused), ring)
@@ -135,19 +148,118 @@ internal fun View.tvFocusRing(radius: Int = 14, scale: Float = 1.04f) {
     }
     foreground = states
     val baseElevation = elevation
+    val effectiveScale = if (tv && scale <= 1.02f) 1f else scale
     val previousListener = onFocusChangeListener
     onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
         previousListener?.onFocusChange(v, hasFocus)
-        if (scale != 1f && ValueAnimator.areAnimatorsEnabled()) {
+        if (effectiveScale != 1f && ValueAnimator.areAnimatorsEnabled()) {
             v.animate().cancel()
             v.animate()
-                .scaleX(if (hasFocus) scale else 1f)
-                .scaleY(if (hasFocus) scale else 1f)
+                .scaleX(if (hasFocus) effectiveScale else 1f)
+                .scaleY(if (hasFocus) effectiveScale else 1f)
                 .setDuration(120)
                 .start()
         }
         v.elevation = if (hasFocus) maxOf(baseElevation, context.dp(6).toFloat()) else baseElevation
     }
+}
+
+internal fun View.showTvKeyboard() {
+    requestFocus()
+    if (this is EditText && selectionStart < 0) {
+        setSelection(text?.length ?: 0)
+    }
+    post {
+        if (!isAttachedToWindow) return@post
+        if (Build.VERSION.SDK_INT >= 30) {
+            windowInsetsController?.show(WindowInsets.Type.ime())
+        }
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val shown = imm?.showSoftInput(this, 0) == true
+        postDelayed({
+            if (!isAttachedToWindow || !hasFocus()) return@postDelayed
+            val imeVisible = if (Build.VERSION.SDK_INT >= 30) {
+                rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            } else {
+                shown
+            }
+            if (!imeVisible) {
+                imm?.restartInput(this)
+                if (imm?.showSoftInput(this, 0) != true) {
+                    @Suppress("DEPRECATION")
+                    imm?.toggleSoftInput(InputMethodManager.SHOW_FORCED, InputMethodManager.HIDE_IMPLICIT_ONLY)
+                }
+            }
+        }, 140)
+    }
+}
+
+internal fun View.hideTvKeyboard() {
+    if (Build.VERSION.SDK_INT >= 30) {
+        windowInsetsController?.hide(WindowInsets.Type.ime())
+    }
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.hideSoftInputFromWindow(windowToken, 0)
+}
+
+internal fun EditText.enableTvKeyboard(
+    imeAction: Int = EditorInfo.IME_ACTION_DONE,
+    nextFocus: View? = null,
+    onAction: (() -> Unit)? = null
+) {
+    if (!context.isTv()) return
+    isFocusable = true
+    isFocusableInTouchMode = true
+    isClickable = true
+    imeOptions = imeAction or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+    setOnClickListener { showTvKeyboard() }
+    setOnKeyListener { _, keyCode, event ->
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    event.repeatCount == 0
+                } else if (event.action == KeyEvent.ACTION_UP) {
+                    showTvKeyboard()
+                    true
+                } else false
+            }
+            else -> false
+        }
+    }
+    setOnEditorActionListener { _, actionId, event ->
+        val handled = actionId == EditorInfo.IME_ACTION_DONE ||
+            actionId == EditorInfo.IME_ACTION_NEXT ||
+            actionId == EditorInfo.IME_ACTION_SEARCH ||
+            actionId == EditorInfo.IME_ACTION_GO ||
+            (actionId == EditorInfo.IME_NULL && event?.action == KeyEvent.ACTION_DOWN)
+        if (handled) {
+            when {
+                onAction != null -> {
+                    hideTvKeyboard()
+                    onAction()
+                }
+                nextFocus != null -> nextFocus.requestFocus()
+                else -> hideTvKeyboard()
+            }
+            true
+        } else false
+    }
+}
+
+internal fun ViewGroup.findFirstFocusable(): View? {
+    for (i in 0 until childCount) {
+        val child = getChildAt(i)
+        if (child.visibility != View.VISIBLE) continue
+        if (child is ViewGroup) {
+            if (child.isFocusable && child.isEnabled && child.isClickable) return child
+            val nested = child.findFirstFocusable()
+            if (nested != null) return nested
+            if (child.isFocusable && child.isEnabled) return child
+        } else if (child.isFocusable && child.isEnabled) {
+            return child
+        }
+    }
+    return null
 }
 
 internal fun View.tactilePress() {
@@ -183,21 +295,25 @@ internal fun View.pad(x: Int, y: Int) = setPadding(context.dp(x), context.dp(y),
 
 internal fun Context.inputField(placeholder: String, type: Int = InputType.TYPE_TEXT_VARIATION_NORMAL) =
     EditText(this).apply {
+        val tv = isTv()
         hint = placeholder
         isSingleLine = true
         inputType = InputType.TYPE_CLASS_TEXT or type
-        textSize = 15f
+        textSize = if (tv) 16f else 15f
         setTextColor(paper)
         setHintTextColor(muted)
-        minHeight = dp(48)
+        minHeight = dp(if (tv) 52 else 48)
         pad(14, 12)
         val normal = shape(panel, 12).apply { setStroke(dp(1).coerceAtLeast(1), 0x34ffffff) }
-        val focused = shape(panel, 12).apply { setStroke(dp(2).coerceAtLeast(2), coral) }
+        val focused = shape(if (tv) 0xFF23252D.toInt() else panel, 12).apply {
+            setStroke(if (tv) dp(3).coerceAtLeast(3) else dp(2).coerceAtLeast(2), coral)
+        }
         background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), focused)
             addState(intArrayOf(), normal)
         }
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        if (tv) enableTvKeyboard()
     }
 
 internal fun Context.styledSpinner() = Spinner(this).apply {
@@ -266,7 +382,7 @@ internal fun Context.primaryCta(label: String, onClick: () -> Unit): Button =
         minimumHeight = dp(48)
         pad(16, 0)
         coralGlowSurface(14)
-        tvFocusRing(14, 1.03f)
+        tvFocusRing(14, 1.03f, lightRing = true)
         tactilePress()
         setOnClickListener {
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -366,7 +482,7 @@ internal fun Context.trameDialog(
             }
         }
         addView(titleCol, weight())
-        if (showClose && cancelable) {
+        if (showClose && cancelable && !isTv()) {
             addView(sheetCloseButton {
                 onCancel?.invoke()
                 dialog.dismiss()
@@ -380,11 +496,16 @@ internal fun Context.trameDialog(
     card.buildBody(dialog)
 
     dialog.setContentView(card)
+    val tv = isTv()
     dialog.window?.apply {
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         setDimAmount(0.68f)
         val dm = resources.displayMetrics
-        val w = minOf(dm.widthPixels - dp(32), dp(maxWidthDp))
+        val w = if (tv) {
+            minOf(dm.widthPixels - dp(64), dp(maxOf(maxWidthDp, 460)))
+        } else {
+            minOf(dm.widthPixels - dp(32), dp(maxWidthDp))
+        }
         val h = if (fixedHeightRatio > 0f) {
             minOf((dm.heightPixels * fixedHeightRatio).toInt(), dp(680))
         } else {
@@ -392,6 +513,31 @@ internal fun Context.trameDialog(
         }
         setLayout(w, h)
         setGravity(Gravity.CENTER)
+        if (tv) {
+            clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+        }
+    }
+    if (tv) {
+        dialog.setOnShowListener {
+            card.post {
+                val bodyHasFocus = (2 until card.childCount).any { card.getChildAt(it).hasFocus() }
+                if (!bodyHasFocus) {
+                    for (i in 2 until card.childCount) {
+                        val child = card.getChildAt(i)
+                        val target = when {
+                            child is ViewGroup -> child.findFirstFocusable()
+                            child.isFocusable && child.isEnabled -> child
+                            else -> null
+                        }
+                        if (target != null) {
+                            target.requestFocus()
+                            break
+                        }
+                    }
+                }
+            }
+        }
     }
     return dialog
 }

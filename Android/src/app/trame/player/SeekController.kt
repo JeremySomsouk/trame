@@ -109,9 +109,9 @@ internal class SeekController(
             marginEnd = context.dp(8)
         })
         island.addView(ahead, LayoutParams(context.dp(46), context.dp(46)))
-        transport.addView(backMinute, LayoutParams(-2, context.dp(38)).apply { marginEnd = context.dp(6) })
+        transport.addView(backMinute, LayoutParams(-2, context.dp(48)).apply { marginEnd = context.dp(6) })
         transport.addView(island, LayoutParams(-2, -2))
-        transport.addView(aheadMinute, LayoutParams(-2, context.dp(38)).apply { marginStart = context.dp(6) })
+        transport.addView(aheadMinute, LayoutParams(-2, context.dp(48)).apply { marginStart = context.dp(6) })
         addView(transport, LayoutParams(-1, -2).apply { bottomMargin = context.dp(6) })
 
         val timeline = context.row()
@@ -124,7 +124,7 @@ internal class SeekController(
 
         utilityScrollRow.clipChildren = false
         utilityScrollRow.clipToPadding = false
-        utilityScrollRow.addView(speedButton, LayoutParams(-2, context.dp(38)).apply { marginEnd = context.dp(8) })
+        utilityScrollRow.addView(speedButton, LayoutParams(-2, context.dp(48)).apply { marginEnd = context.dp(8) })
         val utilityBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -133,8 +133,6 @@ internal class SeekController(
         }
         val scroller = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
-            clipChildren = false
-            clipToPadding = false
             addView(utilityScrollRow)
         }
         utilityBar.addView(scroller, LayoutParams(0, -2, 1f))
@@ -176,14 +174,14 @@ internal class SeekController(
 
     fun setBottomActions(actions: List<View>, trailing: View) {
         utilityScrollRow.removeAllViews()
-        utilityScrollRow.addView(speedButton, LayoutParams(-2, context.dp(38)).apply { marginEnd = context.dp(8) })
+        utilityScrollRow.addView(speedButton, LayoutParams(-2, context.dp(48)).apply { marginEnd = context.dp(8) })
         actions.forEachIndexed { index, view ->
-            utilityScrollRow.addView(view, LayoutParams(-2, context.dp(38)).apply {
+            utilityScrollRow.addView(view, LayoutParams(-2, context.dp(48)).apply {
                 if (index < actions.lastIndex) marginEnd = context.dp(8)
             })
         }
         trailingSlot.removeAllViews()
-        trailingSlot.addView(trailing, FrameLayout.LayoutParams(context.dp(44), context.dp(44)))
+        trailingSlot.addView(trailing, FrameLayout.LayoutParams(context.dp(48), context.dp(48)))
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {

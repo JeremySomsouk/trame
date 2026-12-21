@@ -11,11 +11,17 @@ public enum InterfaceLanguage {
   private static let translations: [String: [String: String]] = {
     guard let file = Bundle.cinemaResources.url(forResource: "interface", withExtension: "tsv"),
       let data = try? String(contentsOf: file, encoding: .utf8) else { return [:] }
-    let rows = data.split(whereSeparator: \.isNewline).map { $0.components(separatedBy: "\t") }
+    let rows = data.split(whereSeparator: \.isNewline)
+      .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+      .map { $0.components(separatedBy: "\t") }
     guard let header = rows.first else { return [:] }
-    return Dictionary(uniqueKeysWithValues: rows.dropFirst().map {
-      ($0[0], Dictionary(uniqueKeysWithValues: zip(header, $0)))
-    })
+    return Dictionary(
+      rows.dropFirst().compactMap { row -> (String, [String: String])? in
+        guard let key = row.first, !key.isEmpty else { return nil }
+        return (key, Dictionary(uniqueKeysWithValues: zip(header, row)))
+      },
+      uniquingKeysWith: { _, latest in latest }
+    )
   }()
   public static func text(_ key: String, language: String = tag) -> String {
     translations[key]?[String(language.prefix(2))] ?? key

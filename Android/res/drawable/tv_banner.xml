@@ -1,0 +1,16 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <size android:width="320dp" android:height="180dp" />
+            <gradient
+                android:angle="315"
+                android:startColor="#1E2026"
+                android:centerColor="#141519"
+                android:endColor="#101113" />
+            <stroke android:width="2dp" android:color="#33FF967A" />
+        </shape>
+    </item>
+    <item android:width="96dp" android:height="96dp" android:gravity="center">
+        <bitmap android:src="@drawable/trame" android:gravity="fill" />
+    </item>
+</layer-list>

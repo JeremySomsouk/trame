@@ -29,11 +29,11 @@ jobs:
         env:
           BUILD_TAG: ${{ github.ref_name }}
         run: ./scripts/build-app.sh --release "$BUILD_TAG"
-      - name: Save the release archive
+      - name: Save the macOS release archive
         if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v4
         with:
-          name: trame-release
+          name: trame-macos-release
           path: dist/Trame-${{ github.ref_name }}-macOS-universal.zip
           if-no-files-found: error
 
@@ -44,12 +44,36 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install Android build targets
+      - name: Install Android build targets and Kotlin compiler
         run: |
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
-      - name: Validate the Android package with a disposable signing key
-        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006" ./scripts/build-android.sh
+          SDKMGR="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMGR" --licenses >/dev/null || true
+          "$SDKMGR" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
+          if ! command -v kotlinc >/dev/null 2>&1; then
+            curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.2.0/kotlin-compiler-2.2.0.zip -o /tmp/kotlinc.zip
+            unzip -q /tmp/kotlinc.zip -d "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Build Android & Android TV APK
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.1.12297006
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BUILD_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            ./scripts/build-android.sh --release "$BUILD_TAG"
+          else
+            ./scripts/build-android.sh
+          fi
+      - name: Save the Android release APK
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: trame-android-release
+          path: dist/Trame-${{ github.ref_name }}-Android.apk
+          if-no-files-found: error
 
   publish:
     needs: [build, android]
@@ -60,12 +84,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: trame-release
+          name: trame-macos-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: trame-android-release
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" "Trame-$TAG-macOS-universal.zip" \
+          gh release create "$TAG" \
+            "Trame-$TAG-macOS-universal.zip" \
+            "Trame-$TAG-Android.apk" \
             --verify-tag --title "Trame ${TAG#v}" --generate-notes

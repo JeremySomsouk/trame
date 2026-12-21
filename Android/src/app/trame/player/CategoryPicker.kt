@@ -44,12 +44,16 @@ internal class CategoryIndex(groups: List<String>) {
 }
 
 internal fun Context.showCategoryPicker(index: CategoryIndex, selected: String, select: (String) -> Unit) {
-    val body = column().apply { isFocusableInTouchMode = true }
+    val body = column().apply {
+        isFocusableInTouchMode = true
+        pad(Spacing.LG, Spacing.MD)
+    }
     val search = SearchView(this).apply {
         setIconifiedByDefault(false)
         queryHint = tr("Rechercher une catégorie…")
+        pillSurface(panel, 0x30ffffff, 12)
     }
-    body.addView(search)
+    body.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(Spacing.MD) })
     val list = ListView(this)
     val empty = label(tr("Aucune catégorie trouvée"), 14f, muted).apply { gravity = Gravity.CENTER }
     val results = FrameLayout(this).apply { addView(list); addView(empty) }

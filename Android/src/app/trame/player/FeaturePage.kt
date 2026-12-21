@@ -14,17 +14,29 @@ internal class FeaturePage(
     private val favorite: (Title) -> Unit,
     private val bindPoster: (ImageView, Title, Int) -> Unit,
     private val cancelPoster: (ImageView) -> Unit,
+    private val onAddSource: () -> Unit = {},
     private val explore: (String) -> Unit = {}
 ) : ScrollView(context) {
     private val sections = context.column()
     private val images = mutableListOf<ImageView>()
     private var shown: HomeFeed? = null
+    private var heroPlayButton: View? = null
 
     init {
         isFillViewport = true
-        val body = context.column().apply { pad(16, 12) }
+        clipChildren = false
+        val body = context.column().apply {
+            pad(Spacing.LG, Spacing.MD)
+            clipChildren = false
+            clipToPadding = false
+        }
         addView(body)
-        body.addView(context.label(tr("À l’affiche"), 27f, bold = true).apply { setPadding(0, 0, 0, context.dp(14)) })
+        body.addView(context.label(tr("À l’affiche"), 27f, bold = true).apply {
+            setPadding(0, 0, 0, context.dp(Spacing.LG))
+            markHeading()
+        })
+        sections.clipChildren = false
+        sections.clipToPadding = false
         body.addView(sections)
     }
 
@@ -32,6 +44,7 @@ internal class FeaturePage(
         images.forEach(cancelPoster)
         images.clear()
         sections.removeAllViews()
+        heroPlayButton = null
         shown = null
     }
 
@@ -47,6 +60,35 @@ internal class FeaturePage(
         }
 
         val demo = editions.any { it.url == lead.url }
+        if (demo) {
+            val setupCard = context.row().apply {
+                background = context.shape(panel, 12).apply {
+                    setStroke(context.dp(1).coerceAtLeast(1), 0x40ff967a)
+                }
+                pad(Spacing.LG, Spacing.MD)
+                isClickable = true
+                tvFocusRing(12, 1.02f)
+                setOnClickListener { onAddSource() }
+                val textCol = context.column().apply {
+                    addView(context.label(
+                        if (context.isTv()) tr("Configurer depuis un téléphone") else tr("Ajouter une source"),
+                        15f, coral, bold = true
+                    ))
+                    addView(context.label(
+                        tr("Scanner un QR code pour saisir Xtream ou M3U"),
+                        12f, muted
+                    ).apply { setPadding(0, context.dp(2), 0, 0) })
+                }
+                addView(textCol, weight())
+                addView(context.label("+ " + tr("Source"), 13f, paper, bold = true).apply {
+                    pad(12, 6)
+                    pillSurface(0x28ff967a, 0x66ff967a, 16)
+                })
+            }
+            sections.addView(setupCard, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = context.dp(Spacing.MD)
+            })
+        }
         sections.addView(hero(lead, when {
             latest != null -> tr("Dernière lecture").uppercase(InterfaceLanguage.locale)
             demo -> tr("Éditions Trame").uppercase(InterfaceLanguage.locale)
@@ -56,26 +98,36 @@ internal class FeaturePage(
         rail(tr("Autres lectures récentes"), feed.recent.drop(1))
         rail(if (demo) tr("Les études de mouvement") else tr("Recommandations"),
             if (latest == null) feed.recommendations.drop(1) else feed.recommendations)
+        if (context.isTv() && !hasFocus()) {
+            heroPlayButton?.post { if (isShown && !hasFocus()) heroPlayButton?.requestFocus() }
+        }
     }
 
     private fun discoverRail(filters: List<QuickFilter>) {
         if (filters.isEmpty()) return
         sections.addView(context.label(tr("Explorer"), 18f, bold = true).apply {
             setPadding(0, context.dp(22), 0, context.dp(10))
+            markHeading()
         })
-        val scroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
-        val pills = context.row()
+        val scroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, context.dp(4), 0, context.dp(4))
+        }
+        val pills = context.row().apply { clipChildren = false }
         for ((index, chip) in filters.withIndex()) {
             val caption = tr(chip.rawLabel) + if (chip.count > 0) " · ${chip.count}" else ""
             val button = context.action(caption) { explore(chip.path) }.apply {
-                minHeight = context.dp(38)
-                minimumHeight = context.dp(38)
-                pad(13, 0)
+                minHeight = context.dp(48)
+                minimumHeight = context.dp(48)
+                pad(14, 0)
                 textSize = 13f
-                surface(panel, 18)
+                surface(panel, 24)
+                tvFocusRing(24, 1.05f)
             }
-            pills.addView(button, LinearLayout.LayoutParams(-2, context.dp(38)).apply {
-                if (index < filters.lastIndex) marginEnd = context.dp(8)
+            pills.addView(button, LinearLayout.LayoutParams(-2, context.dp(48)).apply {
+                if (index < filters.lastIndex) marginEnd = context.dp(Spacing.SM)
             })
         }
         scroll.addView(pills)
@@ -119,28 +171,30 @@ internal class FeaturePage(
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, 0, 0, context.dp(12))
         })
-        val controls = context.row()
+        val controls = context.row().apply { clipChildren = false }
         val playLabel = when {
             item.episodes -> tr("Épisodes")
             item.progress > 0f -> tr("Reprendre")
             else -> tr("Regarder")
         }
         val play = context.action(playLabel) { watch(item) }.apply {
-            surface(coral, 6)
+            surface(coral, 8)
+            tvFocusRing(8, 1.05f)
             setTextColor(ink)
-            pad(15, 0)
+            pad(16, 0)
             val icon = context.getDrawable(R.drawable.ic_play)!!.mutate().apply {
                 setTint(ink)
                 setBounds(0, 0, context.dp(15), context.dp(15))
             }
             setCompoundDrawables(icon, null, null, null)
-            compoundDrawablePadding = context.dp(8)
+            compoundDrawablePadding = context.dp(Spacing.SM)
         }
+        heroPlayButton = play
         controls.addView(play)
         val heart = context.iconButton(if (item.favorite) R.drawable.ic_heart_on else R.drawable.ic_heart,
             item.favoriteAction) { favorite(item) }
         controls.addView(heart, LinearLayout.LayoutParams(context.dp(48), context.dp(48)).apply {
-            marginStart = context.dp(8)
+            marginStart = context.dp(Spacing.MD)
         })
         caption.addView(controls)
         return hero
@@ -151,16 +205,25 @@ internal class FeaturePage(
         sections.addView(context.label(heading, 18f, bold = true).apply {
             setPadding(0, context.dp(24), 0, context.dp(10))
         })
-        val rail = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
-        val cards = context.row().apply { gravity = Gravity.TOP }
+        val rail = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, context.dp(4), 0, context.dp(6))
+        }
+        val cards = context.row().apply {
+            gravity = Gravity.TOP
+            clipChildren = false
+        }
         val personal = items.any { item -> editions.none { it.url == item.url } }
         val height = if (personal) 138 else 87
         for ((index, item) in items.withIndex()) {
             val portrait = personal && (item.category == Category.MOVIES || item.category == Category.SERIES)
             val width = if (portrait) height * 2 / 3 else height * 16 / 9
             val card = context.column().apply {
-                surface(ink, 5)
-                isFocusable = true
+                surface(ink, 8)
+                pad(4, 4)
+                tvFocusRing(8, 1.04f)
                 contentDescription = if (item.episodes) tr("Épisodes de {0}", item.name) else tr("Lire") + " " + item.name
                 setOnClickListener { watch(item) }
             }

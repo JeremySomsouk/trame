@@ -3,19 +3,10 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Layered glass screen backdrop -->
     <path
-        android:fillColor="#2EFFFFFF"
-        android:pathData="M4.5,6.5H19.5A2,2 0 0,1 21.5,8.5V19A2,2 0 0,1 19.5,21H4.5A2,2 0 0,1 2.5,19V8.5A2,2 0 0,1 4.5,6.5Z" />
-    <!-- Stacked episode top edge & outer cinema frame -->
-    <path
-        android:pathData="M6.5,3.5H17.5 M4.5,6.5H19.5A2,2 0 0,1 21.5,8.5V19A2,2 0 0,1 19.5,21H4.5A2,2 0 0,1 2.5,19V8.5A2,2 0 0,1 4.5,6.5Z"
-        android:strokeWidth="2.0"
+        android:pathData="M5,4.6 H19 A2,2 0 0,1 21,6.6 V14.8 A2,2 0 0,1 19,16.8 H5 A2,2 0 0,1 3,14.8 V6.6 A2,2 0 0,1 5,4.6 Z M12,16.8 V20 M8.2,20 H15.8"
+        android:strokeWidth="1.85"
         android:strokeColor="#FFFFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
-    <!-- Solid crisp play glyph inside frame -->
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M10.2,10.6L15.4,13.75L10.2,16.9Z" />
 </vector>

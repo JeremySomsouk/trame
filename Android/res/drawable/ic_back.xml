@@ -3,13 +3,9 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Translucent directional backdrop -->
     <path
-        android:fillColor="#2CFFFFFF"
-        android:pathData="M12,4A8,8 0 1,1 4,12A8,8 0 0,1 12,4Z" />
-    <path
-        android:pathData="M14.5,7.2L9.2,12L14.5,16.8"
-        android:strokeWidth="2.2"
+        android:pathData="M14.5,6.5 L9,12 L14.5,17.5"
+        android:strokeWidth="2.1"
         android:strokeColor="#FFFFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />

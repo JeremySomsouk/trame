@@ -69,6 +69,7 @@ Direct	Live	En directo	In diretta	Live	Live
 TV en direct	Live TV	TV en directo	TV in diretta	Live-TV	Live-tv
 Films	Movies	Películas	Film	Filme	Films
 Film	Movie	Película	Film	Film	Film
+Série	Series	Serie	Serie	Serie	Serie
 Séries	Series	Series	Serie	Serien	Series
 Chaînes en direct	Live channels	Canales en directo	Canali in diretta	Live-Sender	Livezenders
 Toutes les chaînes en direct	All live channels	Todos los canales en directo	Tutti i canali in diretta	Alle Live-Sender	Alle livezenders
@@ -290,3 +291,36 @@ Sauvegarde importée.	Backup imported.	Copia de seguridad importada.	Backup impo
 Mot de passe incorrect ou fichier invalide.	Wrong password or invalid file.	Contraseña incorrecta o archivo no válido.	Password errata o file non valido.	Falsches Passwort oder ungültige Datei.	Onjuist wachtwoord of ongeldig bestand.
 Enregistrer	Save	Guardar	Salva	Speichern	Opslaan
 Importer	Import	Importar	Importa	Importieren	Importeren
+Chargement…	Loading…	Cargando…	Caricamento…	Wird geladen…	Laden…
+Chargement des catégories…	Loading categories…	Cargando categorías…	Caricamento categorie…	Kategorien werden geladen…	Categorieën laden…
+Configurer depuis un téléphone	Set up from phone	Configurar desde el teléfono	Configura dal telefono	Vom Telefon einrichten	Instellen vanaf telefoon
+Scanner un QR code pour saisir Xtream ou M3U	Scan a QR code to enter Xtream or M3U	Escanea un código QR para añadir Xtream o M3U	Scansiona un codice QR per inserire Xtream o M3U	QR-Code scannen, um Xtream oder M3U einzugeben	Scan een QR-code om Xtream of M3U in te voeren
+Configurer par QR code	Set up via QR code	Configurar con código QR	Configura con codice QR	Per QR-Code einrichten	Instellen via QR-code
+Scannez ce QR code avec votre téléphone sur le même réseau Wi-Fi.	Scan this QR code with your phone on the same Wi-Fi network.	Escanea este código QR con tu teléfono en la misma red Wi-Fi.	Scansiona questo codice QR con il telefono sulla stessa rete Wi-Fi.	Scanne diesen QR-Code mit deinem Telefon im selben WLAN.	Scan deze QR-code met je telefoon op hetzelfde wifi-netwerk.
+Ou ouvrez cette adresse dans un navigateur :	Or open this address in a browser:	O abre esta dirección en un navegador:	Oppure apri questo indirizzo in un browser:	Oder öffne diese Adresse im Browser:	Of open dit adres in een browser:
+En attente de votre téléphone…	Waiting for your phone…	Esperando a tu teléfono…	In attesa del telefono…	Warte auf dein Telefon…	Wachten op je telefoon…
+Configuration reçue depuis votre téléphone.	Configuration received from your phone.	Configuración recibida desde tu teléfono.	Configurazione ricevuta dal telefono.	Konfiguration vom Telefon empfangen.	Configuratie ontvangen vanaf je telefoon.
+Connectez cet appareil au Wi-Fi ou à Ethernet pour utiliser la configuration par QR code.	Connect this device to Wi-Fi or Ethernet to use QR code setup.	Conecta este dispositivo a Wi-Fi o Ethernet para usar la configuración por QR.	Connetti questo dispositivo al Wi-Fi o a Ethernet per usare la configurazione QR.	Verbinde dieses Gerät mit WLAN oder Ethernet, um die QR-Code-Einrichtung zu nutzen.	Verbind dit apparaat met wifi of ethernet om QR-code-instelling te gebruiken.
+Impossible de démarrer le serveur local.	Unable to start the local setup server.	No se pudo iniciar el servidor local.	Impossibile avviare il server locale.	Lokaler Einrichtungsserver konnte nicht gestartet werden.	Kan de lokale instelserver niet starten.
+Mises à jour	Updates	Actualizaciones	Aggiornamenti	Updates	Updates
+Vérifier les mises à jour	Check for updates	Buscar actualizaciones	Verifica aggiornamenti	Nach Updates suchen	Controleren op updates
+Version actuelle : {0}	Current version: {0}	Versión actual: {0}	Versione attuale: {0}	Aktuelle Version: {0}	Huidige versie: {0}
+Recherche de mises à jour…	Checking for updates…	Buscando actualizaciones…	Ricerca aggiornamenti…	Suche nach Updates…	Controleren op updates…
+Mise à jour disponible	Update available	Actualización disponible	Aggiornamento disponibile	Update verfügbar	Update beschikbaar
+Une nouvelle version ({0}) est disponible.	A new version ({0}) is available.	Hay una nueva version ({0}) disponible.	È disponibile una nuova versione ({0}).	Eine neue Version ({0}) ist verfügbar.	Er is een nieuwe versie ({0}) beschikbaar.
+Vous utilisez déjà la dernière version ({0}).	You are already on the latest version ({0}).	Ya tienes la última versión ({0}).	Stai già usando l’ultima versione ({0}).	Du verwendest bereits die neueste Version ({0}).	Je gebruikt al de nieuwste versie ({0}).
+Télécharger et installer	Download and install	Descargar e instalar	Scarica e installa	Herunterladen und installieren	Downloaden en installeren
+Téléchargement…	Downloading…	Descargando…	Download…	Wird heruntergeladen…	Downloaden…
+Téléchargement : {0} %	Downloading: {0}%	Descargando: {0} %	Download: {0}%	Download: {0} %	Downloaden: {0}%
+Installation de la mise à jour…	Installing update…	Instalando actualización…	Installazione aggiornamento…	Update wird installiert…	Update installeren…
+Autorisez l’installation d’applications depuis Trame dans les paramètres, puis réessayez.	Allow installing apps from Trame in Settings, then try again.	Permite instalar aplicaciones desde Trame en Ajustes e inténtalo de nuevo.	Consenti l’installazione di app da Trame nelle Impostazioni, poi riprova.	Erlaube die App-Installation aus Trame in den Einstellungen und versuche es erneut.	Sta het installeren van apps vanuit Trame toe in Instellingen en probeer opnieuw.
+Impossible de vérifier les mises à jour.	Unable to check for updates.	No se pudieron buscar actualizaciones.	Impossibile verificare gli aggiornamenti.	Updates konnten nicht geprüft werden.	Kan niet controleren op updates.
+Impossible de télécharger la mise à jour.	Unable to download the update.	No se pudo descargar la actualización.	Impossibile scaricare l’aggiornamento.	Update konnte nicht heruntergeladen werden.	Kan de update niet downloaden.
+Plus tard	Later	Más tarde	Più tardi	Später	Later
+Ouvrir la page de téléchargement	Open download page	Abrir página de descarga	Apri pagina di download	Download-Seite öffnen	Downloadpagina openen
+Aucun sélecteur de fichiers n’est disponible sur cet appareil. Utilisez une adresse ou le QR code.	No file picker is available on this device. Use a URL or QR code instead.	No hay selector de archivos en este dispositivo. Usa una URL o el código QR.	Nessun selettore di file disponibile su questo dispositivo. Usa un URL o il codice QR.	Auf diesem Gerät ist keine Dateiauswahl verfügbar. Verwende eine URL oder den QR-Code.	Geen bestandskiezer beschikbaar op dit apparaat. Gebruik een URL of de QR-code.
+Épisode précédent	Previous episode	Episodio anterior	Episodio precedente	Vorherige Folge	Vorige aflevering
+Envoyer au téléviseur	Send to TV	Enviar al televisor	Invia alla TV	An Fernseher senden	Naar tv sturen
+Envoyé à Trame	Sent to Trame	Enviado a Trame	Inviato a Trame	An Trame gesendet	Verzonden naar Trame
+Votre appareil importe la source. Vous pouvez fermer cette page.	Your device is importing the source now. You can close this page.	Tu dispositivo está importando la fuente. Puedes cerrar esta página.	Il dispositivo sta importando la sorgente. Puoi chiudere questa pagina.	Dein Gerät importiert die Quelle. Du kannst diese Seite schließen.	Je apparaat importeert nu de bron. Je kunt deze pagina sluiten.
+Session expirée. Scannez à nouveau le QR code affiché à l’écran.	Session expired. Please scan the QR code on screen again.	Sesión caducada. Escanea de nuevo el código QR en pantalla.	Sessione scaduta. Scansiona di nuovo il codice QR sullo schermo.	Sitzung abgelaufen. Bitte scanne den QR-Code auf dem Bildschirm erneut.	Sessie verlopen. Scan de QR-code op het scherm opnieuw.

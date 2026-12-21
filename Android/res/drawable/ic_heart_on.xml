@@ -3,12 +3,7 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Outer luminous glow halo -->
-    <path
-        android:fillColor="#38FFFFFF"
-        android:pathData="M12,21.5C12,21.5 2.5,15.6 2.5,9.1C2.5,5.6 5.2,3 8.6,3C10.3,3 11.5,3.8 12,4.8C12.5,3.8 13.7,3 15.4,3C18.8,3 21.5,5.6 21.5,9.1C21.5,15.6 12,21.5 12,21.5Z" />
-    <!-- Crisp solid heart core -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M12,19.8C12,19.8 4.2,14.8 4.2,9.3C4.2,6.6 6.3,4.6 8.8,4.6C10.3,4.6 11.4,5.4 12,6.4C12.6,5.4 13.7,4.6 15.2,4.6C17.7,4.6 19.8,6.6 19.8,9.3C19.8,14.8 12,19.8 12,19.8Z" />
+        android:pathData="M12,20.6 C12,20.6 3.4,15.2 3.4,9.3 C3.4,6.2 5.8,3.9 8.7,3.9 C10.4,3.9 11.5,4.7 12,5.8 C12.5,4.7 13.6,3.9 15.3,3.9 C18.2,3.9 20.6,6.2 20.6,9.3 C20.6,15.2 12,20.6 12,20.6 Z" />
 </vector>

@@ -24,10 +24,12 @@ internal object InterfaceLanguage {
         tag = context.getSharedPreferences("display", 0).getString("interfaceLanguage", "fr") ?: "fr"
         entries = context.assets.open("interface.tsv").bufferedReader().use { reader ->
             val header = reader.readLine().split('\t')
-            reader.lineSequence().associate { line ->
-                val row = line.split('\t')
-                row.first() to header.zip(row).toMap()
-            }
+            reader.lineSequence()
+                .filter { it.isNotBlank() }
+                .associate { line ->
+                    val row = line.split('\t')
+                    row.first() to header.zip(row).toMap()
+                }
         }
     }
     fun choose(context: Context, value: String) {

@@ -1,6 +1,18 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ -d "$HOME/.cargo/bin" ]]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
+
+tag=
+if [[ ${1:-} == --release ]]; then
+  tag=${2:-}
+  if [[ ! $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo 'Usage: ./scripts/build-android.sh [--release vX.Y.Z]' >&2
+    exit 2
+  fi
+  shift 2
+fi
+
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/homebrew/share/android-commandlinetools}}
 if [[ ! -d "$sdk" && -d /opt/homebrew/share/android-commandlinetools ]]; then
   sdk=/opt/homebrew/share/android-commandlinetools
@@ -23,9 +35,26 @@ cp -R Android/res/. "$res/"
 cp Shared/Resources/*.mp4 "$res/raw/"
 cp Shared/Resources/*.jpg "$res/drawable-nodpi/"
 cp Shared/Resources/Marque.png "$res/drawable-nodpi/trame.png"
+
+manifest="$stage/AndroidManifest.xml"
+cp Android/AndroidManifest.xml "$manifest"
+if [[ -n $tag ]]; then
+  ver="${tag#v}"
+  IFS=. read -r major minor patch <<< "$ver"
+  code=$((major * 10000 + minor * 100 + patch))
+  python3 - "$manifest" "$ver" "$code" <<'PY'
+import re, sys
+path, ver, code = sys.argv[1], sys.argv[2], sys.argv[3]
+text = open(path, 'r', encoding='utf-8').read()
+text = re.sub(r'android:versionName="[^"]*"', f'android:versionName="{ver}"', text)
+text = re.sub(r'android:versionCode="[^"]*"', f'android:versionCode="{code}"', text)
+open(path, 'w', encoding='utf-8').write(text)
+PY
+fi
+
 "$tools/aapt2" compile --dir "$res" -o "$stage/resources.zip"
 "$tools/aapt2" compile --dir "$vlc/res" -o "$stage/vlc-resources.zip"
-"$tools/aapt2" link -I "$platform" --manifest Android/AndroidManifest.xml \
+"$tools/aapt2" link -I "$platform" --manifest "$manifest" \
   --extra-packages org.videolan --java "$stage/generated" -0 mp4 -o "$stage/app.apk" "$stage/resources.zip" "$stage/vlc-resources.zip"
 compiler=${KOTLINC:-$(command -v kotlinc || true)}
 if [[ -z $compiler ]]; then compiler="/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc"; fi
@@ -52,21 +81,39 @@ fi
 (cd "$stage" && zip -qr app.apk assets && zip -q -0 app.apk lib/*/*.so)
 "$tools/zipalign" -P 16 -f 4 "$stage/app.apk" "$stage/aligned.apk"
 
-# Keep the personal sideload identity across builds. Only the signed APK is distributed.
-keydir="$PWD/.android-signing"
-(
-  umask 077
-  mkdir -p "$keydir"
-  if [[ ! -e "$keydir/trame.p12" ]]; then
-    if [[ ! -f "$keydir/password" ]]; then openssl rand -hex 32 > "$keydir/password"; fi
-    keytool -genkeypair -noprompt -keystore "$keydir/trame.p12" -storetype PKCS12 \
-      -storepass:file "$keydir/password" -alias trame -keyalg RSA -keysize 3072 \
-      -validity 10000 -dname "CN=Trame Local"
-  fi
-)
-"$tools/apksigner" sign --ks "$keydir/trame.p12" --ks-pass "file:$keydir/password" \
+# Sign with CI keystore secrets if provided, otherwise keep the personal sideload identity across local builds.
+if [[ -n ${ANDROID_KEYSTORE_BASE64:-} && -n ${ANDROID_KEYSTORE_PASSWORD:-} ]]; then
+  (
+    umask 077
+    printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$stage/release.p12"
+    printf '%s' "$ANDROID_KEYSTORE_PASSWORD" > "$stage/password"
+  )
+  ks="$stage/release.p12"
+  ks_pass="$stage/password"
+else
+  keydir="$PWD/.android-signing"
+  (
+    umask 077
+    mkdir -p "$keydir"
+    if [[ ! -e "$keydir/trame.p12" ]]; then
+      if [[ ! -f "$keydir/password" ]]; then openssl rand -hex 32 > "$keydir/password"; fi
+      keytool -genkeypair -noprompt -keystore "$keydir/trame.p12" -storetype PKCS12 \
+        -storepass:file "$keydir/password" -alias trame -keyalg RSA -keysize 3072 \
+        -validity 10000 -dname "CN=Trame Local"
+    fi
+  )
+  ks="$keydir/trame.p12"
+  ks_pass="$keydir/password"
+fi
+
+"$tools/apksigner" sign --ks "$ks" --ks-pass "file:$ks_pass" \
   --out "$stage/Trame.apk" "$stage/aligned.apk"
 "$tools/apksigner" verify --verbose "$stage/Trame.apk"
 "$tools/zipalign" -P 16 -c 4 "$stage/Trame.apk"
-mv "$stage/Trame.apk" dist/Trame.apk
-echo 'dist/Trame.apk'
+cp "$stage/Trame.apk" dist/Trame.apk
+if [[ -n $tag ]]; then
+  mv "$stage/Trame.apk" "dist/Trame-$tag-Android.apk"
+  echo "dist/Trame-$tag-Android.apk"
+else
+  echo 'dist/Trame.apk'
+fi

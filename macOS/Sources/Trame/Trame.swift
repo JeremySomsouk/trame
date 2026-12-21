@@ -8,10 +8,11 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 struct TrameApp: App {
   @StateObject private var library = Library()
   @StateObject private var playerWindow = PlaybackWindow()
+  @StateObject private var updater = AppUpdater()
 
   var body: some Scene {
     Window("Trame", id: "library") {
-      Studio(library: library, playerWindow: playerWindow).preferredColorScheme(.dark)
+      Studio(library: library, playerWindow: playerWindow, updater: updater).preferredColorScheme(.dark)
     }
     .defaultSize(width: 1160, height: 760)
     .windowStyle(.hiddenTitleBar)
@@ -181,6 +182,7 @@ struct Studio: View {
   @AppStorage("preferredSubtitleLanguage") private var preferredSubtitle = ""
   @ObservedObject var library: Library
   let playerWindow: PlaybackWindow
+  @ObservedObject var updater: AppUpdater
   @ViewState private var page = Page.home
   @ViewState private var adding = false
   @ViewState private var backupAction: BackupAction?
@@ -237,7 +239,12 @@ struct Studio: View {
           Button(tr("Effacer tout l’historique"), role: .destructive) { library.clearHistory() }
             .disabled(library.recent.isEmpty)
         }
-        if let status = library.committing
+        if updater.downloading {
+          HStack(spacing: 6) {
+            ProgressView().controlSize(.small)
+            Text(tr("Téléchargement…")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+          }
+        } else if let status = library.committing
           ? tr("Enregistrement…") : library.syncing ? tr("Actualisation…") : library.syncStatus
         {
           Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -341,6 +348,39 @@ struct Studio: View {
         }
       }.keyboardShortcut("o").hidden()
     }
+    .task {
+      await updater.checkForUpdates(manual: false)
+    }
+    .alert(
+      tr("Mise à jour disponible"),
+      isPresented: Binding(
+        get: { updater.availableRelease != nil },
+        set: { if !$0 { updater.availableRelease = nil } }
+      ),
+      presenting: updater.availableRelease
+    ) { release in
+      Button(tr("Télécharger et installer")) {
+        Task { await updater.downloadAndInstall(release) }
+      }
+      Button(tr("Plus tard"), role: .cancel) {
+        updater.dismissRelease(release)
+      }
+    } message: { release in
+      Text(
+        tr("Une nouvelle version ({0}) est disponible.", release.version)
+          + (release.notes.isEmpty ? "" : "\n\n" + String(release.notes.prefix(500))))
+    }
+    .alert(
+      tr("Mises à jour"),
+      isPresented: Binding(
+        get: { updater.statusAlert != nil },
+        set: { if !$0 { updater.statusAlert = nil } }
+      )
+    ) {
+      Button(tr("Fermer")) { updater.statusAlert = nil }
+    } message: {
+      Text(updater.statusAlert ?? "")
+    }
   }
 
   private func exploreFacet(_ path: String) {
@@ -399,6 +439,16 @@ struct Studio: View {
         Button(tr("Importer une sauvegarde chiffrée…")) {
           beginImportBackup()
         }.disabled(!library.ready || library.importing || library.syncing)
+      }
+      Section(tr("Mises à jour")) {
+        Button {
+          Task { await updater.checkForUpdates(manual: true) }
+        } label: {
+          Label(
+            tr("Vérifier les mises à jour") + " (v\(updater.currentVersion))",
+            systemImage: "arrow.down.circle"
+          )
+        }.disabled(updater.checking || updater.downloading)
       }
     } label: {
       Image(systemName: "gearshape").font(.system(size: 15))

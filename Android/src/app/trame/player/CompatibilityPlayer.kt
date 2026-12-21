@@ -2,6 +2,9 @@ package app.trame.player
 
 import android.content.Context
 import android.content.res.AssetFileDescriptor
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -11,10 +14,12 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.MediaController
-import android.widget.PopupMenu
+import android.widget.ScrollView
 import java.util.Locale
 import java.util.concurrent.Executors
 import org.videolan.libvlc.LibVLC
@@ -191,72 +196,119 @@ internal class CompatibilityPlayer(
     }
 
     fun tracks(anchor: View, onPickSubtitle: () -> Unit) {
-        val menu = PopupMenu(anchor.context, anchor)
-        for (audio in listOf(true, false)) {
-            val sub = menu.menu.addSubMenu(if (audio) tr("Audio") else tr("Sous-titres"))
-            val tracks = (if (audio) player.audioTracks else player.spuTracks).orEmpty()
-            if (tracks.isEmpty()) sub.add(tr("Aucune piste disponible")).isEnabled = false
-            val selected = if (audio) player.audioTrack else player.spuTrack
-            for (track in tracks) {
-                sub.add(if (track.id == -1) tr("Désactivé") else track.name).apply {
-                    isCheckable = true
-                    isChecked = selected == track.id
-                    setOnMenuItemClickListener {
-                        if (!closed) {
-                            val key = if (audio) "audio" else "subtitles"
-                            pendingChoices.remove(key)
-                            if (audio) preferredAppliedAudio = true else preferredAppliedSub = true
-                            val applied = if (audio) player.setAudioTrack(track.id) else player.setSpuTrack(track.id)
-                            if (applied) choices.putInt(key, track.id)
+        val ctx = anchor.context
+        ctx.trameDialog(tr("Audio et sous-titres"), maxWidthDp = 400, fixedHeightRatio = 0.80f) { dialog ->
+            val body = ctx.column().apply { setPadding(ctx.dp(18), ctx.dp(6), ctx.dp(18), ctx.dp(20)) }
+
+            fun section(title: String, block: LinearLayout.() -> Unit) {
+                body.addView(ctx.label(title.uppercase(InterfaceLanguage.locale), 11f, 0xD8FF967A.toInt(), bold = true).apply {
+                    letterSpacing = 0.08f
+                    setPadding(ctx.dp(6), ctx.dp(14), ctx.dp(6), ctx.dp(8))
+                    markHeading()
+                })
+                val card = ctx.column().apply {
+                    background = GradientDrawable().apply {
+                        setColor(0xFF111217.toInt())
+                        cornerRadius = ctx.dp(16).toFloat()
+                        setStroke(ctx.dp(1).coerceAtLeast(1), 0x1AFFFFFF)
+                    }
+                    clipToOutline = true
+                }
+                card.block()
+                body.addView(card, LinearLayout.LayoutParams(-1, -2))
+            }
+
+            fun LinearLayout.choiceRow(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit = {}) {
+                if (childCount > 0) {
+                    addView(View(ctx).apply { setBackgroundColor(0x14FFFFFF) },
+                        LinearLayout.LayoutParams(-1, ctx.dp(1).coerceAtLeast(1)).apply { marginStart = ctx.dp(16) })
+                }
+                val item = ctx.row().apply {
+                    minimumHeight = ctx.dp(48)
+                    pad(16, 11)
+                    isClickable = enabled
+                    isEnabled = enabled
+                    if (enabled) {
+                        background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, ctx.shape(paper, 0))
+                        tvFocusRing(10, 1.01f)
+                        setOnClickListener {
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            dialog.dismiss()
+                            onClick()
                         }
-                        true
+                    }
+                    addView(ctx.label(label, 14.5f, when {
+                        !enabled -> muted
+                        selected -> coral
+                        else -> paper
+                    }, bold = selected), weight())
+                    if (selected) {
+                        addView(View(ctx).apply { background = ctx.shape(coral, 4) }, LinearLayout.LayoutParams(ctx.dp(8), ctx.dp(8)))
+                    }
+                }
+                addView(item, LinearLayout.LayoutParams(-1, -2))
+            }
+
+            for (audio in listOf(true, false)) {
+                section(if (audio) tr("Audio") else tr("Sous-titres")) {
+                    val list = (if (audio) player.audioTracks else player.spuTracks).orEmpty()
+                    if (list.isEmpty()) {
+                        choiceRow(tr("Aucune piste disponible"), false, enabled = false)
+                    } else {
+                        val selected = if (audio) player.audioTrack else player.spuTrack
+                        for (track in list) {
+                            choiceRow(if (track.id == -1) tr("Désactivé") else track.name, selected == track.id) {
+                                if (!closed) {
+                                    val key = if (audio) "audio" else "subtitles"
+                                    pendingChoices.remove(key)
+                                    if (audio) preferredAppliedAudio = true else preferredAppliedSub = true
+                                    val applied = if (audio) player.setAudioTrack(track.id) else player.setSpuTrack(track.id)
+                                    if (applied) choices.putInt(key, track.id)
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-        val delays = listOf(-500, -100, 0, 100, 500)
-        val audioDelaySub = menu.menu.addSubMenu(tr("Décalage audio"))
-        val currentAudioDelayMs = player.audioDelay / 1000L
-        for (ms in delays) {
-            audioDelaySub.add(if (ms > 0) "+$ms ms" else "$ms ms").apply {
-                isCheckable = true
-                isChecked = currentAudioDelayMs == ms.toLong()
-                setOnMenuItemClickListener {
-                    if (!closed) player.setAudioDelay(ms * 1000L)
-                    true
+
+            val delays = listOf(-500, -100, 0, 100, 500)
+            val currentAudioDelayMs = player.audioDelay / 1000L
+            section(tr("Décalage audio")) {
+                for (ms in delays) {
+                    choiceRow(if (ms > 0) "+$ms ms" else "$ms ms", currentAudioDelayMs == ms.toLong()) {
+                        if (!closed) player.setAudioDelay(ms * 1000L)
+                    }
                 }
             }
-        }
-        val subDelaySub = menu.menu.addSubMenu(tr("Décalage sous-titres"))
-        val currentSubDelayMs = player.spuDelay / 1000L
-        for (ms in delays) {
-            subDelaySub.add(if (ms > 0) "+$ms ms" else "$ms ms").apply {
-                isCheckable = true
-                isChecked = currentSubDelayMs == ms.toLong()
-                setOnMenuItemClickListener {
-                    if (!closed) player.setSpuDelay(ms * 1000L)
-                    true
+            val currentSubDelayMs = player.spuDelay / 1000L
+            section(tr("Décalage sous-titres")) {
+                for (ms in delays) {
+                    choiceRow(if (ms > 0) "+$ms ms" else "$ms ms", currentSubDelayMs == ms.toLong()) {
+                        if (!closed) player.setSpuDelay(ms * 1000L)
+                    }
                 }
             }
-        }
-        val prefs = context.getSharedPreferences("trame", Context.MODE_PRIVATE)
-        val currentSize = prefs.getString("subtitleSize", "normal")
-        val sizeSub = menu.menu.addSubMenu(tr("Taille des sous-titres"))
-        for ((key, label) in listOf("small" to tr("Petite"), "normal" to tr("Normale"), "large" to tr("Grande"))) {
-            sizeSub.add(label).apply {
-                isCheckable = true
-                isChecked = currentSize == key
-                setOnMenuItemClickListener {
-                    prefs.edit().putString("subtitleSize", key).apply()
-                    true
+
+            val prefs = ctx.getSharedPreferences("trame", Context.MODE_PRIVATE)
+            val currentSize = prefs.getString("subtitleSize", "normal")
+            section(tr("Taille des sous-titres")) {
+                for ((key, label) in listOf("small" to tr("Petite"), "normal" to tr("Normale"), "large" to tr("Grande"))) {
+                    choiceRow(label, currentSize == key) {
+                        prefs.edit().putString("subtitleSize", key).apply()
+                    }
                 }
             }
-        }
-        menu.menu.add(tr("Charger un sous-titre…")).setOnMenuItemClickListener {
-            onPickSubtitle()
-            true
-        }
-        menu.show()
+
+            body.addView(ctx.secondaryCta(tr("Charger un sous-titre…")) {
+                dialog.dismiss()
+                onPickSubtitle()
+            }.apply { setTextColor(coral) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(16) })
+
+            addView(ScrollView(ctx).apply {
+                isVerticalScrollBarEnabled = false
+                addView(body)
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
+        }.show()
     }
 
     private fun restoreTracks() {

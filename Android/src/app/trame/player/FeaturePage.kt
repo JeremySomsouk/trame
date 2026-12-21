@@ -15,6 +15,7 @@ internal class FeaturePage(
     private val bindPoster: (ImageView, Title, Int) -> Unit,
     private val cancelPoster: (ImageView) -> Unit,
     private val onAddSource: () -> Unit = {},
+    private val onLongPress: (Title) -> Unit = {},
     private val explore: (String) -> Unit = {}
 ) : ScrollView(context) {
     private val sections = context.column()
@@ -143,6 +144,7 @@ internal class FeaturePage(
         val hero = RelativeLayout(context).apply {
             background = context.shape(panel, 8)
             clipToOutline = true
+            setOnLongClickListener { onLongPress(item); true }
         }
         val caption = context.column().apply {
             id = View.generateViewId()
@@ -169,8 +171,31 @@ internal class FeaturePage(
         caption.addView(context.label(item.subtitle, 14f).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, 0, context.dp(12))
+            setPadding(0, 0, 0, context.dp(if (item.progress > 0f) 10 else 12))
         })
+        if (item.progress > 0f) {
+            val progressRow = context.row().apply {
+                val track = context.row().apply {
+                    weightSum = 1000f
+                    background = context.shape(0x55FFFFFF, 3)
+                    clipToOutline = true
+                    val permille = (item.progress.coerceIn(0.03f, 1f) * 1000f)
+                    addView(View(context).apply { setBackgroundColor(coral) }, LinearLayout.LayoutParams(0, -1, permille))
+                    addView(View(context), LinearLayout.LayoutParams(0, -1, 1000f - permille))
+                }
+                addView(track, LinearLayout.LayoutParams(context.dp(132), context.dp(4)))
+                val left = item.remainingLabel
+                if (left.isNotEmpty()) {
+                    addView(context.label(left, 12f, coral, bold = true).apply {
+                        setPadding(context.dp(10), 0, 0, 0)
+                        isSingleLine = true
+                    })
+                }
+            }
+            caption.addView(progressRow, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = context.dp(14)
+            })
+        }
         val controls = context.row().apply { clipChildren = false }
         val playLabel = when {
             item.episodes -> tr("Épisodes")
@@ -204,6 +229,7 @@ internal class FeaturePage(
         if (items.isEmpty()) return
         sections.addView(context.label(heading, 18f, bold = true).apply {
             setPadding(0, context.dp(24), 0, context.dp(10))
+            markHeading()
         })
         val rail = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
@@ -226,6 +252,7 @@ internal class FeaturePage(
                 tvFocusRing(8, 1.04f)
                 contentDescription = if (item.episodes) tr("Épisodes de {0}", item.name) else tr("Lire") + " " + item.name
                 setOnClickListener { watch(item) }
+                setOnLongClickListener { onLongPress(item); true }
             }
             val thumbBox = FrameLayout(context).apply {
                 background = context.shape(panel, 5)
@@ -248,7 +275,8 @@ internal class FeaturePage(
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, context.dp(6), 0, 0)
             })
-            card.addView(context.label(item.subtitle, 12f, muted).apply {
+            val meta = item.remainingLabel.ifEmpty { item.subtitle }
+            card.addView(context.label(meta, 12f, if (item.remainingLabel.isNotEmpty()) coral else muted).apply {
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
             })

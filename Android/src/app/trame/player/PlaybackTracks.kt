@@ -1,12 +1,17 @@
 package app.trame.player
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.media.MediaPlayer
 import android.media.MediaPlayer.TrackInfo
 import android.os.Bundle
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
-import android.widget.PopupMenu
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Toast
 import java.util.Locale
 
@@ -100,68 +105,117 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
 
     fun showMenu(anchor: View) {
         val current = player ?: return
+        val ctx = anchor.context
         try {
             val tracks = current.trackInfo
-            val menu = PopupMenu(context, anchor)
-            for (audio in listOf(true, false)) {
-                val submenu = menu.menu.addSubMenu(if (audio) tr("Audio") else tr("Sous-titres"))
-                val indices = tracks.indices.filter {
-                    if (audio) tracks[it].trackType == TrackInfo.MEDIA_TRACK_TYPE_AUDIO else isSubtitle(tracks[it].trackType)
-                }
-                if (indices.isEmpty()) {
-                    submenu.add(if (audio) tr("Aucune piste audio détectée") else tr("Aucune piste de sous-titres détectée")).isEnabled = false
-                    continue
-                }
-                val names = indices.map { i ->
-                    val lang = tracks[i].language
-                    if (lang.isNullOrBlank() || lang == "und") "" else Locale.forLanguageTag(lang).getDisplayLanguage(InterfaceLanguage.locale)
-                }
-                val selected = indices.filter { current.getSelectedTrack(tracks[it].trackType) == it }
-                if (!audio) {
-                    submenu.add(tr("Désactivés")).apply {
-                        isCheckable = true
-                        isChecked = selected.isEmpty()
-                        setOnMenuItemClickListener { applyChoice(current) { disableSubtitles(current); subtitleChoice = "off" } }
+            ctx.trameDialog(tr("Audio et sous-titres"), maxWidthDp = 400, fixedHeightRatio = 0.78f) { dialog ->
+                val body = ctx.column().apply { setPadding(ctx.dp(18), ctx.dp(6), ctx.dp(18), ctx.dp(20)) }
+
+                fun section(title: String, block: LinearLayout.() -> Unit) {
+                    body.addView(ctx.label(title.uppercase(InterfaceLanguage.locale), 11f, 0xD8FF967A.toInt(), bold = true).apply {
+                        letterSpacing = 0.08f
+                        setPadding(ctx.dp(6), ctx.dp(14), ctx.dp(6), ctx.dp(8))
+                        markHeading()
+                    })
+                    val card = ctx.column().apply {
+                        background = GradientDrawable().apply {
+                            setColor(0xFF111217.toInt())
+                            cornerRadius = ctx.dp(16).toFloat()
+                            setStroke(ctx.dp(1).coerceAtLeast(1), 0x1AFFFFFF)
+                        }
+                        clipToOutline = true
                     }
+                    card.block()
+                    body.addView(card, LinearLayout.LayoutParams(-1, -2))
                 }
-                indices.forEachIndexed { pos, index ->
-                    val info = tracks[index]
-                    val name = names[pos]
-                    val label = when {
-                        name.isBlank() -> tr("Piste") + " ${pos + 1}"
-                        names.count { it == name } > 1 -> "$name · ${pos + 1}"
-                        else -> name.replaceFirstChar { it.titlecase(InterfaceLanguage.locale) }
+
+                fun LinearLayout.choiceRow(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit = {}) {
+                    if (childCount > 0) {
+                        addView(View(ctx).apply { setBackgroundColor(0x14FFFFFF) },
+                            LinearLayout.LayoutParams(-1, ctx.dp(1).coerceAtLeast(1)).apply { marginStart = ctx.dp(16) })
                     }
-                    submenu.add(label).apply {
-                        isCheckable = true
-                        isChecked = index in selected
-                        setOnMenuItemClickListener {
-                            applyChoice(current) {
-                                current.selectTrack(index)
-                                if (audio) audioChoice = key(index, info) else {
-                                    disableSubtitles(current, exceptType = info.trackType)
-                                    subtitleChoice = key(index, info)
+                    val item = ctx.row().apply {
+                        minimumHeight = ctx.dp(48)
+                        pad(16, 11)
+                        isClickable = enabled
+                        isEnabled = enabled
+                        if (enabled) {
+                            background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, ctx.shape(paper, 0))
+                            tvFocusRing(10, 1.01f)
+                            setOnClickListener {
+                                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                dialog.dismiss()
+                                onClick()
+                            }
+                        }
+                        addView(ctx.label(label, 14.5f, when {
+                            !enabled -> muted
+                            selected -> coral
+                            else -> paper
+                        }, bold = selected), weight())
+                        if (selected) {
+                            addView(View(ctx).apply { background = ctx.shape(coral, 4) }, LinearLayout.LayoutParams(ctx.dp(8), ctx.dp(8)))
+                        }
+                    }
+                    addView(item, LinearLayout.LayoutParams(-1, -2))
+                }
+
+                for (audio in listOf(true, false)) {
+                    section(if (audio) tr("Audio") else tr("Sous-titres")) {
+                        val indices = tracks.indices.filter {
+                            if (audio) tracks[it].trackType == TrackInfo.MEDIA_TRACK_TYPE_AUDIO else isSubtitle(tracks[it].trackType)
+                        }
+                        if (indices.isEmpty()) {
+                            choiceRow(if (audio) tr("Aucune piste audio détectée") else tr("Aucune piste de sous-titres détectée"), false, enabled = false)
+                        } else {
+                            val names = indices.map { i ->
+                                val lang = tracks[i].language
+                                if (lang.isNullOrBlank() || lang == "und") "" else Locale.forLanguageTag(lang).getDisplayLanguage(InterfaceLanguage.locale)
+                            }
+                            val selected = indices.filter { current.getSelectedTrack(tracks[it].trackType) == it }
+                            if (!audio) {
+                                choiceRow(tr("Désactivés"), selected.isEmpty()) {
+                                    applyChoice(current) { disableSubtitles(current); subtitleChoice = "off" }
+                                }
+                            }
+                            indices.forEachIndexed { pos, index ->
+                                val info = tracks[index]
+                                val name = names[pos]
+                                val label = when {
+                                    name.isBlank() -> tr("Piste") + " ${pos + 1}"
+                                    names.count { it == name } > 1 -> "$name · ${pos + 1}"
+                                    else -> name.replaceFirstChar { it.titlecase(InterfaceLanguage.locale) }
+                                }
+                                choiceRow(label, index in selected) {
+                                    applyChoice(current) {
+                                        current.selectTrack(index)
+                                        if (audio) audioChoice = key(index, info) else {
+                                            disableSubtitles(current, exceptType = info.trackType)
+                                            subtitleChoice = key(index, info)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            val sizeSub = menu.menu.addSubMenu(tr("Taille des sous-titres"))
-            val prefs = context.getSharedPreferences("trame", Context.MODE_PRIVATE)
-            val currentSize = prefs.getString("subtitleSize", "normal")
-            for ((key, label) in listOf("small" to tr("Petite"), "normal" to tr("Normale"), "large" to tr("Grande"))) {
-                sizeSub.add(label).apply {
-                    isCheckable = true
-                    isChecked = currentSize == key
-                    setOnMenuItemClickListener {
-                        prefs.edit().putString("subtitleSize", key).apply()
-                        refreshCaptionSize()
-                        true
+
+                val prefs = ctx.getSharedPreferences("trame", Context.MODE_PRIVATE)
+                val currentSize = prefs.getString("subtitleSize", "normal")
+                section(tr("Taille des sous-titres")) {
+                    for ((key, label) in listOf("small" to tr("Petite"), "normal" to tr("Normale"), "large" to tr("Grande"))) {
+                        choiceRow(label, currentSize == key) {
+                            prefs.edit().putString("subtitleSize", key).apply()
+                            refreshCaptionSize()
+                        }
                     }
                 }
-            }
-            menu.show()
+
+                addView(ScrollView(ctx).apply {
+                    isVerticalScrollBarEnabled = false
+                    addView(body)
+                }, LinearLayout.LayoutParams(-1, 0, 1f))
+            }.show()
         } catch (_: RuntimeException) { unavailable() }
     }
 

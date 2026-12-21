@@ -1,21 +1,27 @@
 package app.trame.player
 
 import android.animation.ValueAnimator
+import android.app.Dialog
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.Window
+import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
 import android.widget.*
 import kotlin.math.roundToInt
@@ -245,3 +251,194 @@ internal fun Context.action(label: String, action: () -> Unit) =
             action()
         }
     }
+
+internal fun Context.primaryCta(label: String, onClick: () -> Unit): Button =
+    Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+        text = label
+        textSize = 14.5f
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        isAllCaps = false
+        letterSpacing = 0f
+        setTextColor(ink)
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = dp(48)
+        minimumHeight = dp(48)
+        pad(16, 0)
+        coralGlowSurface(14)
+        tvFocusRing(14, 1.03f)
+        tactilePress()
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            onClick()
+        }
+    }
+
+internal fun Context.secondaryCta(label: String, onClick: () -> Unit): Button =
+    Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+        text = label
+        textSize = 14f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        isAllCaps = false
+        letterSpacing = 0f
+        setTextColor(muted)
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = dp(48)
+        minimumHeight = dp(48)
+        pad(16, 0)
+        pillSurface(0x14FFFFFF, 0x22FFFFFF, 14)
+        tvFocusRing(14, 1.03f)
+        tactilePress()
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            onClick()
+        }
+    }
+
+internal fun Context.sheetCloseButton(onClick: () -> Unit): ImageButton =
+    ImageButton(this).apply {
+        setImageResource(R.drawable.ic_close)
+        contentDescription = tr("Fermer")
+        tooltipText = tr("Fermer")
+        imageTintList = ColorStateList.valueOf(0xCCF6F3F0.toInt())
+        scaleType = ImageView.ScaleType.CENTER
+        background = InsetDrawable(
+            RippleDrawable(
+                ColorStateList.valueOf(0x38FFFFFF),
+                shape(0x14FFFFFF, 18).apply { setStroke(dp(1).coerceAtLeast(1), 0x22FFFFFF) },
+                null
+            ),
+            dp(6)
+        )
+        tvFocusRing(24, 1.06f)
+        tactilePress()
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            onClick()
+        }
+    }
+
+internal fun Context.trameDialog(
+    title: String,
+    subtitle: String? = null,
+    maxWidthDp: Int = 400,
+    fixedHeightRatio: Float = 0f,
+    cancelable: Boolean = true,
+    showClose: Boolean = true,
+    onCancel: (() -> Unit)? = null,
+    buildBody: LinearLayout.(Dialog) -> Unit
+): Dialog {
+    val dialog = Dialog(this)
+    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    dialog.setCancelable(cancelable)
+    dialog.setCanceledOnTouchOutside(cancelable)
+    if (onCancel != null) dialog.setOnCancelListener { onCancel() }
+
+    val card = column().apply {
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xFF22242C.toInt(), 0xFF15161B.toInt())
+        ).apply {
+            cornerRadius = dp(24).toFloat()
+            setStroke(dp(1).coerceAtLeast(1), 0x28FFFFFF)
+        }
+        elevation = dp(16).toFloat()
+        clipChildren = false
+        clipToPadding = false
+    }
+
+    val header = row().apply {
+        setPadding(dp(20), dp(14), dp(10), dp(10))
+        val titleCol = column().apply {
+            addView(label(title, 18f, paper, bold = true).apply {
+                letterSpacing = -0.02f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                markHeading()
+            })
+            if (!subtitle.isNullOrBlank()) {
+                addView(label(subtitle, 12f, muted).apply {
+                    setPadding(0, dp(2), 0, 0)
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+            }
+        }
+        addView(titleCol, weight())
+        if (showClose && cancelable) {
+            addView(sheetCloseButton {
+                onCancel?.invoke()
+                dialog.dismiss()
+            }, dp(48), dp(48))
+        }
+    }
+    card.addView(header, LinearLayout.LayoutParams(-1, -2))
+    card.addView(View(this).apply { setBackgroundColor(0x18FFFFFF) },
+        LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
+
+    card.buildBody(dialog)
+
+    dialog.setContentView(card)
+    dialog.window?.apply {
+        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        setDimAmount(0.68f)
+        val dm = resources.displayMetrics
+        val w = minOf(dm.widthPixels - dp(32), dp(maxWidthDp))
+        val h = if (fixedHeightRatio > 0f) {
+            minOf((dm.heightPixels * fixedHeightRatio).toInt(), dp(680))
+        } else {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        }
+        setLayout(w, h)
+        setGravity(Gravity.CENTER)
+    }
+    return dialog
+}
+
+internal fun Context.messageSheet(title: String, message: String) {
+    trameDialog(title, maxWidthDp = 360) { dialog ->
+        val body = column().apply { setPadding(dp(20), dp(16), dp(20), dp(20)) }
+        body.addView(label(message, 14.5f, muted).apply {
+            setLineSpacing(dp(3).toFloat(), 1f)
+        })
+        body.addView(secondaryCta(tr("Fermer")) { dialog.dismiss() }.apply {
+            setTextColor(paper)
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
+        addView(body)
+    }.show()
+}
+
+internal fun Context.confirmSheet(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit
+) {
+    trameDialog(title, maxWidthDp = 360) { dialog ->
+        val body = column().apply { setPadding(dp(20), dp(16), dp(20), dp(20)) }
+        body.addView(label(message, 14.5f, muted).apply {
+            setLineSpacing(dp(3).toFloat(), 1f)
+        })
+        body.addView(primaryCta(confirmLabel) {
+            dialog.dismiss()
+            onConfirm()
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
+        body.addView(secondaryCta(tr("Annuler")) { dialog.dismiss() },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        addView(body)
+    }.show()
+}
+
+internal fun Context.loadingSheet(title: String, message: String, onCancel: (() -> Unit)? = null): Dialog =
+    trameDialog(title, maxWidthDp = 340, onCancel = onCancel) { dialog ->
+        val body = column().apply { setPadding(dp(20), dp(18), dp(20), dp(20)) }
+        body.addView(LoadingSignal(this@loadingSheet, message).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        })
+        body.addView(secondaryCta(tr("Fermer")) {
+            onCancel?.invoke()
+            dialog.dismiss()
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+        addView(body)
+    }.also { it.show() }

@@ -80,6 +80,10 @@ class PlayerActivity : Activity() {
     private lateinit var lockButton: ImageButton
     private lateinit var unlockButton: Button
     private lateinit var hudLabel: TextView
+    private lateinit var upNextCard: LinearLayout
+    private lateinit var upNextCaption: TextView
+    private lateinit var upNextTitle: TextView
+    private var upNextDismissedFor = -1
     private lateinit var trackButton: View
     private lateinit var controls: SeekController
     private var compatibility: CompatibilityPlayer? = null
@@ -101,11 +105,15 @@ class PlayerActivity : Activity() {
         override fun run() {
             if (ready && isCurrentlyPlaying()) {
                 saveCurrentProgress()
-                mainHandler.postDelayed(this, 5000)
+                updateUpNext()
+                mainHandler.postDelayed(this, if (hasNextEpisode()) 1000 else 5000)
             }
         }
     }
-    private val hideHud = Runnable { hudLabel.visibility = View.GONE }
+    private val hideHud = Runnable {
+        hudLabel.animate().cancel()
+        hudLabel.visibility = View.GONE
+    }
     private var episodeUrls = ArrayList<String>()
     private var episodeTitles = ArrayList<String>()
     private var episodeIndex = -1
@@ -465,12 +473,54 @@ class PlayerActivity : Activity() {
                 true
             }
         }, FrameLayout.LayoutParams(-1, -1))
-        hudLabel = label("", 15f, bold = true).apply {
-            pad(14, 9)
-            background = shape(panel, 6)
+        hudLabel = label("", 15f, paper, bold = true).apply {
+            pad(18, 10)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xF020222A.toInt(), 0xF514151A.toInt())
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), 0x28FFFFFF)
+            }
+            elevation = dp(12).toFloat()
             visibility = View.GONE
         }
         screen.addView(hudLabel, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        upNextCard = column().apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xF222242C.toInt(), 0xF615161B.toInt())
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), 0x30FFFFFF)
+            }
+            elevation = dp(12).toFloat()
+            pad(16, 14)
+            visibility = View.GONE
+            upNextCaption = label("", 11.5f, coral, bold = true)
+            addView(upNextCaption)
+            upNextTitle = label("", 14.5f, paper, bold = true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(3), 0, dp(10))
+            }
+            addView(upNextTitle)
+            val actions = row().apply {
+                addView(primaryCta(tr("Lancer")) {
+                    upNextCard.visibility = View.GONE
+                    playNextEpisode()
+                }.apply { pad(14, 0) }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8) })
+                addView(secondaryCta(tr("Annuler")) {
+                    upNextDismissedFor = episodeIndex
+                    upNextCard.visibility = View.GONE
+                }.apply { pad(14, 0) }, LinearLayout.LayoutParams(-2, dp(48)))
+            }
+            addView(actions)
+        }
+        screen.addView(upNextCard, FrameLayout.LayoutParams(dp(264), -2, Gravity.BOTTOM or Gravity.END).apply {
+            marginEnd = dp(20)
+            bottomMargin = dp(88)
+        })
         unlockButton = pillAction(R.drawable.ic_unlock, tr("Déverrouiller")) { setLocked(false) }.apply {
             coralGlowSurface(22)
             setTextColor(ink)
@@ -769,7 +819,30 @@ class PlayerActivity : Activity() {
 
     private fun scheduleProgressUpdates() {
         mainHandler.removeCallbacks(progressTick)
-        mainHandler.postDelayed(progressTick, 5000)
+        mainHandler.postDelayed(progressTick, if (hasNextEpisode()) 1000 else 5000)
+    }
+
+    private fun updateUpNext() {
+        if (!hasNextEpisode() || locked || upNextDismissedFor == episodeIndex || !ready) {
+            if (upNextCard.visibility == View.VISIBLE) upNextCard.visibility = View.GONE
+            return
+        }
+        val player: MediaController.MediaPlayerControl = compatibility ?: video
+        val dur = player.duration
+        val pos = player.currentPosition
+        if (dur <= 30_000 || pos <= 0) return
+        val remainingMs = dur - pos
+        if (remainingMs in 1..15_000) {
+            val secs = ((remainingMs + 999) / 1000).coerceAtLeast(1)
+            upNextCaption.text = tr("Épisode suivant dans {0} s", secs)
+            upNextTitle.text = episodeTitles.getOrNull(episodeIndex + 1).orEmpty()
+            if (upNextCard.visibility != View.VISIBLE) upNextCard.visibility = View.VISIBLE
+        } else if (remainingMs <= 0) {
+            upNextCard.visibility = View.GONE
+            playNextEpisode()
+        } else if (upNextCard.visibility == View.VISIBLE) {
+            upNextCard.visibility = View.GONE
+        }
     }
 
     private fun hasNextEpisode(): Boolean = episodeIndex >= 0 && episodeIndex + 1 < episodeUrls.size
@@ -786,6 +859,8 @@ class PlayerActivity : Activity() {
             return
         }
         saveCurrentProgress()
+        upNextCard.visibility = View.GONE
+        upNextDismissedFor = -1
         episodeIndex--
         uri = Uri.parse(episodeUrls[episodeIndex])
         playbackUri = uri
@@ -806,6 +881,8 @@ class PlayerActivity : Activity() {
         if (!hasNextEpisode()) return
         val player: MediaController.MediaPlayerControl = compatibility ?: video
         if (ready && player.duration > 0) saveProgressValue(player.duration, player.duration)
+        upNextCard.visibility = View.GONE
+        upNextDismissedFor = -1
         episodeIndex++
         uri = Uri.parse(episodeUrls[episodeIndex])
         playbackUri = uri
@@ -851,7 +928,13 @@ class PlayerActivity : Activity() {
     private fun showHud(text: String) {
         mainHandler.removeCallbacks(hideHud)
         hudLabel.text = text
-        hudLabel.visibility = View.VISIBLE
+        if (hudLabel.visibility != View.VISIBLE) {
+            hudLabel.alpha = 0f
+            hudLabel.visibility = View.VISIBLE
+            hudLabel.animate().alpha(1f).setDuration(120).start()
+        } else {
+            hudLabel.alpha = 1f
+        }
     }
 
     private fun Button.styleActionPill() {

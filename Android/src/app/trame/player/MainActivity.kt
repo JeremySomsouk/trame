@@ -73,6 +73,11 @@ class MainActivity : Activity() {
     private lateinit var heading: TextView
     private lateinit var home: FeaturePage
     private lateinit var list: ListView
+    private lateinit var emptyState: LinearLayout
+    private lateinit var emptyIcon: ImageView
+    private lateinit var emptyTitle: TextView
+    private lateinit var emptyHint: TextView
+    private lateinit var emptyAction: Button
     private lateinit var navigation: NavigationBar
     private lateinit var categories: List<Button>
     private var page = Page.HOME
@@ -165,7 +170,8 @@ class MainActivity : Activity() {
             { item -> mutate { db.toggle(item.url) } },
             ::bindPoster,
             posters::cancel,
-            onAddSource = { if (isTv()) showPhoneSetup() else settingsMenu() }
+            onAddSource = { if (isTv()) showPhoneSetup() else settingsMenu() },
+            onLongPress = ::exploreTitle
         ) { path ->
             sourceId = null
             category = Category.ALL
@@ -184,6 +190,39 @@ class MainActivity : Activity() {
         list.adapter = films
         list.setRecyclerListener { view -> (view as? FilmRow)?.let { posters.cancel(it.poster) } }
         body.addView(list)
+        emptyState = column().apply {
+            gravity = Gravity.CENTER
+            pad(32, 24)
+            visibility = View.GONE
+            val iconFrame = FrameLayout(this@MainActivity).apply {
+                background = GradientDrawable().apply {
+                    setColor(0x16FFFFFF)
+                    cornerRadius = dp(28).toFloat()
+                    setStroke(dp(1).coerceAtLeast(1), 0x22FFFFFF)
+                }
+                emptyIcon = ImageView(this@MainActivity).apply {
+                    imageTintList = ColorStateList.valueOf(coral)
+                    scaleType = ImageView.ScaleType.CENTER
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                addView(emptyIcon, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+            }
+            addView(iconFrame, LinearLayout.LayoutParams(dp(56), dp(56)).apply { bottomMargin = dp(14) })
+            emptyTitle = label("", 17f, paper, bold = true).apply { gravity = Gravity.CENTER }
+            addView(emptyTitle, LinearLayout.LayoutParams(-2, -2))
+            emptyHint = label("", 13.5f, muted).apply {
+                gravity = Gravity.CENTER
+                setLineSpacing(dp(2).toFloat(), 1f)
+            }
+            addView(emptyHint, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+            emptyAction = primaryCta(tr("Ajouter une source")) {
+                if (isTv()) showPhoneSetup() else settingsMenu()
+            }.apply { visibility = View.GONE }
+            addView(emptyAction, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18) })
+        }
+        body.addView(emptyState, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+            topMargin = dp(64)
+        })
         contentLoader = LoadingSignal(this, tr("Chargement…")).apply {
             pillSurface(panel, 0x34ffffff, 18)
             pad(Spacing.XL, Spacing.MD)
@@ -202,7 +241,11 @@ class MainActivity : Activity() {
                 list.setSelection(0)
                 refresh()
             },
-            onExitCategory = { navigate(Page.HOME) }
+            onExitCategory = { navigate(Page.HOME) },
+            onReselect = {
+                if (page == Page.HOME) home.smoothScrollTo(0, 0)
+                else list.smoothScrollToPosition(0)
+            }
         )
         val nav = row().apply {
             setPadding(dp(16), dp(6), dp(16), dp(14))
@@ -567,6 +610,7 @@ class MainActivity : Activity() {
             list.animate().cancel()
             list.alpha = 1f
             list.visibility = View.GONE
+            emptyState.visibility = View.GONE
         } else {
             list.visibility = View.VISIBLE
             if (fadeInList) {
@@ -605,11 +649,9 @@ class MainActivity : Activity() {
     private fun chooseSource() {
         val choices = sources
         val options = listOf(tr("Toutes les sources")) + choices.map { InterfaceLanguage.sourceName(it.name) }
-        AlertDialog.Builder(this).setTitle(tr("Source")).setSingleChoiceItems(options.toTypedArray(),
-            choices.indexOfFirst { it.id == sourceId } + 1) { dialog, i ->
-            dialog.dismiss()
+        showOptionSheet(tr("Source"), options, choices.indexOfFirst { it.id == sourceId } + 1) { i ->
             openLibrary(choices.getOrNull(i - 1)?.id)
-        }.setNegativeButton(tr("Annuler"), null).show()
+        }
     }
 
     private fun selectGroup(path: String) {
@@ -622,11 +664,7 @@ class MainActivity : Activity() {
     private fun chooseGroup() {
         val id = sourceId
         val type = category
-        val loading = AlertDialog.Builder(this)
-            .setTitle(tr("Catégories"))
-            .setView(LoadingSignal(this, tr("Chargement des catégories…")).apply { pad(Spacing.XL, Spacing.LG) })
-            .setNegativeButton(tr("Fermer"), null)
-            .show()
+        val loading = loadingSheet(tr("Catégories"), tr("Chargement des catégories…"))
         reads.execute {
             val index = runCatching { CategoryIndex(db.groups(id, type)) }.getOrNull()
             runOnUiThread {
@@ -738,6 +776,32 @@ class MainActivity : Activity() {
                     else -> tr("Aucun titre")
                 }
                 films.changeCursor(cursor)
+                val showEmpty = cursor != null && count == 0 && term.isBlank() && genre.isEmpty() && type == Category.ALL && !typing
+                if (showEmpty) {
+                    when (section) {
+                        Page.FAVORITES -> {
+                            emptyIcon.setImageResource(R.drawable.ic_heart)
+                            emptyTitle.text = tr("Aucun favori")
+                            emptyHint.text = tr("Appuyez sur le cœur d’un titre pour le retrouver ici.")
+                            emptyAction.visibility = View.GONE
+                        }
+                        Page.RECENT -> {
+                            emptyIcon.setImageResource(R.drawable.ic_history)
+                            emptyTitle.text = tr("Aucune lecture récente")
+                            emptyHint.text = tr("Vos films, séries et chaînes regardés apparaîtront ici.")
+                            emptyAction.visibility = View.GONE
+                        }
+                        else -> {
+                            emptyIcon.setImageResource(R.drawable.ic_library)
+                            emptyTitle.text = tr("Aucun titre")
+                            emptyHint.text = tr("Scanner un QR code pour saisir Xtream ou M3U")
+                            emptyAction.visibility = View.VISIBLE
+                        }
+                    }
+                    emptyState.visibility = View.VISIBLE
+                } else {
+                    emptyState.visibility = View.GONE
+                }
                 if (fadeInList) {
                     fadeInList = false
                     list.animate().cancel()
@@ -879,6 +943,10 @@ class MainActivity : Activity() {
                 handlers.add { open(item) }
                 labels.add(if (item.favorite) tr("Retirer des favoris") else tr("Ajouter aux favoris"))
                 handlers.add { mutate { db.toggle(item.url) } }
+                if (item.progress > 0f) {
+                    labels.add(tr("Réinitialiser la progression"))
+                    handlers.add { mutate { db.resetProgress(item.url) } }
+                }
                 for (path in facets) {
                     labels.add(tr("Explorer") + " · " + InterfaceLanguage.path(path))
                     handlers.add {
@@ -892,11 +960,7 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-                AlertDialog.Builder(this)
-                    .setTitle(item.name)
-                    .setItems(labels.toTypedArray()) { _, which -> handlers[which]() }
-                    .setNegativeButton(tr("Fermer"), null)
-                    .show()
+                showOptionSheet(item.name, labels) { which -> handlers[which]() }
             }
         }
     }
@@ -931,30 +995,157 @@ class MainActivity : Activity() {
     }
 
     private fun chooseEpisode(uri: Uri, title: String) {
-        val loading = AlertDialog.Builder(this).setTitle(title)
-            .setView(LoadingSignal(this, tr("Chargement des épisodes…")).apply { pad(24, 14) })
-            .setNegativeButton(tr("Fermer"), null).show()
+        val loading = loadingSheet(title, tr("Chargement des épisodes…"))
         reads.execute {
             val result = runCatching { Catalog.episodes(applicationContext, uri) }
             runOnUiThread {
                 if (!available || !loading.isShowing) return@runOnUiThread
                 loading.dismiss()
-                val dialog = AlertDialog.Builder(this).setTitle(title).setNegativeButton(tr("Fermer"), null)
                 val episodes = result.getOrNull()
-                if (episodes == null) dialog.setMessage((result.exceptionOrNull() as? SourceError)?.message
-                    ?: tr("Impossible de charger les épisodes."))
-                else if (episodes.isEmpty()) dialog.setMessage(tr("Aucun épisode disponible."))
-                else dialog.setItems(episodes.map { if (it.season > 0) tr("Saison") + " ${it.season} · ${it.title}" else it.title }
-                    .toTypedArray()) { _, index ->
-                    val episode = episodes[index]
-                    play(
-                        episode.url, episode.title, uri.toString(), xtream = true, source = title,
-                        episodeUrls = ArrayList(episodes.map { it.url }),
-                        episodeTitles = ArrayList(episodes.map { it.title }),
-                        episodeIndex = index
-                    )
+                if (episodes == null) {
+                    messageSheet(title, (result.exceptionOrNull() as? SourceError)?.message
+                        ?: tr("Impossible de charger les épisodes."))
+                    return@runOnUiThread
                 }
-                dialog.show()
+                if (episodes.isEmpty()) {
+                    messageSheet(title, tr("Aucun épisode disponible."))
+                    return@runOnUiThread
+                }
+                val indexed = episodes.mapIndexed { idx, ep -> idx to ep }
+                val seasons = indexed.groupBy { it.second.season }
+                val seasonKeys = seasons.keys.sorted()
+                var activeSeason = seasonKeys.first()
+
+                trameDialog(
+                    title = title,
+                    subtitle = "${episodes.size} " + tr("Épisodes").lowercase(InterfaceLanguage.locale),
+                    maxWidthDp = 420,
+                    fixedHeightRatio = 0.82f
+                ) { dialog ->
+                    val listContainer = column().apply {
+                        setPadding(dp(18), dp(10), dp(18), dp(20))
+                    }
+                    val scroller = ScrollView(this@MainActivity).apply {
+                        isVerticalScrollBarEnabled = false
+                        addView(listContainer)
+                    }
+                    val seasonButtons = mutableListOf<Pair<Long, Button>>()
+
+                    fun renderSeason(season: Long) {
+                        activeSeason = season
+                        seasonButtons.forEach { (s, btn) ->
+                            val selected = s == activeSeason
+                            btn.isSelected = selected
+                            btn.setTextColor(if (selected) coral else muted)
+                            btn.typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
+                            btn.pillSurface(if (selected) 0x28FF967A else 0x12FFFFFF, if (selected) 0x48FF967A else 0x1EFFFFFF, 24)
+                        }
+                        listContainer.removeAllViews()
+                        val groupCard = column().apply {
+                            background = GradientDrawable().apply {
+                                setColor(0xFF111217.toInt())
+                                cornerRadius = dp(16).toFloat()
+                                setStroke(dp(1).coerceAtLeast(1), 0x1AFFFFFF)
+                            }
+                            clipToOutline = true
+                        }
+                        val items = seasons[season].orEmpty()
+                        items.forEachIndexed { rowIdx, (globalIndex, ep) ->
+                            if (rowIdx > 0) {
+                                groupCard.addView(View(this@MainActivity).apply { setBackgroundColor(0x14FFFFFF) },
+                                    LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { marginStart = dp(56) })
+                            }
+                            val rowView = row().apply {
+                                minimumHeight = dp(56)
+                                setPadding(dp(14), dp(10), dp(12), dp(10))
+                                isClickable = true
+                                background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, shape(paper, 0))
+                                tvFocusRing(10, 1.01f)
+                                setOnClickListener {
+                                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    dialog.dismiss()
+                                    play(
+                                        ep.url, ep.title, uri.toString(), xtream = true, source = title,
+                                        episodeUrls = ArrayList(episodes.map { it.url }),
+                                        episodeTitles = ArrayList(episodes.map { it.title }),
+                                        episodeIndex = globalIndex
+                                    )
+                                }
+                                val numBadge = label("${rowIdx + 1}", 12f, coral, bold = true).apply {
+                                    gravity = Gravity.CENTER
+                                    background = GradientDrawable().apply {
+                                        setColor(0x1EFF967A)
+                                        cornerRadius = dp(14).toFloat()
+                                        setStroke(dp(1).coerceAtLeast(1), 0x38FF967A)
+                                    }
+                                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                }
+                                addView(numBadge, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(12) })
+                                val textCol = column().apply {
+                                    addView(label(ep.title, 14.5f, paper, bold = true).apply {
+                                        maxLines = 2
+                                        ellipsize = TextUtils.TruncateAt.END
+                                    })
+                                    if (ep.season > 0) {
+                                        addView(label("${tr("Saison")} ${ep.season}", 11.5f, muted).apply {
+                                            setPadding(0, dp(2), 0, 0)
+                                        })
+                                    }
+                                }
+                                addView(textCol, weight())
+                                addView(ImageView(this@MainActivity).apply {
+                                    setImageResource(R.drawable.ic_play)
+                                    imageTintList = ColorStateList.valueOf(0x88F6F3F0.toInt())
+                                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(8) })
+                            }
+                            groupCard.addView(rowView, LinearLayout.LayoutParams(-1, -2))
+                        }
+                        listContainer.addView(groupCard, LinearLayout.LayoutParams(-1, -2))
+                        scroller.scrollTo(0, 0)
+                    }
+
+                    if (seasonKeys.size > 1) {
+                        val tabRow = row().apply {
+                            setPadding(dp(18), dp(10), dp(18), dp(6))
+                            clipChildren = false
+                            clipToPadding = false
+                        }
+                        seasonKeys.forEachIndexed { idx, s ->
+                            val lbl = if (s > 0) "${tr("Saison")} $s" else tr("Épisodes")
+                            val btn = Button(this@MainActivity, null, android.R.attr.borderlessButtonStyle).apply {
+                                text = lbl
+                                textSize = 13f
+                                isAllCaps = false
+                                letterSpacing = 0f
+                                minWidth = 0
+                                minimumWidth = 0
+                                minHeight = dp(48)
+                                minimumHeight = dp(48)
+                                pad(14, 0)
+                                tvFocusRing(24, 1.04f)
+                                tactilePress()
+                                setOnClickListener {
+                                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    renderSeason(s)
+                                }
+                            }
+                            seasonButtons.add(s to btn)
+                            tabRow.addView(btn, LinearLayout.LayoutParams(-2, dp(48)).apply {
+                                if (idx < seasonKeys.lastIndex) marginEnd = dp(8)
+                            })
+                        }
+                        addView(HorizontalScrollView(this@MainActivity).apply {
+                            isHorizontalScrollBarEnabled = false
+                            clipChildren = false
+                            clipToPadding = false
+                            addView(tabRow)
+                        }, LinearLayout.LayoutParams(-1, -2))
+                    }
+                    addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+                    renderSeason(activeSeason)
+                }.show()
             }
         }
     }
@@ -1040,9 +1231,7 @@ class MainActivity : Activity() {
                     settingsButton.isEnabled = true
                     loadingSignal.visibility = View.GONE
                     if (error != null && wasSyncing) {
-                        AlertDialog.Builder(this).setTitle(tr("Actualisation impossible"))
-                            .setMessage(error + "\n" + tr("Le dernier catalogue a été conservé."))
-                            .setPositiveButton(tr("Fermer"), null).show()
+                        messageSheet(tr("Actualisation impossible"), error + "\n" + tr("Le dernier catalogue a été conservé."))
                     } else if (error != null) showError(error)
                     if (error == null) done()
                     reloadSources()
@@ -1055,7 +1244,7 @@ class MainActivity : Activity() {
     }
 
     private fun showError(message: String) {
-        AlertDialog.Builder(this).setMessage(message).setPositiveButton(tr("Fermer"), null).show()
+        messageSheet("Trame", message)
     }
 
     @Suppress("DEPRECATION")
@@ -1423,7 +1612,7 @@ class MainActivity : Activity() {
 
     private fun showPhoneSetup() {
         setupServer?.stop()
-        lateinit var dialog: AlertDialog
+        lateinit var dialog: Dialog
         val server = RemoteSetupServer { payload ->
             runOnUiThread {
                 if (!available) return@runOnUiThread
@@ -1473,42 +1662,42 @@ class MainActivity : Activity() {
         }
         setupServer = server
         val qrBitmap = runCatching { QrCode.toBitmap(url, dp(220)) }.getOrNull()
-        val body = column().apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            pad(Spacing.XL, Spacing.LG)
-        }
-        body.addView(label(tr("Scannez ce QR code avec votre téléphone sur le même réseau Wi-Fi."), 14f, muted).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(Spacing.LG))
-        })
-        if (qrBitmap != null) {
-            val qrCard = FrameLayout(this).apply {
-                background = shape(android.graphics.Color.WHITE, 14)
-                pad(Spacing.MD, Spacing.MD)
-                addView(ImageView(this@MainActivity).apply {
-                    setImageBitmap(qrBitmap)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                }, FrameLayout.LayoutParams(dp(210), dp(210), Gravity.CENTER))
+        dialog = trameDialog(tr("Configurer depuis un téléphone"), maxWidthDp = 380) { dlg ->
+            val body = column().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                pad(Spacing.XL, Spacing.LG)
             }
-            body.addView(qrCard, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(Spacing.LG) })
+            body.addView(label(tr("Scannez ce QR code avec votre téléphone sur le même réseau Wi-Fi."), 14f, muted).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, dp(Spacing.LG))
+            })
+            if (qrBitmap != null) {
+                val qrCard = FrameLayout(this@MainActivity).apply {
+                    background = shape(Color.WHITE, 16)
+                    pad(Spacing.MD, Spacing.MD)
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageBitmap(qrBitmap)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        contentDescription = url
+                    }, FrameLayout.LayoutParams(dp(200), dp(200), Gravity.CENTER))
+                }
+                body.addView(qrCard, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(Spacing.LG) })
+            }
+            body.addView(label(tr("Ou ouvrez cette adresse dans un navigateur :"), 12f, muted).apply {
+                gravity = Gravity.CENTER
+            })
+            body.addView(label(url, 14f, coral, bold = true).apply {
+                gravity = Gravity.CENTER
+                setTextIsSelectable(true)
+                setPadding(0, dp(Spacing.XS), 0, dp(Spacing.LG))
+            })
+            body.addView(LoadingSignal(this@MainActivity, tr("En attente de votre téléphone…")).apply {
+                gravity = Gravity.CENTER
+            })
+            body.addView(secondaryCta(tr("Fermer")) { dlg.dismiss() },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+            addView(ScrollView(this@MainActivity).apply { addView(body) })
         }
-        body.addView(label(tr("Ou ouvrez cette adresse dans un navigateur :"), 12f, muted).apply {
-            gravity = Gravity.CENTER
-        })
-        body.addView(label(url, 14f, coral, bold = true).apply {
-            gravity = Gravity.CENTER
-            setTextIsSelectable(true)
-            setPadding(0, dp(Spacing.XS), 0, dp(Spacing.LG))
-        })
-        body.addView(LoadingSignal(this, tr("En attente de votre téléphone…")).apply {
-            gravity = Gravity.CENTER
-        })
-
-        dialog = AlertDialog.Builder(this)
-            .setTitle(tr("Configurer depuis un téléphone"))
-            .setView(ScrollView(this).apply { addView(body) })
-            .setNegativeButton(tr("Fermer"), null)
-            .create()
         dialog.setOnDismissListener {
             if (setupServer === server) {
                 server.stop()
@@ -1519,68 +1708,70 @@ class MainActivity : Activity() {
     }
 
     private fun address(kind: String) {
-        val form = column().apply {
-            pad(Spacing.XL, Spacing.LG)
-            clipChildren = false
-            clipToPadding = false
+        val title = when (kind) {
+            "xtream" -> tr("Serveur Xtream")
+            "playlist" -> tr("Adresse de la playlist")
+            else -> tr("Adresse du média")
         }
-        fun field(placeholder: String, type: Int) = inputField(placeholder, type).also {
-            form.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(Spacing.MD) })
-        }
-        val url = field("https://…", InputType.TYPE_TEXT_VARIATION_URI)
-        val playlistName = if (kind == "playlist") field(tr("Nom de la playlist (facultatif)"), InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) else null
-        val user = if (kind == "xtream") field(tr("Identifiant"), InputType.TYPE_TEXT_VARIATION_NORMAL) else null
-        val pass = if (kind == "xtream") field(tr("Mot de passe"), InputType.TYPE_TEXT_VARIATION_PASSWORD) else null
-        val sections = listOf("live", "movies", "series")
-        val labels = listOf("Direct", "Films", "Séries")
-        val picker = if (kind == "xtream") styledSpinner().also {
-            it.contentDescription = tr("Catalogue")
-            it.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf(tr("Tout le catalogue")) + labels.map { tr(it) })
-            form.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(Spacing.MD) })
-        } else null
-        form.addView(label(
-            tr("Les adresses et identifiants sont conservés dans la bibliothèque de cet appareil. En HTTP, ils circulent en clair."),
-            12f,
-            muted
-        ).apply {
-            setPadding(0, dp(Spacing.XS), 0, 0)
-        })
-        val builder = AlertDialog.Builder(this).setTitle(when (kind) {
-            "xtream" -> tr("Serveur Xtream"); "playlist" -> tr("Adresse de la playlist"); else -> tr("Adresse du média")
-        }).setView(ScrollView(this).apply { addView(form) })
-            .setNegativeButton(tr("Annuler"), null)
-            .setPositiveButton(tr("Ajouter"), null)
-        if (kind == "xtream" || kind == "playlist") {
-            builder.setNeutralButton(tr("Configurer par QR code"), null)
-        }
-        val dialog = builder.create()
-        dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
-            dialog.dismiss()
-            showPhoneSetup()
-        }
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val base = Uri.parse(url.text.toString().trim())
-            if (!Catalog.web(base)) { url.error = tr("Adresse HTTP ou HTTPS requise"); return@setOnClickListener }
-            if (user != null && user.text.isBlank()) { user.error = tr("Identifiant requis"); return@setOnClickListener }
-            if (pass != null && pass.text.isEmpty()) { pass.error = tr("Mot de passe requis"); return@setOnClickListener }
-            val pending = if (user != null && pass != null && picker != null) try {
-                val selection = picker.selectedItemPosition
-                val indices = if (selection == 0) sections.indices else (selection - 1)..(selection - 1)
-                indices.map { i ->
-                    val uri = NativeCore.login(base.toString(), user.text.toString(), pass.text.toString(), sections[i])
-                    Source(Uri.parse(uri), "${base.host} · ${labels[i]}", kind)
-                }
-            } catch (e: SourceError) {
-                url.error = e.message
-                return@setOnClickListener
-            } else {
-                val name = if (kind == "media") base.lastPathSegment?.takeIf { it.isNotBlank() } else playlistName?.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-                listOf(Source(base, name ?: base.host.orEmpty(), kind))
+        trameDialog(title, maxWidthDp = 400) { dialog ->
+            val form = column().apply {
+                pad(Spacing.XL, Spacing.LG)
+                clipChildren = false
+                clipToPadding = false
             }
-            dialog.dismiss()
-            importSources { pending }
-        }
+            fun field(placeholder: String, type: Int) = inputField(placeholder, type).also {
+                form.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(Spacing.MD) })
+            }
+            val url = field("https://…", InputType.TYPE_TEXT_VARIATION_URI)
+            val playlistName = if (kind == "playlist") field(tr("Nom de la playlist (facultatif)"), InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) else null
+            val user = if (kind == "xtream") field(tr("Identifiant"), InputType.TYPE_TEXT_VARIATION_NORMAL) else null
+            val pass = if (kind == "xtream") field(tr("Mot de passe"), InputType.TYPE_TEXT_VARIATION_PASSWORD) else null
+            val sections = listOf("live", "movies", "series")
+            val labels = listOf("Direct", "Films", "Séries")
+            val picker = if (kind == "xtream") styledSpinner().also {
+                it.contentDescription = tr("Catalogue")
+                it.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf(tr("Tout le catalogue")) + labels.map { tr(it) })
+                form.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(Spacing.MD) })
+            } else null
+            form.addView(label(
+                tr("Les adresses et identifiants sont conservés dans la bibliothèque de cet appareil. En HTTP, ils circulent en clair."),
+                12f,
+                muted
+            ).apply {
+                setPadding(0, dp(Spacing.XS), 0, 0)
+            })
+            form.addView(primaryCta(tr("Ajouter")) {
+                val base = Uri.parse(url.text.toString().trim())
+                if (!Catalog.web(base)) { url.error = tr("Adresse HTTP ou HTTPS requise"); return@primaryCta }
+                if (user != null && user.text.isBlank()) { user.error = tr("Identifiant requis"); return@primaryCta }
+                if (pass != null && pass.text.isEmpty()) { pass.error = tr("Mot de passe requis"); return@primaryCta }
+                val pending = if (user != null && pass != null && picker != null) try {
+                    val selection = picker.selectedItemPosition
+                    val indices = if (selection == 0) sections.indices else (selection - 1)..(selection - 1)
+                    indices.map { i ->
+                        val uri = NativeCore.login(base.toString(), user.text.toString(), pass.text.toString(), sections[i])
+                        Source(Uri.parse(uri), "${base.host} · ${labels[i]}", kind)
+                    }
+                } catch (e: SourceError) {
+                    url.error = e.message
+                    return@primaryCta
+                } else {
+                    val name = if (kind == "media") base.lastPathSegment?.takeIf { it.isNotBlank() } else playlistName?.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    listOf(Source(base, name ?: base.host.orEmpty(), kind))
+                }
+                dialog.dismiss()
+                importSources { pending }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+            if (kind == "xtream" || kind == "playlist") {
+                form.addView(secondaryCta(tr("Configurer par QR code")) {
+                    dialog.dismiss()
+                    showPhoneSetup()
+                }.apply { setTextColor(coral) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            }
+            form.addView(secondaryCta(tr("Annuler")) { dialog.dismiss() },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            addView(ScrollView(this@MainActivity).apply { addView(form) })
+        }.show()
     }
 
     @Deprecated("Document picker callback")
@@ -1606,19 +1797,23 @@ class MainActivity : Activity() {
     }
 
     private fun promptPassphrase(title: String, positiveLabel: String, onSubmit: (String) -> Unit) {
-        val input = inputField(tr("Mot de passe de chiffrement"), InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        val box = column().apply {
-            pad(Spacing.XL, Spacing.LG)
-            addView(input, LinearLayout.LayoutParams(-1, -2))
-        }
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(box)
-            .setNegativeButton(tr("Annuler"), null)
-            .setPositiveButton(positiveLabel) { _, _ ->
-                val pass = input.text.toString()
-                if (pass.isNotEmpty()) onSubmit(pass)
-            }.show()
+        trameDialog(title, maxWidthDp = 380) { dialog ->
+            val input = inputField(tr("Mot de passe de chiffrement"), InputType.TYPE_TEXT_VARIATION_PASSWORD)
+            val box = column().apply {
+                pad(Spacing.XL, Spacing.LG)
+                addView(input, LinearLayout.LayoutParams(-1, -2))
+                addView(primaryCta(positiveLabel) {
+                    val pass = input.text.toString()
+                    if (pass.isNotEmpty()) {
+                        dialog.dismiss()
+                        onSubmit(pass)
+                    }
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+                addView(secondaryCta(tr("Annuler")) { dialog.dismiss() },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            }
+            addView(box)
+        }.show()
     }
 
     private fun exportBackupTo(uri: Uri, passphrase: String) {
@@ -1670,31 +1865,78 @@ class MainActivity : Activity() {
 
     private fun manage() {
         reads.execute {
-            val sources = db.sources()
+            val loaded = db.sources()
             runOnUiThread {
                 if (!available) return@runOnUiThread
-                val dialog = AlertDialog.Builder(this).setTitle(tr("Mes sources")).setNegativeButton(tr("Fermer"), null)
-                if (sources.any { it.refreshable }) {
-                    dialog.setPositiveButton(tr("Tout actualiser")) { _, _ -> syncAllSources() }
-                }
-                if (sources.isEmpty()) dialog.setMessage(tr("Aucune source ajoutée."))
-                else dialog.setItems(sources.map { InterfaceLanguage.sourceName(it.name) }.toTypedArray()) { _, i ->
-                    val source = sources[i]
-                    val actions = if (source.kind == "media") arrayOf(tr("Retirer")) else arrayOf(tr("Actualiser"), tr("Retirer"))
-                    AlertDialog.Builder(this).setTitle(InterfaceLanguage.sourceName(source.name)).setItems(actions) { _, j ->
-                        if (actions[j] == tr("Actualiser")) syncSource(source) else {
-                            AlertDialog.Builder(this).setMessage(tr("Retirer « {0} » de la bibliothèque ?", source.name))
-                                .setNegativeButton(tr("Annuler"), null).setPositiveButton(tr("Retirer")) { _, _ ->
-                                    mutate(true) {
-                                        db.remove(source)
-                                        if (source.uri.scheme == "content") contentResolver.releasePersistableUriPermission(
-                                            source.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                }.show()
+                trameDialog(tr("Mes sources"), maxWidthDp = 400) { dialog ->
+                    val box = column().apply { setPadding(dp(18), dp(14), dp(18), dp(20)) }
+                    if (loaded.isEmpty()) {
+                        box.addView(label(tr("Aucune source ajoutée."), 14.5f, muted).apply {
+                            setPadding(dp(4), dp(8), dp(4), dp(8))
+                        })
+                    } else {
+                        if (loaded.any { it.refreshable }) {
+                            box.addView(primaryCta(tr("Tout actualiser")) {
+                                dialog.dismiss()
+                                syncAllSources()
+                            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
                         }
-                    }.show()
-                }
-                dialog.show()
+                        val groupCard = column().apply {
+                            background = GradientDrawable().apply {
+                                setColor(0xFF111217.toInt())
+                                cornerRadius = dp(16).toFloat()
+                                setStroke(dp(1).coerceAtLeast(1), 0x1AFFFFFF)
+                            }
+                            clipToOutline = true
+                        }
+                        loaded.forEachIndexed { idx, source ->
+                            if (idx > 0) {
+                                groupCard.addView(View(this@MainActivity).apply { setBackgroundColor(0x14FFFFFF) },
+                                    LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { marginStart = dp(16) })
+                            }
+                            val item = row().apply {
+                                minimumHeight = dp(52)
+                                setPadding(dp(16), dp(12), dp(12), dp(12))
+                                isClickable = true
+                                background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, shape(paper, 0))
+                                tvFocusRing(10, 1.01f)
+                                setOnClickListener {
+                                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    dialog.dismiss()
+                                    val actions = if (source.kind == "media") listOf(tr("Retirer")) else listOf(tr("Actualiser"), tr("Retirer"))
+                                    showOptionSheet(InterfaceLanguage.sourceName(source.name), actions) { j ->
+                                        if (actions[j] == tr("Actualiser")) syncSource(source) else {
+                                            confirmSheet(
+                                                InterfaceLanguage.sourceName(source.name),
+                                                tr("Retirer « {0} » de la bibliothèque ?", source.name),
+                                                tr("Retirer")
+                                            ) {
+                                                mutate(true) {
+                                                    db.remove(source)
+                                                    if (source.uri.scheme == "content") contentResolver.releasePersistableUriPermission(
+                                                        source.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                addView(label(InterfaceLanguage.sourceName(source.name), 14.5f, paper, bold = true).apply {
+                                    isSingleLine = true
+                                    ellipsize = TextUtils.TruncateAt.END
+                                }, weight())
+                                addView(ImageView(this@MainActivity).apply {
+                                    setImageResource(R.drawable.ic_chevron)
+                                    imageTintList = ColorStateList.valueOf(0x66F6F3F0)
+                                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(6) })
+                            }
+                            groupCard.addView(item, LinearLayout.LayoutParams(-1, -2))
+                        }
+                        box.addView(groupCard, LinearLayout.LayoutParams(-1, -2))
+                    }
+                    addView(ScrollView(this@MainActivity).apply { addView(box) })
+                }.show()
             }
         }
     }

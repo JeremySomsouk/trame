@@ -26,7 +26,8 @@ internal class NavigationBar(
     context: Context,
     private val onSelect: (Page) -> Unit,
     private val onSelectCategory: (Category) -> Unit = {},
-    private val onExitCategory: () -> Unit = {}
+    private val onExitCategory: () -> Unit = {},
+    private val onReselect: () -> Unit = {}
 ) : ViewGroup(context) {
     private val inset = context.dp(4)
     private val pillHeight = context.dp(56)
@@ -135,6 +136,9 @@ internal class NavigationBar(
                 } else if (!isSelected) {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onSelect(page)
+                } else {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onReselect()
                 }
             }
         }
@@ -241,6 +245,9 @@ internal class NavigationBar(
                 } else if (!tab.isSelected) {
                     tab.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onSelect(p)
+                } else {
+                    tab.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onReselect()
                 }
             }
         }
@@ -283,6 +290,9 @@ internal class NavigationBar(
                 } else if (!tab.isSelected) {
                     tab.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onSelectCategory(c)
+                } else {
+                    tab.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onReselect()
                 }
             }
         }

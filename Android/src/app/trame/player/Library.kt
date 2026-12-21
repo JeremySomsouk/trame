@@ -14,10 +14,20 @@ internal data class Source(val uri: Uri, val name: String, val kind: String, val
 internal data class Title(
     val url: String, val name: String, val group: String, val source: String, val favorite: Boolean,
     val episodes: Boolean, val xtream: Boolean, val category: Category, val poster: String?,
-    val progress: Float = 0f
+    val progress: Float = 0f,
+    val remainingMs: Long = 0L
 ) {
     val subtitle: String get() = if (group.isBlank()) InterfaceLanguage.sourceName(source) else InterfaceLanguage.path(group) + " · " + InterfaceLanguage.sourceName(source)
     val favoriteAction: String get() = if (favorite) tr("Retirer {0} des favoris", name) else tr("Ajouter {0} aux favoris", name)
+    val remainingLabel: String get() {
+        if (remainingMs <= 0L) return ""
+        val mins = ((remainingMs + 30_000L) / 60_000L).toInt()
+        return when {
+            mins < 1 -> tr("Moins d’une minute restante")
+            mins < 60 -> tr("{0} min restantes", mins)
+            else -> tr("{0} h {1} min restantes", mins / 60, mins % 60)
+        }
+    }
 
     companion object {
         const val columns = """min(f._id) AS _id, f.url, f.title, f.genre, s.name, coalesce(a.favorite,0),
@@ -30,11 +40,12 @@ internal data class Title(
             val progress = if (durMs > 0 && posMs >= 10_000 && posMs < durMs * 0.92) {
                 (posMs.toFloat() / durMs).coerceIn(0f, 1f)
             } else 0f
+            val leftMs = if (progress > 0f && durMs > posMs) durMs - posMs else 0L
             return Title(
                 c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getInt(5) != 0,
                 c.getInt(6) != 0, c.getInt(7) != 0,
                 Category.entries.find { it.code == c.getInt(8) } ?: Category.ALL, c.getString(9),
-                progress
+                progress, leftMs
             )
         }
     }
@@ -520,6 +531,10 @@ internal class Library private constructor(private val app: Context) :
     fun clearHistory() = transaction { db ->
         db.execSQL("DELETE FROM activity WHERE played>0 AND favorite=0")
         db.execSQL("UPDATE activity SET played=0, position_ms=0, duration_ms=0 WHERE played>0 OR position_ms>0")
+    }
+
+    fun resetProgress(url: String) = transaction { db ->
+        db.execSQL("UPDATE activity SET position_ms=0, duration_ms=0 WHERE url=?", arrayOf(url))
     }
 
     fun played(url: String) = transaction { db ->

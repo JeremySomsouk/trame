@@ -1,10 +1,12 @@
 package app.trame.player
 
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
+import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import java.io.File
 import java.net.HttpURLConnection
@@ -22,7 +24,11 @@ internal class Posters {
     private class Request(val key: Key) { var future: Future<*>? = null }
     private val pending = mutableMapOf<ImageView, Request>()
 
-    fun cancel(view: ImageView) { pending.remove(view)?.future?.cancel(true) }
+    fun cancel(view: ImageView) {
+        pending.remove(view)?.future?.cancel(true)
+        view.animate().cancel()
+        view.alpha = 1f
+    }
 
     fun cancelAll() {
         pending.values.forEach { it.future?.cancel(true) }
@@ -36,7 +42,7 @@ internal class Posters {
         if (key != null && pending[view]?.key == key) return
         cancel(view)
         if (key == null) return
-        cache.get(key)?.let { show(view, it); return }
+        cache.get(key)?.let { show(view, it, animate = false); return }
         val request = Request(key)
         val context = view.context.applicationContext
         pending[view] = request
@@ -46,15 +52,22 @@ internal class Posters {
             main.post {
                 if (pending[view] !== request) return@post
                 pending.remove(view)
-                if (bitmap != null) { cache.put(key, bitmap); show(view, bitmap) }
+                if (bitmap != null) { cache.put(key, bitmap); show(view, bitmap, animate = true) }
             }
         }
     }
 
-    private fun show(view: ImageView, bitmap: Bitmap) {
+    private fun show(view: ImageView, bitmap: Bitmap, animate: Boolean) {
+        view.animate().cancel()
         view.imageTintList = null
         view.scaleType = ImageView.ScaleType.CENTER_CROP
         view.setImageBitmap(bitmap)
+        if (animate && ValueAnimator.areAnimatorsEnabled()) {
+            view.alpha = 0f
+            view.animate().alpha(1f).setDuration(160L).setInterpolator(DecelerateInterpolator()).start()
+        } else {
+            view.alpha = 1f
+        }
     }
 
     private fun download(key: Key, directory: File): Bitmap? {

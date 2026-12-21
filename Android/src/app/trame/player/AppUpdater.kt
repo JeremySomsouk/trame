@@ -146,13 +146,25 @@ internal object AppUpdater {
         card.content(dialog)
 
         dialog.setContentView(card)
+        val tv = activity.isTv()
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setDimAmount(0.68f)
             val screenW = activity.resources.displayMetrics.widthPixels
-            val targetW = minOf(screenW - activity.dp(40), activity.dp(376))
+            val targetW = if (tv) {
+                minOf(screenW - activity.dp(64), activity.dp(460))
+            } else {
+                minOf(screenW - activity.dp(40), activity.dp(376))
+            }
             setLayout(targetW, WindowManager.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.CENTER)
+        }
+        if (tv) {
+            dialog.setOnShowListener {
+                card.post {
+                    if (!card.hasFocus()) card.findFirstFocusable()?.requestFocus()
+                }
+            }
         }
         return dialog
     }
@@ -171,7 +183,7 @@ internal object AppUpdater {
             minimumHeight = context.dp(48)
             pad(16, 0)
             coralGlowSurface(14)
-            tvFocusRing(14, 1.03f)
+            tvFocusRing(14, 1.03f, lightRing = true)
             tactilePress()
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

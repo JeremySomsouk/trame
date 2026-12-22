@@ -7,6 +7,7 @@ import android.graphics.drawable.RippleDrawable
 import android.media.MediaPlayer
 import android.media.MediaPlayer.TrackInfo
 import android.os.Bundle
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -108,7 +109,7 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
         val ctx = anchor.context
         try {
             val tracks = current.trackInfo
-            ctx.trameDialog(tr("Audio et sous-titres"), maxWidthDp = 400, fixedHeightRatio = 0.78f) { dialog ->
+            ctx.trameDialog(tr("Audio et sous-titres"), maxWidthDp = if (ctx.isTv()) 520 else 400, fixedHeightRatio = 0.78f) { dialog ->
                 val body = ctx.column().apply { setPadding(ctx.dp(18), ctx.dp(6), ctx.dp(18), ctx.dp(20)) }
 
                 fun section(title: String, block: LinearLayout.() -> Unit) {
@@ -148,13 +149,17 @@ internal class PlaybackTracks(private val context: Context, state: Bundle?) {
                                 onClick()
                             }
                         }
-                        addView(ctx.label(label, 14.5f, when {
+                        addView(ctx.label(label.replace('\n', ' ').replace('\r', ' ').trim(), 14.5f, when {
                             !enabled -> muted
                             selected -> coral
                             else -> paper
-                        }, bold = selected), weight())
+                        }, bold = selected).apply {
+                            isSingleLine = true
+                            ellipsize = TextUtils.TruncateAt.END
+                        }, weight())
                         if (selected) {
-                            addView(View(ctx).apply { background = ctx.shape(coral, 4) }, LinearLayout.LayoutParams(ctx.dp(8), ctx.dp(8)))
+                            addView(View(ctx).apply { background = ctx.shape(coral, 4) },
+                                LinearLayout.LayoutParams(ctx.dp(8), ctx.dp(8)).apply { marginStart = ctx.dp(10) })
                         }
                     }
                     addView(item, LinearLayout.LayoutParams(-1, -2))

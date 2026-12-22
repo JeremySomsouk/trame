@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "trame-core"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "jni",
  "percent-encoding",

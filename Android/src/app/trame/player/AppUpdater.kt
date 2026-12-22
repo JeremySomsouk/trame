@@ -175,6 +175,8 @@ internal object AppUpdater {
             textSize = 14.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             isAllCaps = false
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
             letterSpacing = 0f
             setTextColor(ink)
             minWidth = 0
@@ -197,6 +199,8 @@ internal object AppUpdater {
             textSize = 14f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             isAllCaps = false
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
             letterSpacing = 0f
             setTextColor(muted)
             minWidth = 0

@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
@@ -153,7 +154,7 @@ internal fun Context.showCategoryPicker(index: CategoryIndex, selected: String, 
 private fun Context.showCategoryPickerTv(index: CategoryIndex, selected: String, select: (String) -> Unit) {
     var parent = selected.takeIf { it in index.children } ?: selected.substringBeforeLast(" › ", "")
     var term = ""
-    trameDialog(tr("Catégories"), maxWidthDp = 560, fixedHeightRatio = 0.84f) { dialog ->
+    trameDialog(tr("Catégories"), maxWidthDp = 600, fixedHeightRatio = 0.84f) { dialog ->
         val body = column().apply {
             setPadding(dp(20), dp(14), dp(20), dp(18))
             clipChildren = false
@@ -246,7 +247,8 @@ private fun Context.showCategoryPickerTv(index: CategoryIndex, selected: String,
                         minimumHeight = dp(52)
                         pad(16, 12)
                         gravity = Gravity.CENTER_VERTICAL
-                        isSingleLine = false
+                        isSingleLine = true
+                        ellipsize = TextUtils.TruncateAt.END
                         surface(ink, 10)
                         tvFocusRing(10, 1.01f)
                         isClickable = true

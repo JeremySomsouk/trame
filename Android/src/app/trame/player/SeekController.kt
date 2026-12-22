@@ -30,8 +30,14 @@ internal class SeekController(
     private var duration = 0
     private var displayedSecond = -1
     private var displayedDuration = -1
-    private val elapsed = context.label("0:00", 14f).apply { fontFeatureSettings = "tnum" }
-    private val total = context.label("", 14f, muted).apply { fontFeatureSettings = "tnum" }
+    private val elapsed = context.label("0:00", 14f).apply {
+        isSingleLine = true
+        fontFeatureSettings = "tnum"
+    }
+    private val total = context.label("", 14f, muted).apply {
+        isSingleLine = true
+        fontFeatureSettings = "tnum"
+    }
     private val bar = SeekBar(context)
     private val play = context.iconButton(R.drawable.ic_play, tr("Lecture")) {
         player?.let { if (it.isPlaying) it.pause() else it.start() }
@@ -54,6 +60,12 @@ internal class SeekController(
     private var currentSpeed = 1f
     private val speedButton = context.action("1×") { showSpeedMenu() }
     private val utilityScrollRow = context.row()
+    private val utilityScroller = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        clipChildren = false
+        clipToPadding = false
+        setPadding(context.dp(4), context.dp(4), context.dp(4), context.dp(4))
+    }
     private val trailingSlot = FrameLayout(context)
     private var menuOpen = false
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
@@ -79,7 +91,11 @@ internal class SeekController(
             intArrayOf(0x00101113, 0xcc101113.toInt(), 0xf0101113.toInt())
         )
         isClickable = true
-        setPadding(context.dp(14), context.dp(16), context.dp(14), context.dp(12))
+        if (context.isTv()) {
+            setPadding(context.dp(28), context.dp(18), context.dp(28), context.dp(22))
+        } else {
+            setPadding(context.dp(14), context.dp(16), context.dp(14), context.dp(12))
+        }
         val transport = context.row().apply {
             gravity = Gravity.CENTER
             clipChildren = false
@@ -139,11 +155,8 @@ internal class SeekController(
             clipChildren = false
             clipToPadding = false
         }
-        val scroller = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(utilityScrollRow)
-        }
-        utilityBar.addView(scroller, LayoutParams(0, -2, 1f))
+        utilityScroller.addView(utilityScrollRow)
+        utilityBar.addView(utilityScroller, LayoutParams(0, -2, 1f))
         utilityBar.addView(trailingSlot, LayoutParams(-2, -2).apply { marginStart = context.dp(8) })
         addView(utilityBar, LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
         bar.contentDescription = tr("Position de lecture")
@@ -194,16 +207,32 @@ internal class SeekController(
         skip(deltaMs)
     }
 
+    private fun attachTvPillScroll(pill: View) {
+        if (!context.isTv()) return
+        val prevFocus = pill.onFocusChangeListener
+        pill.onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+            prevFocus?.onFocusChange(v, hasFocus)
+            if (hasFocus) {
+                utilityScroller.smoothScrollTo(
+                    (v.left - (utilityScroller.width - v.width) / 2).coerceAtLeast(0), 0
+                )
+            }
+        }
+    }
+
     fun setBottomActions(actions: List<View>, trailing: View) {
         utilityScrollRow.removeAllViews()
+        attachTvPillScroll(speedButton)
         utilityScrollRow.addView(speedButton, LayoutParams(-2, context.dp(48)).apply { marginEnd = context.dp(8) })
         actions.forEachIndexed { index, view ->
+            attachTvPillScroll(view)
             utilityScrollRow.addView(view, LayoutParams(-2, context.dp(48)).apply {
                 if (index < actions.lastIndex) marginEnd = context.dp(8)
             })
         }
         trailingSlot.removeAllViews()
         trailingSlot.addView(trailing, FrameLayout.LayoutParams(context.dp(48), context.dp(48)))
+        trailingSlot.visibility = trailing.visibility
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {

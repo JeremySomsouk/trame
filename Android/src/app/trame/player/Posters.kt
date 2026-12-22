@@ -37,12 +37,12 @@ internal class Posters {
 
     fun close() { cancelAll(); workers.shutdownNow() }
 
-    fun bind(view: ImageView, url: String?, maxPixelSize: Int = 384) {
+    fun bind(view: ImageView, url: String?, maxPixelSize: Int = 384, fit: Boolean = false) {
         val key = url?.let { Key(it, maxPixelSize) }
         if (key != null && pending[view]?.key == key) return
         cancel(view)
         if (key == null) return
-        cache.get(key)?.let { show(view, it, animate = false); return }
+        cache.get(key)?.let { show(view, it, animate = false, fit = fit); return }
         val request = Request(key)
         val context = view.context.applicationContext
         pending[view] = request
@@ -52,15 +52,22 @@ internal class Posters {
             main.post {
                 if (pending[view] !== request) return@post
                 pending.remove(view)
-                if (bitmap != null) { cache.put(key, bitmap); show(view, bitmap, animate = true) }
+                if (bitmap != null) { cache.put(key, bitmap); show(view, bitmap, animate = true, fit = fit) }
             }
         }
     }
 
-    private fun show(view: ImageView, bitmap: Bitmap, animate: Boolean) {
+    private fun show(view: ImageView, bitmap: Bitmap, animate: Boolean, fit: Boolean) {
         view.animate().cancel()
         view.imageTintList = null
-        view.scaleType = ImageView.ScaleType.CENTER_CROP
+        if (fit) {
+            val p = view.context.dp(6)
+            view.setPadding(p, view.context.dp(4), p, view.context.dp(4))
+            view.scaleType = ImageView.ScaleType.FIT_CENTER
+        } else {
+            view.setPadding(0, 0, 0, 0)
+            view.scaleType = ImageView.ScaleType.CENTER_CROP
+        }
         view.setImageBitmap(bitmap)
         if (animate && ValueAnimator.areAnimatorsEnabled()) {
             view.alpha = 0f

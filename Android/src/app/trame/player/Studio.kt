@@ -352,6 +352,8 @@ internal fun Context.action(label: String, action: () -> Unit) =
         textSize = 14f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         isAllCaps = false
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
         letterSpacing = 0f
         minWidth = 0
         minimumWidth = 0
@@ -374,6 +376,8 @@ internal fun Context.primaryCta(label: String, onClick: () -> Unit): Button =
         textSize = 14.5f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         isAllCaps = false
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
         letterSpacing = 0f
         setTextColor(ink)
         minWidth = 0
@@ -396,6 +400,8 @@ internal fun Context.secondaryCta(label: String, onClick: () -> Unit): Button =
         textSize = 14f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         isAllCaps = false
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
         letterSpacing = 0f
         setTextColor(muted)
         minWidth = 0
@@ -465,11 +471,11 @@ internal fun Context.trameDialog(
     }
 
     val header = row().apply {
-        setPadding(dp(20), dp(14), dp(10), dp(10))
+        setPadding(dp(20), dp(14), dp(if (isTv()) 20 else 10), dp(10))
         val titleCol = column().apply {
             addView(label(title, 18f, paper, bold = true).apply {
                 letterSpacing = -0.02f
-                maxLines = 2
+                if (isTv()) isSingleLine = true else maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 markHeading()
             })
@@ -502,17 +508,26 @@ internal fun Context.trameDialog(
         setDimAmount(0.68f)
         val dm = resources.displayMetrics
         val w = if (tv) {
-            minOf(dm.widthPixels - dp(64), dp(maxOf(maxWidthDp, 460)))
+            minOf(dm.widthPixels - dp(80), dp(maxOf(maxWidthDp, 480)))
         } else {
             minOf(dm.widthPixels - dp(32), dp(maxWidthDp))
         }
+        val maxTvHeight = (dm.heightPixels * 0.86f).toInt()
         val h = if (fixedHeightRatio > 0f) {
-            minOf((dm.heightPixels * fixedHeightRatio).toInt(), dp(680))
+            val targetH = minOf((dm.heightPixels * fixedHeightRatio).toInt(), dp(680))
+            if (tv) minOf(targetH, maxTvHeight) else targetH
         } else {
             WindowManager.LayoutParams.WRAP_CONTENT
         }
         setLayout(w, h)
         setGravity(Gravity.CENTER)
+        if (tv && fixedHeightRatio <= 0f) {
+            card.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                if (v.height > maxTvHeight) {
+                    setLayout(w, maxTvHeight)
+                }
+            }
+        }
         if (tv) {
             clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)

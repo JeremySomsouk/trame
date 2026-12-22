@@ -92,6 +92,10 @@ if [[ -n ${ANDROID_KEYSTORE_BASE64:-} && -n ${ANDROID_KEYSTORE_PASSWORD:-} ]]; t
   ks_pass="$stage/password"
 else
   keydir="$PWD/.android-signing"
+  if [[ -n $tag && ( ! -e "$keydir/trame.p12" || ! -f "$keydir/password" ) ]]; then
+    echo 'Error: --release requires ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD, or existing .android-signing/trame.p12 and .android-signing/password. Refusing to generate a new keystore that would break in-place upgrades.' >&2
+    exit 1
+  fi
   (
     umask 077
     mkdir -p "$keydir"

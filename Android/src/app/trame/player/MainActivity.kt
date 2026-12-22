@@ -674,6 +674,7 @@ class MainActivity : Activity() {
         playlist = action(tr("Toutes les sources")) { chooseSource() }.apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             isSingleLine = true
+            maxWidth = dp(220)
             ellipsize = TextUtils.TruncateAt.END
             setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_chevron, 0)
             compoundDrawablePadding = dp(6)
@@ -690,6 +691,7 @@ class MainActivity : Activity() {
             compoundDrawablePadding = dp(Spacing.SM)
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             isSingleLine = true
+            maxWidth = dp(260)
             ellipsize = TextUtils.TruncateAt.END
         }
 
@@ -698,7 +700,7 @@ class MainActivity : Activity() {
             clipToPadding = false
             addView(selector, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10) })
             addView(groupButton, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(12) })
-            addView(View(this@MainActivity), weight())
+            addView(Space(this@MainActivity), LinearLayout.LayoutParams(0, 0, 1f))
             resultCount = label("", 13f, muted).apply {
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
                 setPadding(0, 0, dp(16), 0)
@@ -908,7 +910,7 @@ class MainActivity : Activity() {
         val info = row()
         resultCount = label("", 13f, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         info.addView(resultCount)
-        info.addView(View(this), weight())
+        info.addView(Space(this), LinearLayout.LayoutParams(0, 0, 1f))
         val posterSwitch = Switch(this).apply {
             text = tr("Affiches")
             textSize = 13f

@@ -47,12 +47,12 @@ internal class TvNavRail(
             setLayerGravity(1, Gravity.END or Gravity.FILL_VERTICAL)
             setLayerWidth(1, context.dp(1).coerceAtLeast(1))
         }
-        setPadding(context.dp(18), context.dp(18), context.dp(12), context.dp(18))
+        setPadding(context.dp(24), context.dp(20), context.dp(14), context.dp(20))
         clipChildren = false
         clipToPadding = false
 
         val brandRow = context.row().apply {
-            setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(18))
+            setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(14))
             val brandMark = FrameLayout(context).apply {
                 background = GradientDrawable().apply {
                     setColor(panel)
@@ -68,6 +68,8 @@ internal class TvNavRail(
             }
             addView(brandMark, context.dp(32), context.dp(32))
             addView(context.label("Trame", 20f, paper, bold = true).apply {
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
                 letterSpacing = -0.04f
                 setPadding(context.dp(10), 0, 0, 0)
             })
@@ -94,8 +96,8 @@ internal class TvNavRail(
             }
             val rowView = context.row().apply {
                 id = View.generateViewId()
-                minimumHeight = context.dp(46)
-                pad(12, 8)
+                minimumHeight = context.dp(42)
+                pad(12, 6)
                 isClickable = true
                 isFocusable = true
                 tvFocusRing(12, 1.03f)
@@ -138,7 +140,7 @@ internal class TvNavRail(
         )
         items.forEachIndexed { idx, entry ->
             addView(entry.row, LayoutParams(-1, -2).apply {
-                if (idx < items.lastIndex) bottomMargin = context.dp(4)
+                if (idx < items.lastIndex) bottomMargin = context.dp(3)
             })
         }
 

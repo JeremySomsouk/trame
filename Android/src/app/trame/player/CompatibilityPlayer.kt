@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -197,7 +198,7 @@ internal class CompatibilityPlayer(
 
     fun tracks(anchor: View, onPickSubtitle: () -> Unit) {
         val ctx = anchor.context
-        ctx.trameDialog(tr("Audio et sous-titres"), maxWidthDp = 400, fixedHeightRatio = 0.80f) { dialog ->
+        ctx.trameDialog(tr("Audio et sous-titres"), maxWidthDp = if (ctx.isTv()) 520 else 400, fixedHeightRatio = 0.80f) { dialog ->
             val body = ctx.column().apply { setPadding(ctx.dp(18), ctx.dp(6), ctx.dp(18), ctx.dp(20)) }
 
             fun section(title: String, block: LinearLayout.() -> Unit) {
@@ -237,13 +238,17 @@ internal class CompatibilityPlayer(
                             onClick()
                         }
                     }
-                    addView(ctx.label(label, 14.5f, when {
+                    addView(ctx.label(label.replace('\n', ' ').replace('\r', ' ').trim(), 14.5f, when {
                         !enabled -> muted
                         selected -> coral
                         else -> paper
-                    }, bold = selected), weight())
+                    }, bold = selected).apply {
+                        isSingleLine = true
+                        ellipsize = TextUtils.TruncateAt.END
+                    }, weight())
                     if (selected) {
-                        addView(View(ctx).apply { background = ctx.shape(coral, 4) }, LinearLayout.LayoutParams(ctx.dp(8), ctx.dp(8)))
+                        addView(View(ctx).apply { background = ctx.shape(coral, 4) },
+                            LinearLayout.LayoutParams(ctx.dp(8), ctx.dp(8)).apply { marginStart = ctx.dp(10) })
                     }
                 }
                 addView(item, LinearLayout.LayoutParams(-1, -2))

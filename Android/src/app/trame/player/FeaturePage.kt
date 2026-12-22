@@ -23,13 +23,14 @@ internal class FeaturePage(
     private val images = mutableListOf<ImageView>()
     private var shown: HomeFeed? = null
     private var heroPlayButton: View? = null
+    private var heroHeartButton: View? = null
 
     init {
         isFillViewport = true
         clipChildren = false
         val body = context.column().apply {
             if (context.isTv()) {
-                setPadding(context.dp(24), context.dp(18), context.dp(24), context.dp(24))
+                setPadding(context.dp(28), context.dp(22), context.dp(32), context.dp(28))
             } else {
                 pad(Spacing.LG, Spacing.MD)
             }
@@ -37,8 +38,10 @@ internal class FeaturePage(
             clipToPadding = false
         }
         addView(body)
-        body.addView(context.label(tr("À l’affiche"), 27f, bold = true).apply {
-            setPadding(0, 0, 0, context.dp(Spacing.LG))
+        body.addView(context.label(tr("À l’affiche"), if (context.isTv()) 24f else 27f, bold = true).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, context.dp(if (context.isTv()) 14 else Spacing.LG))
             markHeading()
         })
         sections.clipChildren = false
@@ -51,11 +54,13 @@ internal class FeaturePage(
         images.clear()
         sections.removeAllViews()
         heroPlayButton = null
+        heroHeartButton = null
         shown = null
     }
 
     fun render(feed: HomeFeed?) {
         if (feed != null && feed == shown) return
+        val heartWasFocused = heroHeartButton?.hasFocus() == true
         clear()
         shown = feed
         val latest = feed?.recent?.firstOrNull()
@@ -79,17 +84,25 @@ internal class FeaturePage(
                     addView(context.label(
                         if (context.isTv()) tr("Configurer depuis un téléphone") else tr("Ajouter une source"),
                         15f, coral, bold = true
-                    ))
+                    ).apply {
+                        isSingleLine = true
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
                     addView(context.label(
                         tr("Scanner un QR code pour saisir Xtream ou M3U"),
                         12f, muted
-                    ).apply { setPadding(0, context.dp(2), 0, 0) })
+                    ).apply {
+                        isSingleLine = true
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(0, context.dp(2), 0, 0)
+                    })
                 }
                 addView(textCol, weight())
                 addView(context.label("+ " + tr("Source"), 13f, paper, bold = true).apply {
+                    isSingleLine = true
                     pad(12, 6)
                     pillSurface(0x28ff967a, 0x66ff967a, 16)
-                })
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = context.dp(12) })
             }
             sections.addView(setupCard, LinearLayout.LayoutParams(-1, -2).apply {
                 bottomMargin = context.dp(Spacing.MD)
@@ -105,7 +118,8 @@ internal class FeaturePage(
         rail(if (demo) tr("Les études de mouvement") else tr("Recommandations"),
             if (latest == null) feed.recommendations.drop(1) else feed.recommendations)
         if (context.isTv() && !hasFocus()) {
-            heroPlayButton?.post { if (isShown && !hasFocus()) heroPlayButton?.requestFocus() }
+            val restore = if (heartWasFocused) heroHeartButton else heroPlayButton
+            restore?.post { if (isShown && !hasFocus()) restore.requestFocus() }
         }
     }
 
@@ -160,6 +174,7 @@ internal class FeaturePage(
     }
 
     private fun hero(item: Title, eyebrow: String): View {
+        if (context.isTv()) return tvHero(item, eyebrow)
         val hero = RelativeLayout(context).apply {
             background = context.shape(panel, 8)
             clipToOutline = true
@@ -237,11 +252,134 @@ internal class FeaturePage(
         controls.addView(play)
         val heart = context.iconButton(if (item.favorite) R.drawable.ic_heart_on else R.drawable.ic_heart,
             item.favoriteAction) { favorite(item) }
+        heroHeartButton = heart
         controls.addView(heart, LinearLayout.LayoutParams(context.dp(48), context.dp(48)).apply {
             marginStart = context.dp(Spacing.MD)
         })
         caption.addView(controls)
         return hero
+    }
+
+    private fun tvHero(item: Title, eyebrow: String): View {
+        val isEdition = editions.any { it.url == item.url }
+        val portrait = !isEdition && (item.category == Category.MOVIES || item.category == Category.SERIES)
+        val card = context.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF1F2129.toInt(), 0xFF15161B.toInt())
+            ).apply {
+                cornerRadius = context.dp(14).toFloat()
+                setStroke(context.dp(1).coerceAtLeast(1), 0x24FFFFFF)
+            }
+            setPadding(context.dp(24), context.dp(20), context.dp(24), context.dp(20))
+            clipChildren = false
+            clipToPadding = false
+        }
+        val infoCol = context.column().apply {
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, 0, context.dp(24), 0)
+        }
+        infoCol.addView(context.label(eyebrow, 11f, coral, true).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            letterSpacing = 0.16f
+        })
+        infoCol.addView(context.label(item.name, 28f, paper).apply {
+            typeface = Typeface.SERIF
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, context.dp(4), 0, context.dp(4))
+        })
+        infoCol.addView(context.label(item.subtitle, 13.5f, muted).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, context.dp(if (item.progress > 0f) 10 else 14))
+        })
+        if (item.progress > 0f) {
+            val progressRow = context.row().apply {
+                val track = context.row().apply {
+                    weightSum = 1000f
+                    background = context.shape(0x44FFFFFF, 3)
+                    clipToOutline = true
+                    val permille = (item.progress.coerceIn(0.03f, 1f) * 1000f)
+                    addView(View(context).apply { setBackgroundColor(coral) }, LinearLayout.LayoutParams(0, -1, permille))
+                    addView(View(context), LinearLayout.LayoutParams(0, -1, 1000f - permille))
+                }
+                addView(track, LinearLayout.LayoutParams(context.dp(140), context.dp(4)))
+                val left = item.remainingLabel
+                if (left.isNotEmpty()) {
+                    addView(context.label(left, 12f, coral, bold = true).apply {
+                        setPadding(context.dp(10), 0, 0, 0)
+                        isSingleLine = true
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                }
+            }
+            infoCol.addView(progressRow, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = context.dp(14)
+            })
+        }
+        val controls = context.row().apply { clipChildren = false }
+        val playLabel = when {
+            item.episodes -> tr("Épisodes")
+            item.progress > 0f -> tr("Reprendre")
+            else -> tr("Regarder")
+        }
+        val play = context.action(playLabel) { watch(item) }.apply {
+            surface(coral, 10)
+            tvFocusRing(10, 1.05f, lightRing = true)
+            setTextColor(ink)
+            pad(18, 0)
+            val icon = context.getDrawable(R.drawable.ic_play)!!.mutate().apply {
+                setTint(ink)
+                setBounds(0, 0, context.dp(15), context.dp(15))
+            }
+            setCompoundDrawables(icon, null, null, null)
+            compoundDrawablePadding = context.dp(Spacing.SM)
+            setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+                    (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_INFO)
+                ) {
+                    onLongPress(item)
+                    true
+                } else false
+            }
+            setOnLongClickListener { onLongPress(item); true }
+        }
+        heroPlayButton = play
+        controls.addView(play, LinearLayout.LayoutParams(-2, context.dp(48)))
+        val heart = context.iconButton(if (item.favorite) R.drawable.ic_heart_on else R.drawable.ic_heart,
+            item.favoriteAction) { favorite(item) }
+        heroHeartButton = heart
+        controls.addView(heart, LinearLayout.LayoutParams(context.dp(48), context.dp(48)).apply {
+            marginStart = context.dp(Spacing.MD)
+        })
+        infoCol.addView(controls)
+        card.addView(infoCol, weight())
+
+        val frameW = if (portrait) 112 else 256
+        val frameH = if (portrait) 168 else 144
+        val posterFrame = FrameLayout(context).apply {
+            background = context.shape(ink, 10).apply {
+                setStroke(context.dp(1).coerceAtLeast(1), 0x22FFFFFF)
+            }
+            clipToOutline = true
+            addView(artwork(item, 640), FrameLayout.LayoutParams(-1, -1))
+            if (item.progress > 0f) {
+                val track = context.row().apply {
+                    weightSum = 1000f
+                    setBackgroundColor(0x73000000)
+                    val permille = (item.progress.coerceIn(0.03f, 1f) * 1000f)
+                    addView(View(context).apply { setBackgroundColor(coral) }, LinearLayout.LayoutParams(0, -1, permille))
+                    addView(View(context), LinearLayout.LayoutParams(0, -1, 1000f - permille))
+                }
+                addView(track, FrameLayout.LayoutParams(-1, context.dp(3), Gravity.BOTTOM))
+            }
+        }
+        card.addView(posterFrame, LinearLayout.LayoutParams(context.dp(frameW), context.dp(frameH)))
+        return card
     }
 
     private fun rail(heading: String, items: List<Title>) {
@@ -262,14 +400,20 @@ internal class FeaturePage(
         }
         val personal = items.any { item -> editions.none { it.url == item.url } }
         val tv = context.isTv()
-        val height = if (personal) { if (tv) 150 else 138 } else { if (tv) 104 else 87 }
+        val cardPad = if (tv) 6 else 4
+        val thumbHeight = if (personal) { if (tv) 162 else 138 } else { if (tv) 112 else 87 }
         for ((index, item) in items.withIndex()) {
             val portrait = personal && (item.category == Category.MOVIES || item.category == Category.SERIES)
-            val width = if (portrait) height * 2 / 3 else height * 16 / 9
+            val thumbWidth = if (portrait) thumbHeight * 2 / 3 else thumbHeight * 16 / 9
+            val cardWidth = thumbWidth + cardPad * 2
             val card = context.column().apply {
-                surface(ink, 8)
-                pad(4, 4)
-                tvFocusRing(8, 1.04f)
+                if (tv) {
+                    pillSurface(0xFF15161B.toInt(), 0x18FFFFFF, 10)
+                } else {
+                    surface(ink, 8)
+                }
+                pad(cardPad, cardPad)
+                tvFocusRing(if (tv) 10 else 8, 1.04f)
                 contentDescription = if (item.episodes) tr("Épisodes de {0}", item.name) else tr("Lire") + " " + item.name
                 setOnClickListener { watch(item) }
                 setOnLongClickListener { onLongPress(item); true }
@@ -292,33 +436,35 @@ internal class FeaturePage(
                 }
             }
             val thumbBox = FrameLayout(context).apply {
-                background = context.shape(panel, 5)
+                background = context.shape(panel, 6)
                 clipToOutline = true
             }
             val image = artwork(item, 384)
             thumbBox.addView(image, -1, -1)
             if (item.progress > 0f) {
-                val track = FrameLayout(context).apply { setBackgroundColor(0x73000000) }
-                val fill = View(context).apply { setBackgroundColor(coral) }
-                track.addView(fill, FrameLayout.LayoutParams(
-                    (context.dp(width) * item.progress.coerceIn(0f, 1f)).toInt().coerceAtLeast(context.dp(4)),
-                    -1
-                ))
+                val track = context.row().apply {
+                    weightSum = 1000f
+                    setBackgroundColor(0x73000000)
+                    val permille = (item.progress.coerceIn(0.03f, 1f) * 1000f)
+                    addView(View(context).apply { setBackgroundColor(coral) }, LinearLayout.LayoutParams(0, -1, permille))
+                    addView(View(context), LinearLayout.LayoutParams(0, -1, 1000f - permille))
+                }
                 thumbBox.addView(track, FrameLayout.LayoutParams(-1, context.dp(3), Gravity.BOTTOM))
             }
-            card.addView(thumbBox, -1, context.dp(height))
-            card.addView(context.label(item.name, 15f, bold = true).apply {
-                maxLines = 2
+            card.addView(thumbBox, -1, context.dp(thumbHeight))
+            card.addView(context.label(item.name, if (tv) 14f else 15f, bold = true).apply {
+                if (tv) isSingleLine = true else maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, context.dp(6), 0, 0)
+                setPadding(context.dp(2), context.dp(7), context.dp(2), 0)
             })
             val meta = item.remainingLabel.ifEmpty { item.subtitle }
             card.addView(context.label(meta, 12f, if (item.remainingLabel.isNotEmpty()) coral else muted).apply {
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
+                setPadding(context.dp(2), context.dp(1), context.dp(2), context.dp(2))
             })
-            cards.addView(card, LinearLayout.LayoutParams(context.dp(width), -2).apply {
-                if (index < items.lastIndex) marginEnd = context.dp(12)
+            cards.addView(card, LinearLayout.LayoutParams(context.dp(cardWidth), -2).apply {
+                if (index < items.lastIndex) marginEnd = context.dp(if (tv) 14 else 12)
             })
         }
         rail.addView(cards)

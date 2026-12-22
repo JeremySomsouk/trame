@@ -450,7 +450,7 @@ class MainActivity : Activity() {
             onNavigateRight = ::focusContentFromRail
         )
         tvRail = rail
-        root.addView(rail, LinearLayout.LayoutParams(dp(220), -1))
+        root.addView(rail, LinearLayout.LayoutParams(dp(224), -1))
 
         val rightPane = column().apply {
             clipChildren = false
@@ -462,7 +462,7 @@ class MainActivity : Activity() {
         navigation = NavigationBar(this, onSelect = ::navigate).apply { visibility = View.GONE }
 
         loadingSignal = LoadingSignal(this, tr("Import en cours…")).apply {
-            setPadding(dp(24), dp(10), dp(24), dp(6))
+            setPadding(dp(28), dp(12), dp(32), dp(6))
             visibility = View.GONE
         }
         rightPane.addView(loadingSignal)
@@ -496,7 +496,7 @@ class MainActivity : Activity() {
             itemsCanFocus = true
             isVerticalScrollBarEnabled = false
             clipToPadding = false
-            setPadding(0, dp(4), 0, dp(24))
+            setPadding(0, dp(6), 0, dp(28))
         }
         films = FilmAdapter()
         list.adapter = films
@@ -574,13 +574,19 @@ class MainActivity : Activity() {
 
     private fun tvBrowserToolbar(term: String): View {
         val toolbar = column().apply {
-            setPadding(dp(24), dp(18), dp(24), dp(8))
+            setPadding(dp(28), dp(22), dp(32), dp(10))
             clipChildren = false
             clipToPadding = false
         }
-        heading = label("", 24f, bold = true).apply { markHeading() }
+        heading = label("", 24f, bold = true).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = dp(240)
+            markHeading()
+        }
         clearHistory = action(tr("Effacer tout l’historique")) { mutate { db.clearHistory() } }.apply {
             setTextColor(coral)
+            maxWidth = dp(240)
         }
 
         val searchBar = row().apply {
@@ -661,7 +667,7 @@ class MainActivity : Activity() {
             clipToPadding = false
             addView(heading, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(18) })
             addView(searchBar, weight())
-            addView(clearHistory, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
+            addView(clearHistory, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(12) })
         }
         toolbar.addView(topRow, LinearLayout.LayoutParams(-1, -2))
 
@@ -674,7 +680,7 @@ class MainActivity : Activity() {
         playlist = action(tr("Toutes les sources")) { chooseSource() }.apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             isSingleLine = true
-            maxWidth = dp(220)
+            maxWidth = dp(196)
             ellipsize = TextUtils.TruncateAt.END
             setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_chevron, 0)
             compoundDrawablePadding = dp(6)
@@ -691,24 +697,30 @@ class MainActivity : Activity() {
             compoundDrawablePadding = dp(Spacing.SM)
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             isSingleLine = true
-            maxWidth = dp(260)
+            maxWidth = dp(216)
             ellipsize = TextUtils.TruncateAt.END
         }
 
         val infoRow = row().apply {
             clipChildren = false
             clipToPadding = false
+            minimumHeight = dp(48)
             addView(selector, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10) })
-            addView(groupButton, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(12) })
-            addView(Space(this@MainActivity), LinearLayout.LayoutParams(0, 0, 1f))
+            addView(groupButton, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(12) })
             resultCount = label("", 13f, muted).apply {
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                fontFeatureSettings = "tnum"
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                setPadding(0, 0, dp(16), 0)
+                setPadding(dp(8), 0, dp(16), 0)
             }
-            addView(resultCount)
+            addView(resultCount, LinearLayout.LayoutParams(0, -2, 1f))
             val posterSwitch = Switch(this@MainActivity).apply {
                 text = tr("Affiches")
                 textSize = 13f
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
                 contentDescription = tr("Charger les affiches")
                 minHeight = dp(48)
                 switchPadding = dp(Spacing.SM)
@@ -783,12 +795,6 @@ class MainActivity : Activity() {
                     if (page == Page.HOME) navigate(Page.LIBRARY)
                     if (tvMode) search.post { search.showTvKeyboard() } else search.requestFocus()
                     return true
-                }
-                KeyEvent.KEYCODE_BACK -> {
-                    if (tvMode && page == Page.HOME && tvRail?.hasFocus() != true) {
-                        tvRail?.focusSelected()
-                        return true
-                    }
                 }
             }
         }
@@ -959,22 +965,33 @@ class MainActivity : Activity() {
     }
 
     private fun stepBack() {
-        if (tvMode && page == Page.HOME && tvRail?.hasFocus() != true) {
+        if (page == Page.LIBRARY && group.isNotEmpty()) {
+            selectGroup(group.substringBeforeLast(" › ", ""))
+            return
+        }
+        if (page == Page.LIBRARY && sourceId != null) {
+            openLibrary(null)
+            return
+        }
+        if (tvMode && tvRail?.hasFocus() != true) {
             tvRail?.focusSelected()
             return
         }
-        if (page == Page.LIBRARY && group.isNotEmpty()) selectGroup(group.substringBeforeLast(" › ", ""))
-        else if (page == Page.LIBRARY && sourceId != null) openLibrary(null) else navigate(Page.HOME)
+        if (page != Page.HOME) {
+            val railHadFocus = tvMode && tvRail?.hasFocus() == true
+            navigate(Page.HOME)
+            if (railHadFocus) tvRail?.focusSelected()
+        }
     }
 
     @Suppress("DEPRECATION")
     @Deprecated("Legacy Android back navigation")
     override fun onBackPressed() {
-        if (tvMode && page == Page.HOME && tvRail?.hasFocus() != true) {
-            tvRail?.focusSelected()
-            return
+        if (page == Page.HOME && (!tvMode || tvRail?.hasFocus() == true)) {
+            super.onBackPressed()
+        } else {
+            stepBack()
         }
-        if (page == Page.HOME) super.onBackPressed() else stepBack()
     }
 
     private fun syncBackCallback() {
@@ -1173,6 +1190,20 @@ class MainActivity : Activity() {
                     section == Page.RECENT -> tr("Aucune lecture récente")
                     else -> tr("Aucun titre")
                 }
+                var savedFocusPos = -1
+                var savedFocusTop = 0
+                var savedHeartFocused = false
+                if (tvMode && list.hasFocus()) {
+                    for (i in 0 until list.childCount) {
+                        val child = list.getChildAt(i)
+                        if (child != null && child.hasFocus()) {
+                            savedFocusPos = list.firstVisiblePosition + i
+                            savedFocusTop = child.top
+                            savedHeartFocused = (child as? FilmRow)?.heart?.hasFocus() == true
+                            break
+                        }
+                    }
+                }
                 films.changeCursor(cursor)
                 val showEmpty = cursor != null && count == 0 && term.isBlank() && genre.isEmpty() && type == Category.ALL && !typing
                 if (showEmpty) {
@@ -1199,6 +1230,22 @@ class MainActivity : Activity() {
                     emptyState.visibility = View.VISIBLE
                 } else {
                     emptyState.visibility = View.GONE
+                }
+                if (savedFocusPos >= 0) {
+                    if (count > 0) {
+                        val targetPos = savedFocusPos.coerceIn(0, count - 1)
+                        list.setSelectionFromTop(targetPos, savedFocusTop)
+                        list.post {
+                            val first = list.firstVisiblePosition
+                            val row = list.getChildAt((targetPos - first).coerceIn(0, (list.childCount - 1).coerceAtLeast(0))) as? FilmRow
+                            val targetView = if (savedHeartFocused) row?.heart else row?.mainArea
+                            (targetView ?: row?.mainArea ?: list).requestFocus()
+                        }
+                    } else if (showEmpty && emptyAction.visibility == View.VISIBLE) {
+                        emptyAction.post { emptyAction.requestFocus() }
+                    } else {
+                        tvRail?.focusSelected()
+                    }
                 }
                 if (fadeInList) {
                     fadeInList = false
@@ -1248,25 +1295,25 @@ class MainActivity : Activity() {
             if (tvMode && mainArea != null) {
                 isFocusable = false
                 descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-                setPadding(dp(24), dp(4), dp(24), dp(4))
+                setPadding(dp(28), dp(5), dp(32), dp(5))
                 clipChildren = false
                 clipToPadding = false
                 mainArea.id = View.generateViewId()
-                mainArea.minimumHeight = dp(64)
+                mainArea.minimumHeight = dp(68)
                 mainArea.pad(12, 10)
                 mainArea.isFocusable = true
                 mainArea.isClickable = true
-                mainArea.surface(ink, 12)
+                mainArea.pillSurface(0xFF15161B.toInt(), 0x16FFFFFF, 12)
                 mainArea.tvFocusRing(12, 1.015f)
-                mainArea.addView(posterBox, dp(80), dp(48))
+                mainArea.addView(posterBox, dp(86), dp(48))
                 mainArea.addView(words, weight())
                 addView(mainArea, weight())
                 heart.id = View.generateViewId()
-                heart.surface(ink, 12)
+                heart.pillSurface(0xFF15161B.toInt(), 0x16FFFFFF, 12)
                 heart.tvFocusRing(12, 1.06f)
                 mainArea.nextFocusRightId = heart.id
                 heart.nextFocusLeftId = mainArea.id
-                addView(heart, LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+                addView(heart, LayoutParams(dp(48), dp(48)).apply { marginStart = dp(10) })
             } else {
                 pad(Spacing.LG, Spacing.SM)
                 minimumHeight = dp(68)
@@ -1304,7 +1351,7 @@ class MainActivity : Activity() {
             }
             bindPoster(poster, item, 384)
             if (item.progress > 0f) {
-                val trackW = if (tvMode) dp(80) else dp(64)
+                val trackW = if (tvMode) dp(86) else dp(64)
                 progressTrack.visibility = View.VISIBLE
                 progressFill.layoutParams = (progressFill.layoutParams as FrameLayout.LayoutParams).apply {
                     width = (trackW * item.progress.coerceIn(0f, 1f)).toInt().coerceAtLeast(dp(4))
@@ -1413,10 +1460,16 @@ class MainActivity : Activity() {
 
     private fun bindPoster(view: ImageView, item: Title, pixels: Int) {
         val edition = editions.find { it.url == item.url }
+        view.setPadding(0, 0, 0, 0)
         view.scaleType = if (edition == null) ImageView.ScaleType.CENTER else ImageView.ScaleType.CENTER_CROP
         view.imageTintList = if (edition == null) ColorStateList.valueOf(coral) else null
         view.setImageResource(edition?.poster ?: item.category.icon)
-        posters.bind(view, if (loadPosters && edition == null) item.poster else null, pixels)
+        posters.bind(
+            view,
+            if (loadPosters && edition == null) item.poster else null,
+            pixels,
+            fit = edition == null && item.category == Category.LIVE
+        )
     }
 
     private fun play(
@@ -1465,7 +1518,7 @@ class MainActivity : Activity() {
                 trameDialog(
                     title = title,
                     subtitle = "${episodes.size} " + tr("Épisodes").lowercase(InterfaceLanguage.locale),
-                    maxWidthDp = 420,
+                    maxWidthDp = if (tvMode) 580 else 420,
                     fixedHeightRatio = 0.82f
                 ) { dialog ->
                     val listContainer = column().apply {
@@ -1528,12 +1581,15 @@ class MainActivity : Activity() {
                                 }
                                 addView(numBadge, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(12) })
                                 val textCol = column().apply {
-                                    addView(label(ep.title, 14.5f, paper, bold = true).apply {
-                                        maxLines = 2
+                                    val cleanEpTitle = ep.title.replace('\n', ' ').replace('\r', ' ').trim()
+                                    addView(label(cleanEpTitle, 14.5f, paper, bold = true).apply {
+                                        if (tvMode) isSingleLine = true else maxLines = 2
                                         ellipsize = TextUtils.TruncateAt.END
                                     })
                                     if (ep.season > 0) {
                                         addView(label("${tr("Saison")} ${ep.season}", 11.5f, muted).apply {
+                                            isSingleLine = true
+                                            ellipsize = TextUtils.TruncateAt.END
                                             setPadding(0, dp(2), 0, 0)
                                         })
                                     }
@@ -1556,6 +1612,11 @@ class MainActivity : Activity() {
                     }
 
                     if (seasonKeys.size > 1) {
+                        val seasonScroller = HorizontalScrollView(this@MainActivity).apply {
+                            isHorizontalScrollBarEnabled = false
+                            clipChildren = false
+                            clipToPadding = false
+                        }
                         val tabRow = row().apply {
                             setPadding(dp(18), dp(10), dp(18), dp(6))
                             clipChildren = false
@@ -1567,6 +1628,8 @@ class MainActivity : Activity() {
                                 text = lbl
                                 textSize = 13f
                                 isAllCaps = false
+                                isSingleLine = true
+                                ellipsize = TextUtils.TruncateAt.END
                                 letterSpacing = 0f
                                 minWidth = 0
                                 minimumWidth = 0
@@ -1575,6 +1638,17 @@ class MainActivity : Activity() {
                                 pad(14, 0)
                                 tvFocusRing(24, 1.04f)
                                 tactilePress()
+                                if (tvMode) {
+                                    val prevFocus = onFocusChangeListener
+                                    onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+                                        prevFocus?.onFocusChange(v, hasFocus)
+                                        if (hasFocus) {
+                                            seasonScroller.smoothScrollTo(
+                                                (v.left - (seasonScroller.width - v.width) / 2).coerceAtLeast(0), 0
+                                            )
+                                        }
+                                    }
+                                }
                                 setOnClickListener {
                                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     renderSeason(s)
@@ -1585,12 +1659,8 @@ class MainActivity : Activity() {
                                 if (idx < seasonKeys.lastIndex) marginEnd = dp(8)
                             })
                         }
-                        addView(HorizontalScrollView(this@MainActivity).apply {
-                            isHorizontalScrollBarEnabled = false
-                            clipChildren = false
-                            clipToPadding = false
-                            addView(tabRow)
-                        }, LinearLayout.LayoutParams(-1, -2))
+                        seasonScroller.addView(tabRow)
+                        addView(seasonScroller, LinearLayout.LayoutParams(-1, -2))
                     }
                     addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
                     renderSeason(activeSeason)
@@ -1785,26 +1855,38 @@ class MainActivity : Activity() {
                     dialog.dismiss()
                     onSelect(idx)
                 }
-                addView(label(text, 14.5f, if (active) coral else paper, bold = active), weight())
+                addView(label(text, 14.5f, if (active) coral else paper, bold = active).apply {
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
+                }, weight())
                 if (active) {
                     addView(View(this@MainActivity).apply {
                         background = shape(coral, 4)
-                    }, LinearLayout.LayoutParams(dp(8), dp(8)))
+                    }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(10) })
                 }
             }
             if (idx == 0 || active) firstFocus = item
             listBox.addView(item, LinearLayout.LayoutParams(-1, -2))
         }
-        card.addView(ScrollView(this).apply { addView(listBox) })
+        card.addView(ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(listBox)
+        })
 
         dialog.setContentView(card)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setDimAmount(0.68f)
             val dm = resources.displayMetrics
-            val w = if (tvMode) minOf(dm.widthPixels - dp(64), dp(460)) else minOf(dm.widthPixels - dp(40), dp(360))
+            val w = if (tvMode) minOf(dm.widthPixels - dp(80), dp(520)) else minOf(dm.widthPixels - dp(40), dp(360))
+            val maxTvH = (dm.heightPixels * 0.84f).toInt()
             setLayout(w, WindowManager.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.CENTER)
+            if (tvMode) {
+                card.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                    if (v.height > maxTvH) setLayout(w, maxTvH)
+                }
+            }
         }
         if (tvMode) {
             dialog.setOnShowListener {
@@ -1936,6 +2018,8 @@ class MainActivity : Activity() {
                     })
                     if (subtitle != null) {
                         addView(label(subtitle, 12f, muted).apply {
+                            isSingleLine = true
+                            ellipsize = TextUtils.TruncateAt.END
                             setPadding(0, dp(2), 0, 0)
                         })
                     }
@@ -2129,57 +2213,102 @@ class MainActivity : Activity() {
             return
         }
         setupServer = server
-        val qrBitmap = runCatching { QrCode.toBitmap(url, dp(220)) }.getOrNull()
-        dialog = trameDialog(tr("Configurer depuis un téléphone"), maxWidthDp = 380) { dlg ->
-            val body = column().apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                pad(Spacing.XL, Spacing.LG)
-            }
-            body.addView(label(tr("Scannez ce QR code avec votre téléphone sur le même réseau Wi-Fi."), 14f, muted).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, 0, 0, dp(Spacing.LG))
-            })
-            if (qrBitmap != null) {
-                val qrCard = FrameLayout(this@MainActivity).apply {
-                    background = shape(Color.WHITE, 16)
-                    pad(Spacing.MD, Spacing.MD)
-                    addView(ImageView(this@MainActivity).apply {
-                        setImageBitmap(qrBitmap)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        contentDescription = url
-                    }, FrameLayout.LayoutParams(dp(200), dp(200), Gravity.CENTER))
-                }
-                body.addView(qrCard, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(Spacing.LG) })
-            }
-            body.addView(label(tr("Ou ouvrez cette adresse dans un navigateur :"), 12f, muted).apply {
-                gravity = Gravity.CENTER
-            })
-            body.addView(label(url, 14f, coral, bold = true).apply {
-                gravity = Gravity.CENTER
-                if (!tvMode) setTextIsSelectable(true)
-                setPadding(0, dp(Spacing.XS), 0, dp(Spacing.LG))
-            })
-            body.addView(LoadingSignal(this@MainActivity, tr("En attente de votre téléphone…")).apply {
-                gravity = Gravity.CENTER
-            })
+        val qrSize = if (tvMode) 180 else 200
+        val qrBitmap = runCatching { QrCode.toBitmap(url, dp(qrSize + 20)) }.getOrNull()
+        dialog = trameDialog(tr("Configurer depuis un téléphone"), maxWidthDp = if (tvMode) 640 else 380) { dlg ->
             if (tvMode) {
-                body.addView(secondaryCta(tr("Ajouter une source")) {
-                    dlg.dismiss()
-                    showOptionSheet(
-                        tr("Ajouter une source"),
-                        listOf(tr("Compte Xtream"), tr("Playlist M3U"), tr("Vidéo ou audio"))
-                    ) { choice ->
-                        when (choice) {
-                            0 -> address("xtream")
-                            1 -> address("playlist")
-                            else -> address("media")
-                        }
+                val rowBody = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(24), dp(18), dp(24), dp(22))
+                    clipChildren = false
+                    clipToPadding = false
+                }
+                if (qrBitmap != null) {
+                    val qrCard = FrameLayout(this@MainActivity).apply {
+                        background = shape(Color.WHITE, 16)
+                        pad(Spacing.MD, Spacing.MD)
+                        addView(ImageView(this@MainActivity).apply {
+                            setImageBitmap(qrBitmap)
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            contentDescription = url
+                        }, FrameLayout.LayoutParams(dp(qrSize), dp(qrSize), Gravity.CENTER))
                     }
-                }.apply { setTextColor(coral) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+                    rowBody.addView(qrCard, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(24) })
+                }
+                val infoCol = column().apply {
+                    clipChildren = false
+                    clipToPadding = false
+                }
+                infoCol.addView(label(tr("Scannez ce QR code avec votre téléphone sur le même réseau Wi-Fi."), 14f, muted).apply {
+                    setLineSpacing(dp(2).toFloat(), 1f)
+                    setPadding(0, 0, 0, dp(10))
+                })
+                infoCol.addView(label(tr("Ou ouvrez cette adresse dans un navigateur :"), 12f, muted))
+                infoCol.addView(label(url, 14.5f, coral, bold = true).apply {
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(4), 0, dp(12))
+                })
+                infoCol.addView(LoadingSignal(this@MainActivity, tr("En attente de votre téléphone…")).apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                })
+                val btnRow = row().apply {
+                    clipChildren = false
+                    clipToPadding = false
+                    addView(secondaryCta(tr("Ajouter une source")) {
+                        dlg.dismiss()
+                        showOptionSheet(
+                            tr("Ajouter une source"),
+                            listOf(tr("Compte Xtream"), tr("Playlist M3U"), tr("Vidéo ou audio"))
+                        ) { choice ->
+                            when (choice) {
+                                0 -> address("xtream")
+                                1 -> address("playlist")
+                                else -> address("media")
+                            }
+                        }
+                    }.apply { setTextColor(coral) }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(10) })
+                    addView(secondaryCta(tr("Fermer")) { dlg.dismiss() }, LinearLayout.LayoutParams(-2, dp(48)))
+                }
+                infoCol.addView(btnRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+                rowBody.addView(infoCol, weight())
+                addView(rowBody, LinearLayout.LayoutParams(-1, -2))
+            } else {
+                val body = column().apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    pad(Spacing.XL, Spacing.LG)
+                }
+                body.addView(label(tr("Scannez ce QR code avec votre téléphone sur le même réseau Wi-Fi."), 14f, muted).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, 0, 0, dp(Spacing.LG))
+                })
+                if (qrBitmap != null) {
+                    val qrCard = FrameLayout(this@MainActivity).apply {
+                        background = shape(Color.WHITE, 16)
+                        pad(Spacing.MD, Spacing.MD)
+                        addView(ImageView(this@MainActivity).apply {
+                            setImageBitmap(qrBitmap)
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            contentDescription = url
+                        }, FrameLayout.LayoutParams(dp(qrSize), dp(qrSize), Gravity.CENTER))
+                    }
+                    body.addView(qrCard, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(Spacing.LG) })
+                }
+                body.addView(label(tr("Ou ouvrez cette adresse dans un navigateur :"), 12f, muted).apply {
+                    gravity = Gravity.CENTER
+                })
+                body.addView(label(url, 14f, coral, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    setTextIsSelectable(true)
+                    setPadding(0, dp(Spacing.XS), 0, dp(Spacing.LG))
+                })
+                body.addView(LoadingSignal(this@MainActivity, tr("En attente de votre téléphone…")).apply {
+                    gravity = Gravity.CENTER
+                })
+                body.addView(secondaryCta(tr("Fermer")) { dlg.dismiss() },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+                addView(ScrollView(this@MainActivity).apply { addView(body) })
             }
-            body.addView(secondaryCta(tr("Fermer")) { dlg.dismiss() },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (tvMode) 10 else 18) })
-            addView(ScrollView(this@MainActivity).apply { addView(body) })
         }
         dialog.setOnDismissListener {
             if (setupServer === server) {
@@ -2196,7 +2325,7 @@ class MainActivity : Activity() {
             "playlist" -> tr("Adresse de la playlist")
             else -> tr("Adresse du média")
         }
-        trameDialog(title, maxWidthDp = 400) { dialog ->
+        trameDialog(title, maxWidthDp = if (tvMode) 520 else 400) { dialog ->
             val form = column().apply {
                 pad(Spacing.XL, Spacing.LG)
                 clipChildren = false

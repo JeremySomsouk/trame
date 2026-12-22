@@ -212,10 +212,18 @@ class PlayerActivity : Activity() {
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(0xe8101113.toInt(), 0xa8101113.toInt(), 0x00101113)
             )
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, 0, 0, dp(12))
+            clipChildren = false
+            clipToPadding = false
         }
         bar = row().apply {
-            pad(14, 6)
+            if (isTv()) {
+                setPadding(dp(28), dp(20), dp(28), dp(10))
+            } else {
+                pad(14, 6)
+            }
+            clipChildren = false
+            clipToPadding = false
         }
         bar.addView(iconButton(R.drawable.ic_back, tr("Fermer")) { finish() }.apply {
             imageTintList = ColorStateList.valueOf(paper)
@@ -311,12 +319,14 @@ class PlayerActivity : Activity() {
 
             override fun start() {
                 super.start()
+                picture.keepScreenOn = true
                 controls.playbackChanged()
                 updatePipParams()
             }
 
             override fun pause() {
                 super.pause()
+                picture.keepScreenOn = false
                 controls.playbackChanged()
                 updatePipParams()
             }
@@ -341,6 +351,14 @@ class PlayerActivity : Activity() {
             applySpeed()
         }) { showing ->
             topOverlay.visibility = if (!locked && (!ready || showing)) View.VISIBLE else View.GONE
+            if (::upNextCard.isInitialized) {
+                val lp = upNextCard.layoutParams as? FrameLayout.LayoutParams
+                val targetBottom = dp(if (showing) (if (isTv()) 222 else 204) else (if (isTv()) 32 else 88))
+                if (lp != null && lp.bottomMargin != targetBottom) {
+                    lp.bottomMargin = targetBottom
+                    upNextCard.layoutParams = lp
+                }
+            }
             syncTvOverlayBack()
         }
         controls.setSpeed(playbackSpeed)
@@ -505,20 +523,25 @@ class PlayerActivity : Activity() {
             elevation = dp(12).toFloat()
             pad(16, 14)
             visibility = View.GONE
-            upNextCaption = label("", 11.5f, coral, bold = true)
+            upNextCaption = label("", 11.5f, coral, bold = true).apply {
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+            }
             addView(upNextCaption)
             upNextTitle = label("", 14.5f, paper, bold = true).apply {
-                maxLines = 1
+                isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, dp(3), 0, dp(10))
             }
             addView(upNextTitle)
             val actions = row().apply {
+                clipChildren = false
+                clipToPadding = false
                 upNextPlayButton = primaryCta(tr("Lancer")) {
                     upNextCard.visibility = View.GONE
                     playNextEpisode()
                 }.apply { pad(14, 0) }
-                addView(upNextPlayButton, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8) })
+                addView(upNextPlayButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
                 addView(secondaryCta(tr("Annuler")) {
                     upNextDismissedFor = episodeIndex
                     upNextCard.visibility = View.GONE
@@ -527,9 +550,9 @@ class PlayerActivity : Activity() {
             }
             addView(actions)
         }
-        screen.addView(upNextCard, FrameLayout.LayoutParams(dp(264), -2, Gravity.BOTTOM or Gravity.END).apply {
-            marginEnd = dp(20)
-            bottomMargin = dp(88)
+        screen.addView(upNextCard, FrameLayout.LayoutParams(dp(if (isTv()) 308 else 268), -2, Gravity.BOTTOM or Gravity.END).apply {
+            marginEnd = dp(if (isTv()) 28 else 20)
+            bottomMargin = dp(if (isTv()) 32 else 88)
         })
         unlockButton = pillAction(R.drawable.ic_unlock, tr("Déverrouiller")) { setLocked(false) }.apply {
             coralGlowSurface(22)
@@ -563,7 +586,7 @@ class PlayerActivity : Activity() {
                 val type = if (fullscreen) WindowInsets.Type.displayCutout()
                     else WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
                 val safe = insets.getInsets(type)
-                topOverlay.setPadding(safe.left, safe.top, safe.right, 0)
+                topOverlay.setPadding(safe.left, safe.top, safe.right, dp(12))
                 footer.setPadding(safe.left, 0, safe.right, safe.bottom)
             } else {
                 @Suppress("DEPRECATION")
@@ -580,7 +603,7 @@ class PlayerActivity : Activity() {
                 @Suppress("DEPRECATION")
                 val bottom = if (fullscreen) cutout?.safeInsetBottom ?: 0
                     else maxOf(insets.systemWindowInsetBottom, cutout?.safeInsetBottom ?: 0)
-                topOverlay.setPadding(left, top, right, 0)
+                topOverlay.setPadding(left, top, right, dp(12))
                 footer.setPadding(left, 0, right, bottom)
             }
             insets
@@ -629,10 +652,16 @@ class PlayerActivity : Activity() {
             progress.visibility = View.GONE
             if (position > 0) video.seekTo(position)
             applySpeed()
-            if (playing && active) video.start()
+            if (playing && active) {
+                picture.keepScreenOn = true
+                video.start()
+            } else {
+                picture.keepScreenOn = false
+            }
             recordPlayback()
             controls.bind(video)
             controls.show()
+            if (isTv() && !locked) controls.focusPlay()
             scheduleProgressUpdates()
             updateMediaSession()
             updatePipParams()
@@ -649,6 +678,7 @@ class PlayerActivity : Activity() {
         }
         video.setOnCompletionListener {
             if (useVLC) return@setOnCompletionListener
+            picture.keepScreenOn = false
             progress.visibility = View.GONE
             playing = false
             position = 0
@@ -834,6 +864,7 @@ class PlayerActivity : Activity() {
 
     private fun releasePlayer() {
         mainHandler.removeCallbacks(progressTick)
+        if (::picture.isInitialized) picture.keepScreenOn = false
         ready = false
         systemPlayer = null
         systemVideoWidth = 0
@@ -1061,7 +1092,7 @@ class PlayerActivity : Activity() {
                 return
             }
             var activeRow: View? = null
-            val dialog = trameDialog(tr("Diffuser"), maxWidthDp = 420) { dlg ->
+            val dialog = trameDialog(tr("Diffuser"), maxWidthDp = 500) { dlg ->
                 val box = column().apply { pad(18, 14) }
                 val listBox = column().apply {
                     background = GradientDrawable().apply {
@@ -1089,10 +1120,13 @@ class PlayerActivity : Activity() {
                             updateCastButton()
                             dlg.dismiss()
                         }
-                        addView(label(text, 14.5f, if (isSelected) coral else paper, bold = isSelected), weight())
+                        addView(label(text, 14.5f, if (isSelected) coral else paper, bold = isSelected).apply {
+                            isSingleLine = true
+                            ellipsize = TextUtils.TruncateAt.END
+                        }, weight())
                         if (isSelected) {
                             addView(View(this@PlayerActivity).apply { background = shape(coral, 4) },
-                                LinearLayout.LayoutParams(dp(8), dp(8)))
+                                LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(10) })
                         }
                     }
                     if (isSelected) activeRow = item
@@ -1124,10 +1158,10 @@ class PlayerActivity : Activity() {
         try {
             startActivityForResult(picker, REQ_SUBTITLE)
         } catch (_: android.content.ActivityNotFoundException) {
-            AlertDialog.Builder(this)
-                .setMessage(tr("Aucun sélecteur de fichiers n’est disponible sur cet appareil. Utilisez une adresse ou le QR code."))
-                .setPositiveButton(tr("Fermer"), null)
-                .show()
+            messageSheet(
+                tr("Sous-titres"),
+                tr("Aucun sélecteur de fichiers n’est disponible sur cet appareil. Utilisez une adresse ou le QR code.")
+            )
         }
     }
 
@@ -1222,6 +1256,7 @@ class PlayerActivity : Activity() {
 
     private fun open() {
         ready = false
+        picture.keepScreenOn = true
         framing = VideoFraming()
         applyFraming()
         progress.message = tr("Ouverture…")
@@ -1250,18 +1285,28 @@ class PlayerActivity : Activity() {
                     Event.Playing -> {
                         val first = !ready
                         ready = true
+                        picture.keepScreenOn = true
                         applySpeed()
-                        if (first && (!active || !playing)) next.pause()
+                        if (first && (!active || !playing)) {
+                            picture.keepScreenOn = false
+                            next.pause()
+                        }
                         progress.visibility = View.GONE
                         trackButton.isEnabled = true
                         recordPlayback()
-                        if (first && !locked) controls.show() else controls.playbackChanged()
+                        if (first && !locked) {
+                            controls.show()
+                            if (isTv()) controls.focusPlay()
+                        } else {
+                            controls.playbackChanged()
+                        }
                         scheduleProgressUpdates()
                         updateMediaSession()
                         updatePipParams()
                         if (first) mainHandler.post { if (compatibility === next) next.ensureCastDiscovery() }
                     }
                     Event.Paused, Event.Stopped -> {
+                        picture.keepScreenOn = false
                         saveCurrentProgress()
                         controls.playbackChanged()
                         updateMediaSession()
@@ -1274,6 +1319,7 @@ class PlayerActivity : Activity() {
                         progress.visibility = if (event.buffering < 100) View.VISIBLE else View.GONE
                     }
                     Event.EndReached -> {
+                        picture.keepScreenOn = false
                         position = 0
                         saveProgressValue(next.duration, next.duration)
                         progress.visibility = View.GONE

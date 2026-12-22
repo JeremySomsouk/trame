@@ -41,8 +41,10 @@ internal data class Title(
                 (posMs.toFloat() / durMs).coerceIn(0f, 1f)
             } else 0f
             val leftMs = if (progress > 0f && durMs > posMs) durMs - posMs else 0L
+            val cleanTitle = c.getString(2).replace('\n', ' ').replace('\r', ' ').trim()
+            val cleanGroup = c.getString(3).replace('\n', ' ').replace('\r', ' ').trim()
             return Title(
-                c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getInt(5) != 0,
+                c.getString(1), cleanTitle, cleanGroup, c.getString(4), c.getInt(5) != 0,
                 c.getInt(6) != 0, c.getInt(7) != 0,
                 Category.entries.find { it.code == c.getInt(8) } ?: Category.ALL, c.getString(9),
                 progress, leftMs

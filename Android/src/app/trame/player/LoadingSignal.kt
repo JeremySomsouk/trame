@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.SystemClock
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -12,7 +13,10 @@ import kotlin.math.PI
 import kotlin.math.cos
 
 internal class LoadingSignal(context: Context, message: String) : LinearLayout(context) {
-    private val caption = context.label(message, 14f)
+    private val caption = context.label(message, 14f).apply {
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
+    }
     var message: CharSequence
         get() = caption.text
         set(value) { caption.text = value }

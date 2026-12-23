@@ -945,6 +945,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun releasePlayer() {
+        mainHandler.removeCallbacks(onDemandStartupTimeout)
         mainHandler.removeCallbacks(progressTick)
         if (::picture.isInitialized) picture.keepScreenOn = false
         ready = false
@@ -1258,6 +1259,7 @@ class PlayerActivity : Activity() {
             progress.message = tr("Ouverture…")
             progress.visibility = View.VISIBLE
             trackButton.isEnabled = false
+            scheduleOnDemandStartupTimeout()
             vlc.switchMedia(playbackUri, 0, seriesTrackPrefs?.audioLang, seriesTrackPrefs?.subtitleLang) {
                 failed(retryXtream = false)
             }
@@ -1520,8 +1522,8 @@ class PlayerActivity : Activity() {
 
     private fun failed(retryXtream: Boolean) {
         if (isFinishing || errorDialog?.isShowing == true) return
-        if (retryXtream && !ready && playbackUri == uri && intent.getBooleanExtra("xtream", false)) {
-            xtreamPlaybackFallback(uri)?.let { trimmed ->
+        if (retryXtream && !ready && intent.getBooleanExtra("xtream", false)) {
+            xtreamPlaybackFallback(playbackUri)?.let { trimmed ->
                 releasePlayer()
                 playbackUri = trimmed
                 open()
@@ -1568,9 +1570,23 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private val onDemandStartupTimeout = Runnable {
+        if (!ready && !isFinishing && !isDestroyed) failed(retryXtream = true)
+    }
+
+    private fun scheduleOnDemandStartupTimeout() {
+        mainHandler.removeCallbacks(onDemandStartupTimeout)
+        // Some stalled streams never deliver an error event from either player.
+        val onDemand = !isLiveStream && (episodeIndex in episodeUrls.indices || intent.getBooleanExtra("xtream", false))
+        if (onDemand && Catalog.web(playbackUri)) {
+            mainHandler.postDelayed(onDemandStartupTimeout, 20_000L)
+        }
+    }
+
     private var openingAt = 0L
 
     private fun reportReady(engine: String) {
+        mainHandler.removeCallbacks(onDemandStartupTimeout)
         if (openingAt == 0L) return
         if (android.util.Log.isLoggable("TrameTiming", android.util.Log.DEBUG)) {
             val elapsed = android.os.SystemClock.elapsedRealtime() - openingAt
@@ -1586,6 +1602,7 @@ class PlayerActivity : Activity() {
         framing = VideoFraming()
         applyFraming()
         playbackUri = resolvePlaybackUri(playbackUri)
+        scheduleOnDemandStartupTimeout()
         progress.message = tr("Ouverture…")
         progress.visibility = View.VISIBLE
         switchPlayer.text = if (useVLC) tr("Système") else "VLC"

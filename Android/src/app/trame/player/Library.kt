@@ -211,28 +211,42 @@ internal class Library private constructor(private val app: Context) :
             }
         }
         if (old < 10) {
-            db.execSQL("ALTER TABLE film ADD COLUMN plot TEXT")
+            addColumnIfMissing(db, "film", "plot", "TEXT")
             createTitleInfo(db)
             for (edition in editions) {
-                db.execSQL("UPDATE film SET plot=? WHERE source=1 AND url=?", arrayOf<Any>(edition.plot, edition.url))
+                db.execSQL("UPDATE film SET plot=? WHERE source=1 AND url=?", arrayOf<Any>(edition.plot.orEmpty(), edition.url))
             }
         }
         if (old < 11) {
-            db.execSQL("ALTER TABLE film ADD COLUMN added INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE film ADD COLUMN rating REAL NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE film ADD COLUMN year INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE title_info ADD COLUMN trailer TEXT")
+            addColumnIfMissing(db, "film", "added", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "film", "rating", "REAL NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "film", "year", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "title_info", "trailer", "TEXT")
             createEpisodeAndTrackTables(db)
         }
         if (old < 12) {
-            db.execSQL("ALTER TABLE source ADD COLUMN etag TEXT")
-            db.execSQL("ALTER TABLE source ADD COLUMN last_modified TEXT")
-            db.execSQL("ALTER TABLE source ADD COLUMN synced_at INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE film ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 1")
+            addColumnIfMissing(db, "source", "etag", "TEXT")
+            addColumnIfMissing(db, "source", "last_modified", "TEXT")
+            addColumnIfMissing(db, "source", "synced_at", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "film", "is_primary", "INTEGER NOT NULL DEFAULT 1")
             migrateCredentialFreeUrls(db)
             recomputePrimaryFlags(db)
             createPrimaryIndexes(db)
         }
+    }
+
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
+        val exists = db.rawQuery("PRAGMA table_info($table)", null).use { rows ->
+            var found = false
+            while (rows.moveToNext()) {
+                if (rows.getString(1).equals(column, ignoreCase = true)) {
+                    found = true
+                    break
+                }
+            }
+            found
+        }
+        if (!exists) db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -251,6 +265,7 @@ internal class Library private constructor(private val app: Context) :
         db.execSQL("CREATE INDEX film_url ON film(url)")
         db.execSQL("CREATE TABLE activity (url TEXT PRIMARY KEY, favorite INTEGER DEFAULT 0, played INTEGER DEFAULT 0, position_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0)")
         createIndexesAndSearch(db)
+        createPrimaryIndexes(db)
         db.execSQL("INSERT INTO source(id,uri,name,kind) VALUES(1,'editions','Éditions Trame','edition')")
         for (edition in editions) {
             db.execSQL("INSERT INTO film(source,url,title,genre,category,plot) VALUES(1,?,?,'Études de mouvement',?,?)",
@@ -405,7 +420,6 @@ internal class Library private constructor(private val app: Context) :
     private fun createIndexesAndSearch(db: SQLiteDatabase) {
         db.execSQL("CREATE INDEX IF NOT EXISTS film_source_cat_genre ON film(source, category, genre)")
         db.execSQL("CREATE INDEX IF NOT EXISTS film_cat_genre ON film(category, genre)")
-        createPrimaryIndexes(db)
         try {
             db.execSQL("DROP TRIGGER IF EXISTS film_fts_delete")
             db.execSQL("DROP TABLE IF EXISTS film_fts")

@@ -12,7 +12,9 @@ On macOS, double-click the video or press `F` for immersive full screen with aut
 
 On Android and Android TV, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. Tap the video or use an Android TV remote (D-pad and media keys) to control playback, including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next / Previous episode**. On Android TV, scan a local Wi-Fi QR code from **Settings → Set up from phone** to enter Xtream or M3U credentials from your phone without typing on a remote.
 
-## 0.9.1 QA build
+## 0.9.2 QA build
+
+0.9.2 adds automatic player fallback when an Xtream movie or episode stalls during startup on Android and fixes the Xtream stream address retry.
 
 0.9.1 fixes an Android series sheet layout issue that could let episode rows overlap the trailer button.
 

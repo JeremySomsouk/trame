@@ -2951,7 +2951,11 @@ class MainActivity : Activity() {
                         seasonScroller.addView(tabRow)
                         addView(seasonScroller, LinearLayout.LayoutParams(-1, -2))
                     }
-                    addView(episodeListView, LinearLayout.LayoutParams(-1, 0, 1f))
+                    // The dialog allows focus rings to overflow. Keep scrolling rows inside the list.
+                    val episodeViewport = FrameLayout(this@MainActivity).apply {
+                        addView(episodeListView, FrameLayout.LayoutParams(-1, -1))
+                    }
+                    addView(episodeViewport, LinearLayout.LayoutParams(-1, 0, 1f))
                     renderSeason(activeSeason)
                 }.show()
             }

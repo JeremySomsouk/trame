@@ -1459,7 +1459,13 @@ class MainActivity : Activity() {
         handler.postDelayed(showLoader, 120)
         dbReads.execute {
             if (section == Page.HOME) {
-                val feed = runCatching { db.home() }.getOrNull()
+                var homeError: String? = null
+                val feed = try {
+                    db.home()
+                } catch (e: Exception) {
+                    homeError = e.javaClass.simpleName
+                    null
+                }
                 if (tvMode && feed != null) {
                     TvWatchNext.syncAsync(applicationContext)
                 }
@@ -1467,17 +1473,21 @@ class MainActivity : Activity() {
                     if (available && token == generation) {
                         handler.removeCallbacks(showLoader)
                         contentLoader.visibility = View.GONE
-                        home.render(feed)
+                        home.render(feed, homeError)
                     }
                 }
                 return@execute
             }
+            var listError: String? = null
             val cursor = try {
                 db.list(section, term, id, type, genre, sortOrder).also { c ->
                     try { c.count } catch (e: Exception) { c.close(); throw e }
                 }
-            } catch (_: Exception) { null }
-            val chips = if (library) {
+            } catch (e: Exception) {
+                listError = e.javaClass.simpleName
+                null
+            }
+            val chips = if (library && cursor != null) {
                 val cacheKey = "${id ?: -1}:${type.code}:$genre"
                 quickFilterCache[cacheKey] ?: runCatching { db.quickFilters(id, type, genre, limit = 10) }
                     .getOrDefault(emptyList())
@@ -1490,7 +1500,7 @@ class MainActivity : Activity() {
                 renderQuickFilters(if (library && !typing) chips else emptyList())
                 val count = cursor?.count ?: 0
                 resultCount.text = when {
-                    cursor == null -> tr("Impossible de lire la bibliothèque.")
+                    cursor == null -> if (!listError.isNullOrBlank()) "${tr("Impossible de lire la bibliothèque.")} ($listError)" else tr("Impossible de lire la bibliothèque.")
                     count > 0 -> "$count " + if (count == 1) tr("titre") else tr("titres")
                     term.isNotBlank() || genre.isNotEmpty() || type != Category.ALL -> tr("Aucun résultat")
                     section == Page.FAVORITES -> tr("Aucun favori")
@@ -3658,7 +3668,15 @@ class MainActivity : Activity() {
 
     private fun manage() {
         dbReads.execute {
-            val loaded = db.sources()
+            val loaded = try {
+                db.sources()
+            } catch (e: Exception) {
+                val detail = e.javaClass.simpleName
+                runOnUiThread {
+                    if (available) showError("${tr("Impossible de lire la bibliothèque.")}\n$detail")
+                }
+                return@execute
+            }
             runOnUiThread {
                 if (!available) return@runOnUiThread
                 trameDialog(tr("Mes sources"), maxWidthDp = 400) { dialog ->

@@ -9,6 +9,7 @@ struct LibrarySourceInfo: Identifiable, Sendable {
   let count: Int
   let validators: CatalogValidators?
   let needsPosterMetadata: Bool
+  let updatedAt: Date?
 }
 
 struct WatchProgress: Codable, Equatable, Sendable {
@@ -26,23 +27,54 @@ struct WatchProgress: Codable, Equatable, Sendable {
   }
 }
 
+struct EpisodeWatchProgress: Codable, Equatable, Sendable {
+  var episodeURL: String
+  var title: String
+  var season: Int
+  var number: Int
+  var position: Double
+  var duration: Double
+  var watched: Bool
+  var updatedAt: Double
+
+  var fraction: Double {
+    guard duration.isFinite, duration > 0, position.isFinite, position >= 0 else { return 0 }
+    return min(1, position / duration)
+  }
+
+  var resumeTag: String {
+    season > 0 ? "S\(season) · E\(number)" : "E\(number)"
+  }
+}
+
+struct SeriesTrackPreference: Codable, Equatable, Sendable {
+  var audio: String?
+  var subtitle: String?
+}
+
 struct LibraryActivity: Codable, Equatable, Sendable {
   var favorites: Set<String> = []
   var recent: [String] = []
   var progress: [String: WatchProgress] = [:]
+  var episodeProgress: [String: [String: EpisodeWatchProgress]] = [:]
+  var seriesTracks: [String: SeriesTrackPreference] = [:]
 
   init(
     favorites: Set<String> = [],
     recent: [String] = [],
-    progress: [String: WatchProgress] = [:]
+    progress: [String: WatchProgress] = [:],
+    episodeProgress: [String: [String: EpisodeWatchProgress]] = [:],
+    seriesTracks: [String: SeriesTrackPreference] = [:]
   ) {
     self.favorites = favorites
     self.recent = recent
     self.progress = progress
+    self.episodeProgress = episodeProgress
+    self.seriesTracks = seriesTracks
   }
 
   enum CodingKeys: String, CodingKey {
-    case favorites, recent, progress
+    case favorites, recent, progress, episodeProgress, seriesTracks
   }
 
   init(from decoder: Decoder) throws {
@@ -51,6 +83,12 @@ struct LibraryActivity: Codable, Equatable, Sendable {
     recent = try container.decodeIfPresent([String].self, forKey: .recent) ?? []
     progress =
       try container.decodeIfPresent([String: WatchProgress].self, forKey: .progress) ?? [:]
+    episodeProgress =
+      try container.decodeIfPresent(
+        [String: [String: EpisodeWatchProgress]].self, forKey: .episodeProgress) ?? [:]
+    seriesTracks =
+      try container.decodeIfPresent([String: SeriesTrackPreference].self, forKey: .seriesTracks)
+      ?? [:]
   }
 }
 
@@ -63,6 +101,8 @@ private struct SourceRecord: Codable {
   var hasMediaMetadata: Bool?
   var hasPosterMetadata: Bool?
   var hasCatalogFacets: Bool?
+  var hasRichMetadata: Bool?
+  var updatedAt: Date?
 }
 
 private struct CatalogFile: Codable {
@@ -79,6 +119,7 @@ private struct LegacyLibrary: Decodable {
 struct LibraryIndex: Sendable {
   var all: [Film] = []
   var byKey: [String: Int] = [:]
+  var byRedactedURL: [String: Int] = [:]
   var sources: [LibrarySourceInfo] = []
 
   func favorites(for keys: Set<String>) async throws -> [Film] {
@@ -94,29 +135,59 @@ struct LibraryIndex: Sendable {
     return offsets.map { all[$0] }
   }
 
+  func resolveLibraryKey(_ key: String) -> String? {
+    if byKey[key] != nil { return key }
+    // Earlier versions used the complete media URL as the activity key.
+    let migrated = Film.mediaKey(for: key)
+    if byKey[migrated] != nil { return migrated }
+    let redacted = XtreamURL.redact(key)
+    if let offset = byRedactedURL[redacted] { return all[offset].libraryKey }
+    return nil
+  }
+
   func migrateActivity(_ saved: LibraryActivity) -> LibraryActivity {
-    func resolve(_ key: String) -> String? {
-      if byKey[key] != nil { return key }
-      // Earlier versions used the complete media URL as the activity key.
-      let migrated = Film.mediaKey(for: key)
-      return byKey[migrated] == nil ? nil : migrated
-    }
     var migratedProgress: [String: WatchProgress] = [:]
     for (key, value) in saved.progress {
-      if let resolved = resolve(key) {
+      if let resolved = resolveLibraryKey(key) {
         migratedProgress[resolved] = value
       }
     }
+    var migratedEpisodes: [String: [String: EpisodeWatchProgress]] = [:]
+    for (seriesKey, epMap) in saved.episodeProgress {
+      let resolvedSeries = resolveLibraryKey(seriesKey) ?? seriesKey
+      var normalized = migratedEpisodes[resolvedSeries] ?? [:]
+      for (epKey, ep) in epMap {
+        let redactedEp = XtreamURL.redact(epKey)
+        if let existing = normalized[redactedEp], existing.updatedAt > ep.updatedAt {
+          continue
+        }
+        var copy = ep
+        copy.episodeURL = redactedEp
+        normalized[redactedEp] = copy
+      }
+      if !normalized.isEmpty { migratedEpisodes[resolvedSeries] = normalized }
+    }
+    var migratedTracks: [String: SeriesTrackPreference] = [:]
+    for (seriesKey, pref) in saved.seriesTracks {
+      let resolvedSeries = resolveLibraryKey(seriesKey) ?? seriesKey
+      migratedTracks[resolvedSeries] = pref
+    }
+    var seenRecent: Set<String> = []
+    let migratedRecent = saved.recent.compactMap(resolveLibraryKey).filter { seenRecent.insert($0).inserted }
     return LibraryActivity(
-      favorites: Set(saved.favorites.compactMap(resolve)),
-      recent: saved.recent.compactMap(resolve),
-      progress: migratedProgress)
+      favorites: Set(saved.favorites.compactMap(resolveLibraryKey)),
+      recent: migratedRecent,
+      progress: migratedProgress,
+      episodeProgress: migratedEpisodes,
+      seriesTracks: migratedTracks)
   }
 
   static let editions = LibraryIndex(
     all: Film.editions,
     byKey: Dictionary(
-      uniqueKeysWithValues: Film.editions.enumerated().map { ($0.element.libraryKey, $0.offset) }))
+      uniqueKeysWithValues: Film.editions.enumerated().map { ($0.element.libraryKey, $0.offset) }),
+    byRedactedURL: Dictionary(
+      uniqueKeysWithValues: Film.editions.enumerated().map { ($0.element.redactedKey, $0.offset) }))
 }
 
 struct SourceUpdate: Sendable {
@@ -135,6 +206,8 @@ final class LibraryStore: NSObject, @unchecked Sendable {
   private let directory: URL
   private var catalog = CatalogFile()
   private var pendingActivity: LibraryActivity?
+  private var detailsCache: [String: TitleDetails] = [:]
+  private var detailsDirty = false
   private var catalogDirty = false
   private var canSave = true
 
@@ -149,7 +222,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
   @objc private func willTerminate(_ notification: Notification) { queue.sync {} }
 
   func load(
-    _ completion: @escaping @MainActor @Sendable (LibraryIndex, LibraryActivity, String?) -> Void
+    _ completion: @escaping @MainActor @Sendable (LibraryIndex, LibraryActivity, [String: TitleDetails], String?) -> Void
   ) {
     queue.async { [self] in
       var activity = LibraryActivity()
@@ -169,6 +242,13 @@ final class LibraryStore: NSObject, @unchecked Sendable {
         if let data = try read("activity.json") {
           activity = try JSONDecoder().decode(LibraryActivity.self, from: data)
         }
+        if let data = try read("details.json"),
+          let decoded = try? JSONDecoder().decode([String: TitleDetails].self, from: data)
+        {
+          let cutoff = Date().addingTimeInterval(-30 * 24 * 3600)
+          detailsCache = decoded.filter { $0.value.updatedAt >= cutoff }
+          if detailsCache.count != decoded.count { detailsDirty = true }
+        }
       } catch {
         canSave = false
         warning =
@@ -181,7 +261,10 @@ final class LibraryStore: NSObject, @unchecked Sendable {
         do { try writePendingChanges() } catch { warning = writeError }
       }
       activity = migrated
-      DispatchQueue.main.async { [activity, warning] in completion(index, activity, warning) }
+      let cachedDetails = detailsCache
+      DispatchQueue.main.async { [activity, cachedDetails, warning] in
+        completion(index, activity, cachedDetails, warning)
+      }
     }
   }
 
@@ -207,6 +290,19 @@ final class LibraryStore: NSObject, @unchecked Sendable {
       try write(catalog, to: "library.json")
       catalogDirty = false
     }
+    if detailsDirty {
+      try write(detailsCache, to: "details.json")
+      detailsDirty = false
+    }
+  }
+
+  func saveDetail(_ details: TitleDetails, forKey key: String) {
+    queue.async { [self] in
+      guard canSave else { return }
+      detailsCache[key] = details
+      detailsDirty = true
+      try? writePendingChanges()
+    }
   }
 
   private var writeError: String {
@@ -230,6 +326,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
     let capacity = catalog.sources.reduce(Film.editions.count) { $0 + $1.films.count }
     index.all.reserveCapacity(capacity)
     index.byKey.reserveCapacity(capacity)
+    index.byRedactedURL.reserveCapacity(capacity)
     let editionURLs = Set(Film.editions.map(\.url))
     for record in catalog.sources {
       let section = record.origin.flatMap { url in
@@ -279,7 +376,11 @@ final class LibraryStore: NSObject, @unchecked Sendable {
           continue
         }
         guard !editionURLs.contains(film.url) else { continue }
-        index.byKey[key] = index.all.count
+        let offset = index.all.count
+        index.byKey[key] = offset
+        if index.byRedactedURL[film.redactedKey] == nil {
+          index.byRedactedURL[film.redactedKey] = offset
+        }
         index.all.append(film)
       }
       if let url = record.origin {
@@ -289,14 +390,18 @@ final class LibraryStore: NSObject, @unchecked Sendable {
             id: url, name: url.isFileURL ? url.lastPathComponent : Importer.sourceName(url),
             count: record.films.count,
             validators: record.hasMediaMetadata == true && record.hasPosterMetadata == true
+              && record.hasRichMetadata == true
               && (section == nil || record.hasCatalogFacets == true)
               ? record.validators : nil,
             needsPosterMetadata: record.hasPosterMetadata != true && !record.films.isEmpty
-              && !record.films.contains { $0.posterURL != nil }))
+              && !record.films.contains { $0.posterURL != nil },
+            updatedAt: record.updatedAt))
       }
     }
     for film in Film.editions {
-      index.byKey[film.libraryKey] = index.all.count
+      let offset = index.all.count
+      index.byKey[film.libraryKey] = offset
+      index.byRedactedURL[film.redactedKey] = offset
       index.all.append(film)
     }
     return index
@@ -367,7 +472,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
     catalog.sources.insert(
       SourceRecord(
         origin: origin, films: films, validators: validators, hasMediaMetadata: true,
-        hasPosterMetadata: true, hasCatalogFacets: true),
+        hasPosterMetadata: true, hasCatalogFacets: true, hasRichMetadata: true, updatedAt: .now),
       at: 0)
     return true
   }
@@ -375,15 +480,20 @@ final class LibraryStore: NSObject, @unchecked Sendable {
   private static func replace(_ record: inout SourceRecord, update: SourceUpdate) -> Bool {
     let headersChanged = update.validators != record.validators
     record.validators = update.validators
+    record.updatedAt = .now
     guard let films = update.films else { return headersChanged }
     let metadataChanged = record.hasMediaMetadata != true || record.hasPosterMetadata != true
     let facetsChanged = record.hasCatalogFacets != true
+    let richChanged = record.hasRichMetadata != true
     record.hasCatalogFacets = true
     record.hasMediaMetadata = true
     record.hasPosterMetadata = true
+    record.hasRichMetadata = true
     let visible =
       record.excluded.map { excluded in films.filter { !excluded.contains($0.url) } } ?? films
-    guard visible != record.films else { return headersChanged || metadataChanged || facetsChanged }
+    guard visible != record.films else {
+      return headersChanged || metadataChanged || facetsChanged || richChanged
+    }
     record.films = visible
     return true
   }

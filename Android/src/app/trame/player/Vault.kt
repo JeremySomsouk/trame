@@ -19,11 +19,32 @@ internal data class BackupSource(val uri: String, val name: String, val kind: St
 
 internal data class BackupProgress(val url: String, val positionMs: Long, val durationMs: Long)
 
+internal data class BackupEpisodeProgress(
+    val seriesUrl: String,
+    val episodeUrl: String,
+    val episodeTitle: String,
+    val season: Long,
+    val episodeNum: Int,
+    val positionMs: Long,
+    val durationMs: Long,
+    val watched: Boolean
+)
+
+internal data class BackupSeriesTrack(
+    val seriesUrl: String,
+    val audioLang: String?,
+    val subtitleLang: String?
+)
+
 internal data class BackupPreferences(
     val language: String? = null,
     val preferredAudio: String? = null,
     val preferredSubtitle: String? = null,
-    val subtitleSize: String? = null
+    val subtitleSize: String? = null,
+    val networkBuffer: String? = null,
+    val hwDecoder: String? = null,
+    val sortOrder: String? = null,
+    val tvGridMode: Boolean? = null
 )
 
 internal data class BackupPayload(
@@ -31,7 +52,9 @@ internal data class BackupPayload(
     val favorites: List<String>,
     val recent: List<String>,
     val progress: List<BackupProgress>,
-    val preferences: BackupPreferences
+    val preferences: BackupPreferences,
+    val episodeProgress: List<BackupEpisodeProgress> = emptyList(),
+    val seriesTracks: List<BackupSeriesTrack> = emptyList()
 )
 
 internal object Vault {
@@ -59,7 +82,7 @@ internal object Vault {
     fun decryptEnvelope(envelopeJson: String, passphrase: String): ByteArray {
         require(passphrase.isNotEmpty())
         val versionMatch = Regex(""""v"\s*:\s*(\d+)""").find(envelopeJson)?.groupValues?.get(1)?.toIntOrNull()
-        require(versionMatch == 1) { "Unsupported backup version" }
+        require(versionMatch == 1 || versionMatch == 2) { "Unsupported backup version" }
         fun field(name: String): ByteArray {
             val raw = Regex(""""$name"\s*:\s*"([^"]+)"""").find(envelopeJson)?.groupValues?.get(1)
                 ?: throw IllegalArgumentException("Missing $name")
@@ -86,7 +109,7 @@ internal object Vault {
 
     fun encryptBackup(payload: BackupPayload, passphrase: String): ByteArray {
         val root = org.json.JSONObject().apply {
-            put("v", 1)
+            put("v", 2)
             put("sources", org.json.JSONArray().apply {
                 for (s in payload.sources) {
                     put(org.json.JSONObject().apply {
@@ -96,14 +119,37 @@ internal object Vault {
                     })
                 }
             })
-            put("favorites", org.json.JSONArray(payload.favorites))
-            put("recent", org.json.JSONArray(payload.recent))
+            put("favorites", org.json.JSONArray(payload.favorites.map { XtreamUrl.redact(it) }))
+            put("recent", org.json.JSONArray(payload.recent.map { XtreamUrl.redact(it) }))
             put("progress", org.json.JSONArray().apply {
                 for (p in payload.progress) {
                     put(org.json.JSONObject().apply {
-                        put("url", p.url)
+                        put("url", XtreamUrl.redact(p.url))
                         put("positionMs", p.positionMs)
                         put("durationMs", p.durationMs)
+                    })
+                }
+            })
+            put("episodeProgress", org.json.JSONArray().apply {
+                for (ep in payload.episodeProgress) {
+                    put(org.json.JSONObject().apply {
+                        put("seriesUrl", XtreamUrl.redact(ep.seriesUrl))
+                        put("episodeUrl", XtreamUrl.redact(ep.episodeUrl))
+                        put("episodeTitle", ep.episodeTitle)
+                        put("season", ep.season)
+                        put("episodeNum", ep.episodeNum)
+                        put("positionMs", ep.positionMs)
+                        put("durationMs", ep.durationMs)
+                        put("watched", ep.watched)
+                    })
+                }
+            })
+            put("seriesTracks", org.json.JSONArray().apply {
+                for (st in payload.seriesTracks) {
+                    put(org.json.JSONObject().apply {
+                        put("seriesUrl", XtreamUrl.redact(st.seriesUrl))
+                        st.audioLang?.let { put("audioLang", it) }
+                        st.subtitleLang?.let { put("subtitleLang", it) }
                     })
                 }
             })
@@ -112,6 +158,10 @@ internal object Vault {
                 payload.preferences.preferredAudio?.let { put("preferredAudio", it) }
                 payload.preferences.preferredSubtitle?.let { put("preferredSubtitle", it) }
                 payload.preferences.subtitleSize?.let { put("subtitleSize", it) }
+                payload.preferences.networkBuffer?.let { put("networkBuffer", it) }
+                payload.preferences.hwDecoder?.let { put("hwDecoder", it) }
+                payload.preferences.sortOrder?.let { put("sortOrder", it) }
+                payload.preferences.tvGridMode?.let { put("tvGridMode", it) }
             })
         }
         return encryptEnvelope(root.toString().toByteArray(StandardCharsets.UTF_8), passphrase)
@@ -129,14 +179,45 @@ internal object Vault {
             }
         }
         val favArr = root.optJSONArray("favorites") ?: org.json.JSONArray()
-        val favorites = buildList { for (i in 0 until favArr.length()) add(favArr.getString(i)) }
+        val favorites = buildList { for (i in 0 until favArr.length()) add(XtreamUrl.redact(favArr.getString(i))) }
         val recArr = root.optJSONArray("recent") ?: org.json.JSONArray()
-        val recent = buildList { for (i in 0 until recArr.length()) add(recArr.getString(i)) }
+        val recent = buildList { for (i in 0 until recArr.length()) add(XtreamUrl.redact(recArr.getString(i))) }
         val progArr = root.optJSONArray("progress") ?: org.json.JSONArray()
         val progress = buildList {
             for (i in 0 until progArr.length()) {
                 val obj = progArr.getJSONObject(i)
-                add(BackupProgress(obj.getString("url"), obj.getLong("positionMs"), obj.getLong("durationMs")))
+                add(BackupProgress(XtreamUrl.redact(obj.getString("url")), obj.getLong("positionMs"), obj.getLong("durationMs")))
+            }
+        }
+        val epArr = root.optJSONArray("episodeProgress") ?: org.json.JSONArray()
+        val episodeProgress = buildList {
+            for (i in 0 until epArr.length()) {
+                val obj = epArr.getJSONObject(i)
+                add(
+                    BackupEpisodeProgress(
+                        seriesUrl = XtreamUrl.redact(obj.getString("seriesUrl")),
+                        episodeUrl = XtreamUrl.redact(obj.getString("episodeUrl")),
+                        episodeTitle = obj.optString("episodeTitle", ""),
+                        season = obj.optLong("season", 0L),
+                        episodeNum = obj.optInt("episodeNum", 0),
+                        positionMs = obj.optLong("positionMs", 0L),
+                        durationMs = obj.optLong("durationMs", 0L),
+                        watched = obj.optBoolean("watched", false)
+                    )
+                )
+            }
+        }
+        val trackArr = root.optJSONArray("seriesTracks") ?: org.json.JSONArray()
+        val seriesTracks = buildList {
+            for (i in 0 until trackArr.length()) {
+                val obj = trackArr.getJSONObject(i)
+                add(
+                    BackupSeriesTrack(
+                        seriesUrl = XtreamUrl.redact(obj.getString("seriesUrl")),
+                        audioLang = obj.optString("audioLang").takeIf { it.isNotEmpty() },
+                        subtitleLang = obj.optString("subtitleLang").takeIf { it.isNotEmpty() }
+                    )
+                )
             }
         }
         val prefObj = root.optJSONObject("preferences")
@@ -144,9 +225,13 @@ internal object Vault {
             language = prefObj?.optString("language")?.takeIf { it.isNotEmpty() },
             preferredAudio = prefObj?.optString("preferredAudio")?.takeIf { it.isNotEmpty() },
             preferredSubtitle = prefObj?.optString("preferredSubtitle")?.takeIf { it.isNotEmpty() },
-            subtitleSize = prefObj?.optString("subtitleSize")?.takeIf { it.isNotEmpty() }
+            subtitleSize = prefObj?.optString("subtitleSize")?.takeIf { it.isNotEmpty() },
+            networkBuffer = prefObj?.optString("networkBuffer")?.takeIf { it.isNotEmpty() },
+            hwDecoder = prefObj?.optString("hwDecoder")?.takeIf { it.isNotEmpty() },
+            sortOrder = prefObj?.optString("sortOrder")?.takeIf { it.isNotEmpty() },
+            tvGridMode = if (prefObj != null && prefObj.has("tvGridMode")) prefObj.optBoolean("tvGridMode") else null
         )
-        return BackupPayload(sources, favorites, recent, progress, prefs)
+        return BackupPayload(sources, favorites, recent, progress, prefs, episodeProgress, seriesTracks)
     }
 
     private val localCache = ConcurrentHashMap<String, String>()

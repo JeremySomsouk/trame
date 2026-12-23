@@ -36,6 +36,7 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
   @Published var muted = false { didSet { player.audio?.isMuted = muted } }
   @Published var speed = 1.0 { didSet { player.rate = Float(speed) } }
   @Published private(set) var wantsPlayback = true { didSet { updateDisplaySleep() } }
+  @Published private(set) var reconnecting = false
   private let displaySleep = DisplaySleepInhibitor()
 
   var duration: Double? {
@@ -45,6 +46,14 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
 
   private var ready: (() -> Void)?
   var onProgress: (@MainActor (Double, Double) -> Void)?
+  var onTrackPreferenceChanged: (@MainActor (String?, String?) -> Void)?
+  var isLive = false
+  var preferredAudioOverride: String?
+  var preferredSubtitleOverride: String?
+  private var currentURL: URL?
+  private var hadPlayed = false
+  private var reconnectAttempt = 0
+  private var reconnectTask: Task<Void, Never>?
   private var lastReportedTime = -10.0
   private var userPickedAudio = false
   private var userPickedSubtitle = false
@@ -58,6 +67,12 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
   }
 
   func open(_ url: URL, offset: Double, autoplay: Bool, ready: @escaping () -> Void) {
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    reconnecting = false
+    reconnectAttempt = 0
+    hadPlayed = false
+    currentURL = url
     self.ready = ready
     state = .opening
     timeline.elapsed = offset
@@ -73,9 +88,13 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
   }
 
   func close() {
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    reconnecting = false
     reportProgress(force: true)
     ready = nil
     onProgress = nil
+    onTrackPreferenceChanged = nil
     wantsPlayback = false
     displaySleep.setActive(false)
     player.delegate = nil
@@ -83,8 +102,31 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
     player.drawable = nil
   }
 
-  func markUserPickedAudio() { userPickedAudio = true }
-  func markUserPickedSubtitle() { userPickedSubtitle = true }
+  func markUserPickedAudio(name: String? = nil) {
+    userPickedAudio = true
+    if let name, !name.isEmpty { onTrackPreferenceChanged?(name, nil) }
+  }
+
+  func markUserPickedSubtitle(name: String? = nil) {
+    userPickedSubtitle = true
+    if let name, !name.isEmpty { onTrackPreferenceChanged?(nil, name) }
+  }
+
+  private func scheduleLiveReconnect() {
+    guard isLive, hadPlayed, wantsPlayback, reconnectAttempt < 3, let url = currentURL else { return }
+    let delays: [Double] = [1.5, 3.5, 7.0]
+    let delay = delays[reconnectAttempt]
+    reconnectAttempt += 1
+    reconnecting = true
+    reconnectTask?.cancel()
+    reconnectTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(delay))
+      guard let self, !Task.isCancelled, self.wantsPlayback else { return }
+      let media = VLCMedia(url: url)
+      self.player.media = media
+      self.player.play()
+    }
+  }
 
   private func reportProgress(force: Bool) {
     guard let duration, duration > 0 else { return }
@@ -108,12 +150,23 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
     }
     if next == .ended {
       if let duration, duration > 0 { onProgress?(duration, duration) }
-      wantsPlayback = false
+      if isLive && hadPlayed && wantsPlayback && reconnectAttempt < 3 {
+        scheduleLiveReconnect()
+      } else {
+        wantsPlayback = false
+      }
+    } else if next == .error && isLive && hadPlayed && wantsPlayback && reconnectAttempt < 3 {
+      scheduleLiveReconnect()
     } else if next == .stopped && ready == nil {
       reportProgress(force: true)
       wantsPlayback = false
     }
-    if next == .playing { started() }
+    if next == .playing {
+      hadPlayed = true
+      reconnectAttempt = 0
+      reconnecting = false
+      started()
+    }
   }
 
   func mediaPlayerTimeChanged(_ notification: Notification) {
@@ -138,7 +191,8 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
   }
 
   private func applyPreferredTracks() {
-    let audioPref = UserDefaults.standard.string(forKey: "preferredAudioLanguage") ?? ""
+    let audioPref = (preferredAudioOverride?.isEmpty == false ? preferredAudioOverride : nil)
+      ?? UserDefaults.standard.string(forKey: "preferredAudioLanguage") ?? ""
     if !userPickedAudio && !audioPref.isEmpty,
       let match = Self.matchingTrackIndex(
         code: audioPref, ids: player.audioTrackIndexes, names: player.audioTrackNames)
@@ -147,7 +201,8 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
       userPickedAudio = true
     }
 
-    let subPref = UserDefaults.standard.string(forKey: "preferredSubtitleLanguage") ?? ""
+    let subPref = (preferredSubtitleOverride?.isEmpty == false ? preferredSubtitleOverride : nil)
+      ?? UserDefaults.standard.string(forKey: "preferredSubtitleLanguage") ?? ""
     if !userPickedSubtitle && !subPref.isEmpty {
       if subPref == "off" {
         if player.currentVideoSubTitleIndex != -1 { player.currentVideoSubTitleIndex = -1 }
@@ -211,6 +266,10 @@ struct CompatibilityPlayer: View {
   let autoplay: Bool
   var isFullScreen: Bool = false
   var controlsVisible: Bool = true
+  var isLive: Bool = false
+  var preferredAudioOverride: String? = nil
+  var preferredSubtitleOverride: String? = nil
+  var onTrackPreferenceChanged: (@MainActor (String?, String?) -> Void)? = nil
   var toggleFullScreen: () -> Void = { NSApp.keyWindow?.toggleFullScreen(nil) }
   var onProgress: @MainActor (Double, Double) -> Void = { _, _ in }
   let ready: () -> Void
@@ -222,7 +281,9 @@ struct CompatibilityPlayer: View {
     let videoSurface = ZStack {
       VLCDisplay(session: session)
         .onTapGesture(count: 2) { toggleFullScreen() }
-      if session.state == .error {
+      if session.reconnecting {
+        LoadingSignal(label: tr("Reconnexion au flux…")).padding(8).background(panel)
+      } else if session.state == .error {
         VStack {
           Text(tr("Le lecteur VLC n’a pas pu ouvrir ce média."))
           Button(tr("Réessayer")) { restart(at: session.timeline.elapsed) }
@@ -250,8 +311,8 @@ struct CompatibilityPlayer: View {
     ) {
       VLCTrackButton(
         player: player,
-        onManualAudio: { session.markUserPickedAudio() },
-        onManualSubtitle: { session.markUserPickedSubtitle() }
+        onManualAudio: { name in session.markUserPickedAudio(name: name) },
+        onManualSubtitle: { name in session.markUserPickedSubtitle(name: name) }
       ).fixedSize()
     }
 
@@ -274,10 +335,18 @@ struct CompatibilityPlayer: View {
     .environment(\.locale, Locale(identifier: language))
     .onAppear {
       session.onProgress = onProgress
+      session.onTrackPreferenceChanged = onTrackPreferenceChanged
+      session.isLive = isLive
+      session.preferredAudioOverride = preferredAudioOverride
+      session.preferredSubtitleOverride = preferredSubtitleOverride
       session.volume = volume
       session.muted = muted
       session.speed = speed
       session.open(url, offset: offset, autoplay: autoplay, ready: ready)
+    }
+    .onChange(of: url) { _, nextURL in
+      session.isLive = isLive
+      session.open(nextURL, offset: 0, autoplay: true, ready: ready)
     }
     .onDisappear { session.close() }
   }
@@ -305,8 +374,8 @@ struct CompatibilityPlayer: View {
 
 private struct VLCTrackButton: NSViewRepresentable {
   let player: VLCMediaPlayer
-  let onManualAudio: @MainActor () -> Void
-  let onManualSubtitle: @MainActor () -> Void
+  let onManualAudio: @MainActor (String?) -> Void
+  let onManualSubtitle: @MainActor (String?) -> Void
 
   func makeCoordinator() -> Coordinator {
     Coordinator(player: player, onManualAudio: onManualAudio, onManualSubtitle: onManualSubtitle)
@@ -326,12 +395,12 @@ private struct VLCTrackButton: NSViewRepresentable {
   @MainActor
   final class Coordinator: NSObject {
     let player: VLCMediaPlayer
-    let onManualAudio: @MainActor () -> Void
-    let onManualSubtitle: @MainActor () -> Void
+    let onManualAudio: @MainActor (String?) -> Void
+    let onManualSubtitle: @MainActor (String?) -> Void
     init(
       player: VLCMediaPlayer,
-      onManualAudio: @escaping @MainActor () -> Void,
-      onManualSubtitle: @escaping @MainActor () -> Void
+      onManualAudio: @escaping @MainActor (String?) -> Void,
+      onManualSubtitle: @escaping @MainActor (String?) -> Void
     ) {
       self.player = player
       self.onManualAudio = onManualAudio
@@ -398,12 +467,12 @@ private struct VLCTrackButton: NSViewRepresentable {
     }
 
     @objc func selectAudio(_ item: NSMenuItem) {
-      onManualAudio()
+      onManualAudio(item.tag == -1 ? nil : item.title)
       if player.currentAudioTrackIndex != Int32(item.tag) { player.currentAudioTrackIndex = Int32(item.tag) }
     }
 
     @objc func selectSubtitle(_ item: NSMenuItem) {
-      onManualSubtitle()
+      onManualSubtitle(item.tag == -1 ? "off" : item.title)
       if player.currentVideoSubTitleIndex != Int32(item.tag) { player.currentVideoSubTitleIndex = Int32(item.tag) }
     }
 
@@ -422,7 +491,7 @@ private struct VLCTrackButton: NSViewRepresentable {
       panel.allowedContentTypes = ["srt", "vtt", "ass", "ssa", "sub"]
         .compactMap { UTType(filenameExtension: $0) }
       guard panel.runModal() == .OK, let url = panel.url else { return }
-      onManualSubtitle()
+      onManualSubtitle(nil)
       player.addPlaybackSlave(url, type: .subtitle, enforce: true)
     }
   }

@@ -77,6 +77,10 @@ pub(crate) fn visit(
                     group: String::new(),
                     url: origin,
                     poster_url: None,
+                    plot: None,
+                    added: None,
+                    rating: None,
+                    year: None,
                 },
                 true,
             );
@@ -114,6 +118,10 @@ pub(crate) fn visit(
                         group: crate::group_path(&group),
                         url,
                         poster_url: poster.take(),
+                        plot: None,
+                        added: None,
+                        rating: None,
+                        year: None,
                     },
                     false,
                 )?;

@@ -36,7 +36,10 @@ internal class CompatibilityPlayer(
     private val screen: FrameLayout,
     private val controls: SeekController,
     private val choices: Bundle,
-    private val onCastChanged: () -> Unit = {}
+    private val onCastChanged: () -> Unit = {},
+    private var seriesAudioPref: String? = null,
+    private var seriesSubPref: String? = null,
+    private val onTrackChosen: ((Boolean, String) -> Unit)? = null
 ) : MediaController.MediaPlayerControl {
     private val engine = LibVLC(context, buildOptions(context))
     private val pendingChoices = Bundle(choices)
@@ -52,6 +55,7 @@ internal class CompatibilityPlayer(
     private var displayMode = DisplayMode.FIT
     private var preferredAppliedAudio = false
     private var preferredAppliedSub = false
+    private var appliedFrameRate = 0f
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private var resumeOnGain = false
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -138,10 +142,14 @@ internal class CompatibilityPlayer(
                     ended = false
                     surface.keepScreenOn = true
                     restoreTracks()
+                    applyTvFrameRate()
                 }
                 MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped, MediaPlayer.Event.EncounteredError ->
                     surface.keepScreenOn = false
-                MediaPlayer.Event.ESAdded -> restoreTracks()
+                MediaPlayer.Event.ESAdded -> {
+                    restoreTracks()
+                    applyTvFrameRate()
+                }
                 MediaPlayer.Event.TimeChanged -> if (pendingSeek) {
                     pendingSeek = false
                     controls.playbackChanged()
@@ -187,13 +195,58 @@ internal class CompatibilityPlayer(
     }
 
     private fun playMedia(media: Media, position: Int) {
+        val prefs = context.getSharedPreferences("trame", Context.MODE_PRIVATE)
+        val cacheMs = when (prefs.getString("networkBuffer", "balanced")) {
+            "fast" -> 1000
+            "stable" -> 4000
+            else -> 2000
+        }
         try {
+            media.addOption(":network-caching=$cacheMs")
+            when (prefs.getString("hwDecoder", "auto")) {
+                "hw" -> media.setHWDecoderEnabled(true, true)
+                "sw" -> media.setHWDecoderEnabled(false, true)
+                else -> media.setHWDecoderEnabled(true, false)
+            }
             if (position > 0) media.addOption(":start-time=" + position / 1000.0)
             player.media = media
         } finally {
             media.release()
         }
         start()
+    }
+
+    /**
+     * Hot-swaps the active media on the existing LibVLC engine and attached surface
+     * for sub-500 ms channel zapping and episode transitions.
+     */
+    fun switchMedia(
+        uri: Uri,
+        position: Int,
+        seriesAudio: String? = seriesAudioPref,
+        seriesSub: String? = seriesSubPref,
+        onOpenFailure: () -> Unit
+    ) {
+        if (closed) return
+        pendingOpen?.cancel()
+        pendingOpen = null
+        runCatching { player.stop() }
+        descriptor?.close()
+        descriptor = null
+        ended = false
+        pendingSeek = false
+        preferredAppliedAudio = false
+        preferredAppliedSub = false
+        appliedFrameRate = 0f
+        choices.clear()
+        pendingChoices.clear()
+        seriesAudioPref = seriesAudio
+        seriesSubPref = seriesSub
+        when (uri.scheme) {
+            "content", "android.resource" -> openDescriptor(uri, position, onOpenFailure)
+            "file", "http", "https" -> playMedia(Media(engine, uri), position)
+            else -> onOpenFailure()
+        }
     }
 
     fun tracks(anchor: View, onPickSubtitle: () -> Unit) {
@@ -268,7 +321,10 @@ internal class CompatibilityPlayer(
                                     pendingChoices.remove(key)
                                     if (audio) preferredAppliedAudio = true else preferredAppliedSub = true
                                     val applied = if (audio) player.setAudioTrack(track.id) else player.setSpuTrack(track.id)
-                                    if (applied) choices.putInt(key, track.id)
+                                    if (applied) {
+                                        choices.putInt(key, track.id)
+                                        onTrackChosen?.invoke(audio, if (track.id == -1) "off" else track.name)
+                                    }
                                 }
                             }
                         }
@@ -331,9 +387,12 @@ internal class CompatibilityPlayer(
         }
         val prefs = context.getSharedPreferences("trame", Context.MODE_PRIVATE)
         if (!preferredAppliedAudio && !choices.containsKey("audio")) {
-            val prefAudio = prefs.getString("preferredAudioLanguage", "").orEmpty()
+            val prefAudio = seriesAudioPref?.takeIf { it.isNotBlank() }
+                ?: prefs.getString("preferredAudioLanguage", "").orEmpty()
             if (prefAudio.isNotEmpty()) {
-                val match = matchTrackId(prefAudio, player.audioTracks.orEmpty())
+                val tracks = player.audioTracks.orEmpty()
+                val match = tracks.firstOrNull { it.id != -1 && it.name.equals(prefAudio, ignoreCase = true) }?.id
+                    ?: matchTrackId(prefAudio, tracks)
                 if (match != null) {
                     player.setAudioTrack(match)
                     preferredAppliedAudio = true
@@ -341,12 +400,15 @@ internal class CompatibilityPlayer(
             }
         }
         if (!preferredAppliedSub && !choices.containsKey("subtitles")) {
-            val prefSub = prefs.getString("preferredSubtitleLanguage", "").orEmpty()
+            val prefSub = seriesSubPref?.takeIf { it.isNotBlank() }
+                ?: prefs.getString("preferredSubtitleLanguage", "").orEmpty()
             if (prefSub == "off") {
                 player.setSpuTrack(-1)
                 preferredAppliedSub = true
             } else if (prefSub.isNotEmpty()) {
-                val match = matchTrackId(prefSub, player.spuTracks.orEmpty())
+                val tracks = player.spuTracks.orEmpty()
+                val match = tracks.firstOrNull { it.id != -1 && it.name.equals(prefSub, ignoreCase = true) }?.id
+                    ?: matchTrackId(prefSub, tracks)
                 if (match != null) {
                     player.setSpuTrack(match)
                     preferredAppliedSub = true
@@ -397,6 +459,34 @@ internal class CompatibilityPlayer(
     override fun canSeekBackward(): Boolean = player.isSeekable
     override fun canSeekForward(): Boolean = player.isSeekable
     override fun getAudioSessionId(): Int = 0
+
+    private fun applyTvFrameRate() {
+        if (closed || android.os.Build.VERSION.SDK_INT < 30 || !context.isTv()) return
+        val vt = runCatching { player.currentVideoTrack }.getOrNull() ?: return
+        val num = vt.frameRateNum
+        val den = vt.frameRateDen
+        if (num <= 0 || den <= 0) return
+        val fps = num.toFloat() / den.toFloat()
+        if (!fps.isFinite() || fps < 15f || fps > 120f) return
+        if (kotlin.math.abs(fps - appliedFrameRate) < 0.05f) return
+        val sv = findSurfaceView(surface) ?: return
+        val s = sv.holder?.surface ?: return
+        if (s.isValid) {
+            runCatching {
+                s.setFrameRate(fps, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                appliedFrameRate = fps
+            }
+        }
+    }
+
+    private fun findSurfaceView(group: android.view.ViewGroup): android.view.SurfaceView? {
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i)
+            if (child is android.view.SurfaceView) return child
+            if (child is android.view.ViewGroup) findSurfaceView(child)?.let { return it }
+        }
+        return null
+    }
 
     fun close() {
         if (closed) return

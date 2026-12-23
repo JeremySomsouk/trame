@@ -19,6 +19,9 @@ final class PlaybackWindow: NSObject, ObservableObject, NSWindowDelegate {
     onProgress: @escaping @MainActor (Double, Double) -> Void = { _, _ in },
     episodeResume: @escaping @MainActor (URL) -> Double = { _ in 0 },
     episodeProgress: @escaping @MainActor (URL, Double, Double) -> Void = { _, _, _ in },
+    liveChannels: [Film] = [],
+    liveChannelIndex: Int? = nil,
+    library: Library? = nil,
     ready: @escaping @MainActor () -> Void
   ) {
     let playerWindow: NSWindow
@@ -50,13 +53,31 @@ final class PlaybackWindow: NSObject, ObservableObject, NSWindowDelegate {
       let content = Group {
         if film.opensEpisodes == true {
           SeriesEpisodes(
-            series: film, windowState: windowState,
+            series: film, library: library, windowState: windowState,
             episodeResume: episodeResume, episodeProgress: episodeProgress,
+            selectSimilar: { [weak self, weak library] next in
+              guard let self, let library else { return }
+              self.open(
+                next,
+                resumePosition: library.resumePosition(for: next),
+                onProgress: { pos, dur in library.recordProgress(next, position: pos, duration: dur) },
+                episodeResume: { url in library.resumePosition(forURL: url) },
+                episodeProgress: { url, pos, dur in library.recordProgress(url: url, position: pos, duration: dur) },
+                library: library,
+                ready: { library.played(next) })
+            },
             ready: ready, close: close)
         } else {
           Cinema(
-            film: film, resumePosition: resumePosition, onProgress: onProgress,
-            windowState: windowState, ready: ready, close: close)
+            film: film,
+            resumePosition: resumePosition,
+            onProgress: onProgress,
+            windowState: windowState,
+            liveChannels: liveChannels,
+            liveChannelIndex: liveChannelIndex,
+            library: library,
+            ready: ready,
+            close: close)
         }
       }.preferredColorScheme(.dark)
       playerWindow.contentView = NSHostingView(rootView: content)

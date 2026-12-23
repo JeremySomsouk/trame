@@ -76,10 +76,42 @@ public enum CatalogLoader {
   }
 
   public static func episodes(at url: URL) async throws -> [Episode] {
+    try await seriesBundle(at: url).episodes
+  }
+
+  public static func seriesBundle(at url: URL) async throws -> SeriesBundle {
     guard webAddress(url) else { throw ImportError.invalidAddress }
     let body = try await fetch(url, validator: nil, session: session, limit: byteLimit)
     guard let data = body.data else { throw ImportError.invalidResponse }
-    return try XtreamSource.episodes(data, at: url)
+    let details = XtreamURL.parseSeriesInfo(data: data)
+    let episodes = try XtreamSource.episodes(data, at: url)
+    return SeriesBundle(details: details, episodes: episodes)
+  }
+
+  public static func seriesInfo(at url: URL) async -> TitleDetails? {
+    guard webAddress(url) else { return nil }
+    guard let body = try? await fetch(url, validator: nil, session: session, limit: 8 * 1024 * 1024),
+      let data = body.data
+    else { return nil }
+    return XtreamURL.parseSeriesInfo(data: data)
+  }
+
+  public static func vodInfo(loginURL: URL, streamURL: URL) async -> TitleDetails? {
+    guard let infoURL = XtreamURL.vodInfoURL(loginURL: loginURL, streamURL: streamURL),
+      webAddress(infoURL),
+      let body = try? await fetch(infoURL, validator: nil, session: session, limit: 4 * 1024 * 1024),
+      let data = body.data
+    else { return nil }
+    return XtreamURL.parseVodInfo(data: data)
+  }
+
+  public static func shortEpg(loginURL: URL, streamURL: URL) async -> EpgNowNext? {
+    guard let epgURL = XtreamURL.shortEpgURL(loginURL: loginURL, streamURL: streamURL),
+      webAddress(epgURL),
+      let body = try? await fetch(epgURL, validator: nil, session: session, limit: 2 * 1024 * 1024),
+      let data = body.data
+    else { return nil }
+    return XtreamURL.parseShortEpg(data: data)
   }
 
   static func refresh(

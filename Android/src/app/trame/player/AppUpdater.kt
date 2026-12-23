@@ -90,6 +90,7 @@ internal object AppUpdater {
         dialog.setCancelable(cancelable)
         dialog.setCanceledOnTouchOutside(cancelable)
         if (onCancel != null) dialog.setOnCancelListener { onCancel() }
+        dialog.enableTvBackDismiss(cancelable, onCancel)
 
         val card = activity.column().apply {
             background = GradientDrawable(

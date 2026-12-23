@@ -2,6 +2,26 @@ import Foundation
 import TrameMedia
 import TrameSources
 
+enum BrowserSortOrder: String, CaseIterable, Identifiable, Sendable {
+  case defaultOrder = "DEFAULT"
+  case recentlyAdded = "ADDED_DESC"
+  case topRated = "RATING_DESC"
+  case newestYear = "YEAR_DESC"
+  case alphabetical = "TITLE_ASC"
+
+  var id: String { rawValue }
+
+  var labelKey: String {
+    switch self {
+    case .defaultOrder: "Par défaut"
+    case .recentlyAdded: "Ajouts récents"
+    case .topRated: "Mieux notés"
+    case .newestYear: "Plus récents"
+    case .alphabetical: "A–Z"
+    }
+  }
+}
+
 struct QuickFilter: Equatable, Hashable, Sendable {
   let path: String
   let rawLabel: String
@@ -206,9 +226,11 @@ struct BrowserCollection: Sendable {
     return result
   }
 
-  func matches(text: String, group: String) async throws -> [Film] {
+  func matches(text: String, group: String, sort: BrowserSortOrder = .defaultOrder) async throws -> [Film] {
     let terms = Self.tokens(text)
-    if terms.isEmpty && group.isEmpty { return films }
+    if terms.isEmpty && group.isEmpty {
+      return Self.sortFilms(films, by: sort)
+    }
 
     // Pre-index folded text for unique groups and sources once per query.
     var groupSearchText: [String: String] = [:]
@@ -237,7 +259,7 @@ struct BrowserCollection: Sendable {
           filtered.append(film)
         }
       }
-      return filtered
+      return Self.sortFilms(filtered, by: sort)
     }
 
     let joinedQuery = terms.joined(separator: " ")
@@ -279,8 +301,38 @@ struct BrowserCollection: Sendable {
       scored.append((tier, offset, film))
     }
     scored.sort { lhs, rhs in
-      lhs.tier != rhs.tier ? lhs.tier < rhs.tier : lhs.offset < rhs.offset
+      if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
+      return Self.compare(lhs.film, rhs.film, by: sort, fallbackLeft: lhs.offset, fallbackRight: rhs.offset)
     }
     return scored.map(\.film)
+  }
+
+  private static func sortFilms(_ input: [Film], by sort: BrowserSortOrder) -> [Film] {
+    if sort == .defaultOrder || input.count < 2 { return input }
+    return input.sorted { compare($0, $1, by: sort) }
+  }
+
+  private static func compare(
+    _ lhs: Film, _ rhs: Film, by sort: BrowserSortOrder, fallbackLeft: Int = 0, fallbackRight: Int = 0
+  ) -> Bool {
+    switch sort {
+    case .defaultOrder:
+      return fallbackLeft < fallbackRight
+    case .recentlyAdded:
+      let la = lhs.added ?? 0
+      let ra = rhs.added ?? 0
+      if la != ra { return la > ra }
+    case .topRated:
+      let lr = lhs.rating ?? 0
+      let rr = rhs.rating ?? 0
+      if lr != rr { return lr > rr }
+    case .newestYear:
+      let ly = lhs.year ?? 0
+      let ry = rhs.year ?? 0
+      if ly != ry { return ly > ry }
+    case .alphabetical:
+      break
+    }
+    return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
   }
 }

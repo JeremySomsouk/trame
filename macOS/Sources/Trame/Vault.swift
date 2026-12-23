@@ -2,6 +2,7 @@ import CommonCrypto
 import CryptoKit
 import Foundation
 import Security
+import TrameSources
 
 enum VaultError: Error {
   case emptyPassphrase
@@ -21,20 +22,63 @@ struct BackupProgress: Codable, Equatable, Sendable {
   let durationMs: Int64
 }
 
+struct BackupEpisodeProgress: Codable, Equatable, Sendable {
+  let seriesUrl: String
+  let episodeUrl: String
+  let episodeTitle: String
+  let season: Int64
+  let episodeNum: Int
+  let positionMs: Int64
+  let durationMs: Int64
+  let watched: Bool
+}
+
+struct BackupSeriesTrack: Codable, Equatable, Sendable {
+  let seriesUrl: String
+  let audioLang: String?
+  let subtitleLang: String?
+}
+
 struct BackupPreferences: Codable, Equatable, Sendable {
   var language: String?
   var preferredAudio: String?
   var preferredSubtitle: String?
   var subtitleSize: String?
+  var networkBuffer: String?
+  var hwDecoder: String?
+  var sortOrder: String?
+  var tvGridMode: Bool?
 }
 
 struct BackupPayload: Codable, Equatable, Sendable {
-  var v: Int = 1
+  var v: Int = 2
   var sources: [BackupSource]
   var favorites: [String]
   var recent: [String]
   var progress: [BackupProgress]
   var preferences: BackupPreferences
+  var episodeProgress: [BackupEpisodeProgress]?
+  var seriesTracks: [BackupSeriesTrack]?
+
+  init(
+    v: Int = 2,
+    sources: [BackupSource],
+    favorites: [String],
+    recent: [String],
+    progress: [BackupProgress],
+    preferences: BackupPreferences,
+    episodeProgress: [BackupEpisodeProgress]? = nil,
+    seriesTracks: [BackupSeriesTrack]? = nil
+  ) {
+    self.v = v
+    self.sources = sources
+    self.favorites = favorites
+    self.recent = recent
+    self.progress = progress
+    self.preferences = preferences
+    self.episodeProgress = episodeProgress
+    self.seriesTracks = seriesTracks
+  }
 }
 
 private struct BackupEnvelope: Codable {
@@ -55,9 +99,32 @@ enum Vault {
     guard !passphrase.isEmpty else { throw VaultError.emptyPassphrase }
     let salt = try randomBytes(count: saltByteCount)
     let key = try deriveKey(passphrase: passphrase, salt: salt)
+    var sanitized = payload
+    sanitized.favorites = payload.favorites.map { XtreamURL.redact($0) }
+    sanitized.recent = payload.recent.map { XtreamURL.redact($0) }
+    sanitized.progress = payload.progress.map {
+      BackupProgress(url: XtreamURL.redact($0.url), positionMs: $0.positionMs, durationMs: $0.durationMs)
+    }
+    sanitized.episodeProgress = payload.episodeProgress?.map {
+      BackupEpisodeProgress(
+        seriesUrl: XtreamURL.redact($0.seriesUrl),
+        episodeUrl: XtreamURL.redact($0.episodeUrl),
+        episodeTitle: $0.episodeTitle,
+        season: $0.season,
+        episodeNum: $0.episodeNum,
+        positionMs: $0.positionMs,
+        durationMs: $0.durationMs,
+        watched: $0.watched)
+    }
+    sanitized.seriesTracks = payload.seriesTracks?.map {
+      BackupSeriesTrack(
+        seriesUrl: XtreamURL.redact($0.seriesUrl),
+        audioLang: $0.audioLang,
+        subtitleLang: $0.subtitleLang)
+    }
     let encoder = JSONEncoder()
     encoder.outputFormatting = .withoutEscapingSlashes
-    let plaintext = try encoder.encode(payload)
+    let plaintext = try encoder.encode(sanitized)
     let sealed = try AES.GCM.seal(plaintext, using: key)
     let envelope = BackupEnvelope(
       v: 1,
@@ -71,7 +138,7 @@ enum Vault {
   static func decryptBackup(_ data: Data, passphrase: String) throws -> BackupPayload {
     guard !passphrase.isEmpty else { throw VaultError.emptyPassphrase }
     let envelope = try JSONDecoder().decode(BackupEnvelope.self, from: data)
-    guard envelope.v == 1,
+    guard (envelope.v == 1 || envelope.v == 2),
       let salt = Data(base64Encoded: envelope.salt),
       let iv = Data(base64Encoded: envelope.iv),
       let combined = Data(base64Encoded: envelope.data),

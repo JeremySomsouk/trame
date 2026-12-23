@@ -49,7 +49,8 @@ class MainActivity : Activity() {
     private var recovering: java.util.concurrent.Future<*>? = null
     private val preferences by lazy { getSharedPreferences("display", MODE_PRIVATE) }
     private var loadPosters = true
-    private val reads = Executors.newSingleThreadExecutor()
+    private val dbReads = Executors.newFixedThreadPool(2)
+    private val netReads = Executors.newCachedThreadPool()
     private val handler = Handler(Looper.getMainLooper())
     private val delayed = Runnable { refresh() }
     private lateinit var films: FilmAdapter
@@ -84,7 +85,20 @@ class MainActivity : Activity() {
     private var tvRail: TvNavRail? = null
     private var tvLibraryPane: LinearLayout? = null
     private var tvSearchBar: LinearLayout? = null
+    private var tvPreview: TvPreviewPanel? = null
+    private var tvGrid: GridView? = null
+    private var tvGridAdapter: FilmGridAdapter? = null
+    private var sortButton: Button? = null
+    private var viewModeButton: Button? = null
+    private var tvGridMode = false
+    private var mobileGridMode = false
+    private var sortOrder = SortOrder.DEFAULT
     private var tvMode = false
+    private val infoLoader = Executors.newSingleThreadExecutor()
+    private val infoCache = java.util.concurrent.ConcurrentHashMap<String, TitleDetails>()
+    private val epgCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, EpgNowNext>>()
+    private var previewGeneration = 0
+    private var pendingPreview: Runnable? = null
     private var page = Page.HOME
     private var category = Category.ALL
     private var sourceId: Long? = null
@@ -96,6 +110,8 @@ class MainActivity : Activity() {
     private var busy = false
     private var syncing: Long? = null
     private var backCallback: OnBackInvokedCallback? = null
+    private var backDownHandled = false
+    private var lastBackHandledMs = 0L
     private var generation = 0
     private var fadeInList = false
     private val quickFilterCache = java.util.concurrent.ConcurrentHashMap<String, List<QuickFilter>>()
@@ -109,6 +125,9 @@ class MainActivity : Activity() {
         group = state?.getString("group").orEmpty()
 
         loadPosters = preferences.getBoolean("loadPosters", true)
+        tvGridMode = preferences.getBoolean("tvGridMode", false)
+        mobileGridMode = preferences.getBoolean("mobileGridMode", false)
+        sortOrder = SortOrder.entries.find { it.name == preferences.getString("sortOrder", null) } ?: SortOrder.DEFAULT
         tvMode = isTv()
         if (tvMode) {
             onCreateTv(state)
@@ -181,7 +200,8 @@ class MainActivity : Activity() {
             ::bindPoster,
             posters::cancel,
             onAddSource = { if (isTv()) showPhoneSetup() else settingsMenu() },
-            onLongPress = ::exploreTitle
+            onLongPress = ::exploreTitle,
+            onLoadDetails = { item, cb -> loadTitleDetails(item, allowNetwork = true) { d, _ -> cb(d) } }
         ) { path ->
             sourceId = null
             category = Category.ALL
@@ -198,7 +218,14 @@ class MainActivity : Activity() {
         list.addHeaderView(browserHeader(state?.getString("search").orEmpty()), null, false)
         films = FilmAdapter()
         list.adapter = films
-        list.setRecyclerListener { view -> (view as? FilmRow)?.let { posters.cancel(it.poster) } }
+        list.setRecyclerListener { view ->
+            when (view) {
+                is FilmRow -> posters.cancel(view.poster)
+                is ViewGroup -> for (i in 0 until view.childCount) {
+                    (view.getChildAt(i) as? FilmGridCell)?.let { posters.cancel(it.poster) }
+                }
+            }
+        }
         body.addView(list)
         emptyState = column().apply {
             gravity = Gravity.CENTER
@@ -417,7 +444,9 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {}
         })
         if (loadPosters) recoverPosterMetadata()
+        runBackgroundMaintenance()
         AppUpdater.checkForUpdates(this, manual = false)
+        handleWatchNextIntent(intent)
     }
 
     private fun onCreateTv(state: Bundle?) {
@@ -480,7 +509,10 @@ class MainActivity : Activity() {
             ::bindPoster,
             posters::cancel,
             onAddSource = { showPhoneSetup() },
-            onLongPress = ::exploreTitle
+            onLongPress = ::exploreTitle,
+            onLoadDetails = { item, cb ->
+                loadTitleDetails(item, allowNetwork = true) { details, _ -> cb(details) }
+            }
         ) { path ->
             sourceId = null
             category = Category.ALL
@@ -500,14 +532,58 @@ class MainActivity : Activity() {
         }
         films = FilmAdapter()
         list.adapter = films
-        list.setRecyclerListener { view -> (view as? FilmRow)?.let { posters.cancel(it.poster) } }
+        list.setRecyclerListener { view ->
+            when (view) {
+                is FilmRow -> posters.cancel(view.poster)
+                is ViewGroup -> for (i in 0 until view.childCount) {
+                    (view.getChildAt(i) as? FilmGridCell)?.let { posters.cancel(it.poster) }
+                }
+            }
+        }
 
         val libPane = column().apply {
             clipChildren = false
             clipToPadding = false
         }
         libPane.addView(tvBrowserToolbar(state?.getString("search").orEmpty()), LinearLayout.LayoutParams(-1, -2))
-        libPane.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        val splitRow = row().apply {
+            gravity = Gravity.TOP
+            clipChildren = false
+            clipToPadding = false
+        }
+        val listHolder = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        listHolder.addView(list, FrameLayout.LayoutParams(-1, -1))
+        val gridView = GridView(this).apply {
+            numColumns = 3
+            horizontalSpacing = dp(10)
+            verticalSpacing = dp(12)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            selector = ColorDrawable(Color.TRANSPARENT)
+            isVerticalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(28), dp(6), dp(14), dp(28))
+            visibility = if (tvGridMode) View.VISIBLE else View.GONE
+            setRecyclerListener { view -> (view as? FilmGridCell)?.let { posters.cancel(it.poster) } }
+        }
+        val gridAdapter = FilmGridAdapter()
+        gridView.adapter = gridAdapter
+        tvGrid = gridView
+        tvGridAdapter = gridAdapter
+        listHolder.addView(gridView, FrameLayout.LayoutParams(-1, -1))
+        splitRow.addView(listHolder, LinearLayout.LayoutParams(0, -1, 1.15f))
+        val previewPanel = TvPreviewPanel(this, ::bindPoster, posters::cancel)
+        tvPreview = previewPanel
+        splitRow.addView(previewPanel, LinearLayout.LayoutParams(0, -1, 0.85f).apply {
+            marginStart = dp(4)
+            marginEnd = dp(28)
+            topMargin = dp(6)
+            bottomMargin = dp(24)
+        })
+        libPane.addView(splitRow, LinearLayout.LayoutParams(-1, 0, 1f))
         tvLibraryPane = libPane
         body.addView(libPane)
 
@@ -569,7 +645,45 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {}
         })
         if (loadPosters) recoverPosterMetadata()
+        runBackgroundMaintenance()
         AppUpdater.checkForUpdates(this, manual = false)
+        handleWatchNextIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWatchNextIntent(intent)
+    }
+
+    private fun handleWatchNextIntent(incoming: Intent?) {
+        if (incoming?.action != TvWatchNext.ACTION_WATCH_NEXT) return
+        val watchUrl = incoming.getStringExtra(TvWatchNext.EXTRA_WATCH_URL) ?: return
+        incoming.action = null
+        dbReads.execute {
+            val item = runCatching { db.titleByUrl(watchUrl) }.getOrNull() ?: return@execute
+            runOnUiThread {
+                if (available) open(item)
+            }
+        }
+    }
+
+    private fun runBackgroundMaintenance() {
+        dbReads.execute {
+            runCatching { db.pruneStaleCaches() }
+            val stale = runCatching { db.staleSources() }.getOrDefault(emptyList())
+            if (stale.isEmpty()) return@execute
+            Library.writes.execute {
+                var refreshed = false
+                for (src in stale) {
+                    if (busy) break
+                    if (runCatching { db.load(src) }.isSuccess) refreshed = true
+                }
+                if (refreshed) {
+                    runOnUiThread { if (available) reloadSources() }
+                }
+            }
+        }
     }
 
     private fun tvBrowserToolbar(term: String): View {
@@ -661,6 +775,17 @@ class MainActivity : Activity() {
             visibility = if (term.isEmpty()) View.GONE else View.VISIBLE
         }
         searchBar.addView(clearSearch, LinearLayout.LayoutParams(-2, dp(48)))
+        val speechIntent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        if (speechIntent.resolveActivity(packageManager) != null) {
+            val voiceBtn = action("🎙") { startVoiceSearch() }.apply {
+                setTextColor(coral)
+                pad(12, 0)
+                surface(0x00000000, 14)
+                contentDescription = tr("Recherche vocale")
+                tooltipText = tr("Recherche vocale")
+            }
+            searchBar.addView(voiceBtn, LinearLayout.LayoutParams(-2, dp(48)))
+        }
 
         val topRow = row().apply {
             clipChildren = false
@@ -701,19 +826,41 @@ class MainActivity : Activity() {
             ellipsize = TextUtils.TruncateAt.END
         }
 
+        val sortBtn = action(sortOrder.label) { chooseSort() }.apply {
+            isSingleLine = true
+            maxWidth = dp(170)
+            ellipsize = TextUtils.TruncateAt.END
+            setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_chevron, 0)
+            compoundDrawablePadding = dp(6)
+        }
+        sortButton = sortBtn
+
+        val viewBtn = action(if (tvGridMode) tr("Liste") else tr("Grille")) {
+            tvGridMode = !tvGridMode
+            preferences.edit().putBoolean("tvGridMode", tvGridMode).apply()
+            syncTvListViewMode()
+            refresh()
+        }.apply {
+            isSingleLine = true
+            pad(12, 0)
+        }
+        viewModeButton = viewBtn
+
         val infoRow = row().apply {
             clipChildren = false
             clipToPadding = false
             minimumHeight = dp(48)
-            addView(selector, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10) })
-            addView(groupButton, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(12) })
+            addView(selector, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+            addView(groupButton, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8) })
+            addView(sortBtn, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8) })
+            addView(viewBtn, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(10) })
             resultCount = label("", 13f, muted).apply {
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
                 fontFeatureSettings = "tnum"
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                setPadding(dp(8), 0, dp(16), 0)
+                setPadding(dp(4), 0, dp(12), 0)
             }
             addView(resultCount, LinearLayout.LayoutParams(0, -2, 1f))
             val posterSwitch = Switch(this@MainActivity).apply {
@@ -734,6 +881,7 @@ class MainActivity : Activity() {
                         recovering?.cancel(true)
                     }
                     films.notifyDataSetChanged()
+                    tvGridAdapter?.notifyDataSetChanged()
                 }
             }
             addView(posterSwitch)
@@ -758,8 +906,9 @@ class MainActivity : Activity() {
             home.focusPrimary()
             return true
         }
+        val activeCount = if (tvMode && tvGridMode) tvGridAdapter?.count ?: 0 else films.count
         when {
-            films.count > 0 -> focusFirstListItem()
+            activeCount > 0 -> focusFirstListItem()
             emptyState.visibility == View.VISIBLE && emptyAction.visibility == View.VISIBLE ->
                 emptyAction.post { emptyAction.requestFocus() }
             else -> search.post { search.requestFocus() }
@@ -769,13 +918,26 @@ class MainActivity : Activity() {
 
     private fun focusFirstListItem() {
         search.hideTvKeyboard()
-        if (films.count > 0) {
-            list.post {
-                if (list.childCount == 0 && films.count > 0) list.setSelection(0)
+        val activeCount = if (tvMode && tvGridMode) tvGridAdapter?.count ?: 0 else films.count
+        if (activeCount > 0) {
+            if (tvMode && tvGridMode && tvGrid != null) {
+                val g = tvGrid!!
+                g.post {
+                    if (g.childCount == 0 && activeCount > 0) g.setSelection(0)
+                    g.post {
+                        val first = g.getChildAt(0)
+                        val target = if (first is ViewGroup) first.findFirstFocusable() else first
+                        (target ?: g).requestFocus()
+                    }
+                }
+            } else {
                 list.post {
-                    val first = list.getChildAt(0)
-                    val target = if (first is ViewGroup) first.findFirstFocusable() else first
-                    (target ?: list).requestFocus()
+                    if (list.childCount == 0 && films.count > 0) list.setSelection(0)
+                    list.post {
+                        val first = list.getChildAt(0)
+                        val target = if (first is ViewGroup) first.findFirstFocusable() else first
+                        (target ?: list).requestFocus()
+                    }
                 }
             }
         } else if (emptyState.visibility == View.VISIBLE && emptyAction.visibility == View.VISIBLE) {
@@ -783,7 +945,54 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun syncTvListViewMode() {
+        if (!tvMode) return
+        val useGrid = tvGridMode && page != Page.HOME
+        list.visibility = if (page == Page.HOME || useGrid) View.GONE else View.VISIBLE
+        tvGrid?.visibility = if (useGrid) View.VISIBLE else View.GONE
+        viewModeButton?.text = if (tvGridMode) tr("Liste") else tr("Grille")
+    }
+
+    private fun chooseSort() {
+        val opts = SortOrder.entries
+        showOptionSheet(tr("Trier par"), opts.map { it.label }, opts.indexOf(sortOrder)) { idx ->
+            sortOrder = opts[idx]
+            preferences.edit().putString("sortOrder", sortOrder.name).apply()
+            sortButton?.text = sortOrder.label
+            list.setSelection(0)
+            tvGrid?.setSelection(0)
+            refresh()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startVoiceSearch() {
+        val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, tr("Rechercher un titre, genre, acteur, 4K…"))
+        }
+        try {
+            startActivityForResult(intent, 14)
+        } catch (_: Exception) {
+            search.showTvKeyboard()
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isBackKey(event.keyCode)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0 && (shouldInterceptBack() || event.keyCode != KeyEvent.KEYCODE_BACK)) {
+                    backDownHandled = true
+                    return true
+                }
+            } else if (event.action == KeyEvent.ACTION_UP && backDownHandled) {
+                backDownHandled = false
+                if (!event.isCanceled) {
+                    handleBackNavigation()
+                }
+                return true
+            }
+        }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MENU -> {
@@ -913,6 +1122,38 @@ class MainActivity : Activity() {
             ellipsize = TextUtils.TruncateAt.END
         }
         header.addView(groupButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(Spacing.MD) })
+        val controlsRow = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(Spacing.SM), 0, 0)
+        }
+        sortButton = action(sortOrder.label) { chooseSort() }.apply {
+            setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_chevron, 0)
+            compoundDrawablePadding = dp(4)
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            textSize = 13f
+            pad(12, 0)
+            minHeight = dp(40)
+            minimumHeight = dp(40)
+            pillSurface(panel, 0x22FFFFFF, 12)
+        }
+        controlsRow.addView(sortButton, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) })
+        viewModeButton = action(if (mobileGridMode) tr("Liste") else tr("Grille")) {
+            mobileGridMode = !mobileGridMode
+            preferences.edit().putBoolean("mobileGridMode", mobileGridMode).apply()
+            viewModeButton?.text = if (mobileGridMode) tr("Liste") else tr("Grille")
+            list.setSelection(0)
+            films.notifyDataSetChanged()
+        }.apply {
+            isSingleLine = true
+            textSize = 13f
+            pad(14, 0)
+            minHeight = dp(40)
+            minimumHeight = dp(40)
+            pillSurface(panel, 0x22FFFFFF, 12)
+        }
+        controlsRow.addView(viewModeButton, LinearLayout.LayoutParams(-2, dp(40)))
+        header.addView(controlsRow, LinearLayout.LayoutParams(-1, -2))
         val info = row()
         resultCount = label("", 13f, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         info.addView(resultCount)
@@ -964,7 +1205,29 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun shouldInterceptBack(): Boolean =
+        page != Page.HOME ||
+            (tvMode && tvRail?.hasFocus() != true) ||
+            search.text.isNotEmpty()
+
+    private fun handleBackNavigation() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastBackHandledMs < 120L) return
+        lastBackHandledMs = now
+        if (!shouldInterceptBack()) {
+            finish()
+            return
+        }
+        stepBack()
+    }
+
     private fun stepBack() {
+        if (page != Page.HOME && search.text.isNotEmpty()) {
+            search.setText("")
+            if (tvMode) search.hideTvKeyboard()
+            syncBackCallback()
+            return
+        }
         if (page == Page.LIBRARY && group.isNotEmpty()) {
             selectGroup(group.substringBeforeLast(" › ", ""))
             return
@@ -974,7 +1237,9 @@ class MainActivity : Activity() {
             return
         }
         if (tvMode && tvRail?.hasFocus() != true) {
+            search.hideTvKeyboard()
             tvRail?.focusSelected()
+            syncBackCallback()
             return
         }
         if (page != Page.HOME) {
@@ -987,18 +1252,18 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     @Deprecated("Legacy Android back navigation")
     override fun onBackPressed() {
-        if (page == Page.HOME && (!tvMode || tvRail?.hasFocus() == true)) {
+        if (!shouldInterceptBack()) {
             super.onBackPressed()
         } else {
-            stepBack()
+            handleBackNavigation()
         }
     }
 
     private fun syncBackCallback() {
         if (Build.VERSION.SDK_INT < 33) return
-        val shouldIntercept = page != Page.HOME || (tvMode && tvRail?.hasFocus() != true)
+        val shouldIntercept = shouldInterceptBack()
         if (shouldIntercept && backCallback == null) {
-            backCallback = OnBackInvokedCallback { stepBack() }.also {
+            backCallback = OnBackInvokedCallback { handleBackNavigation() }.also {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
             }
         } else if (!shouldIntercept && backCallback != null) {
@@ -1020,10 +1285,15 @@ class MainActivity : Activity() {
             list.animate().cancel()
             list.alpha = 1f
             list.visibility = View.GONE
+            tvGrid?.visibility = View.GONE
             emptyState.visibility = View.GONE
         } else {
             if (pane != null) pane.visibility = View.VISIBLE
-            list.visibility = View.VISIBLE
+            if (tvMode) {
+                syncTvListViewMode()
+            } else {
+                list.visibility = View.VISIBLE
+            }
             if (fadeInList) {
                 list.animate().cancel()
                 list.alpha = 0f
@@ -1080,7 +1350,7 @@ class MainActivity : Activity() {
         val id = sourceId
         val type = category
         val loading = loadingSheet(tr("Catégories"), tr("Chargement des catégories…"))
-        reads.execute {
+        dbReads.execute {
             val index = runCatching { CategoryIndex(db.groups(id, type)) }.getOrNull()
             runOnUiThread {
                 if (!available || !loading.isShowing) return@runOnUiThread
@@ -1098,7 +1368,7 @@ class MainActivity : Activity() {
         val previousSource = sourceId
         val previousCategory = category
         val previousGroup = group
-        reads.execute {
+        dbReads.execute {
             val loaded = runCatching { db.sources() }.getOrNull()
             val groupMissing = previousGroup.isNotEmpty() && runCatching {
                 db.groups(previousSource, previousCategory).none { it == previousGroup || it.startsWith("$previousGroup › ") }
@@ -1119,14 +1389,19 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         generation++
+        previewGeneration++
+        pendingPreview?.let(handler::removeCallbacks)
         handler.removeCallbacks(delayed)
         handler.removeCallbacks(showLoader)
         setupServer?.stop()
         setupServer = null
         posters.close()
         posterRecovery.shutdownNow()
-        reads.shutdown()
+        infoLoader.shutdownNow()
+        dbReads.shutdown()
+        netReads.shutdownNow()
         films.changeCursor(null)
+        tvGridAdapter?.changeCursor(null)
         super.onDestroy()
     }
     override fun onSaveInstanceState(state: Bundle) {
@@ -1139,8 +1414,37 @@ class MainActivity : Activity() {
     }
 
     private fun open(item: Title) {
-        if (item.episodes) chooseEpisode(Uri.parse(item.url), item.name)
-        else play(item.url, item.name, item.url, item.xtream, item.source)
+        when {
+            item.episodes -> chooseEpisode(item)
+            item.category == Category.MOVIES -> showMovieDetail(item)
+            item.category == Category.LIVE -> openLiveChannel(item)
+            else -> play(item.url, item.name, item.url, item.xtream, item.source)
+        }
+    }
+
+    private fun openLiveChannel(item: Title) {
+        dbReads.execute {
+            val channels = runCatching { db.liveChannelsFor(item, limit = 120) }.getOrDefault(emptyList())
+            val idx = channels.indexOfFirst { it.url == item.url }
+            runOnUiThread {
+                if (!available) return@runOnUiThread
+                if (idx >= 0 && channels.size > 1) {
+                    play(
+                        url = item.url,
+                        title = item.name,
+                        history = item.url,
+                        xtream = item.xtream,
+                        source = item.source,
+                        channelUrls = ArrayList(channels.map { it.url }),
+                        channelTitles = ArrayList(channels.map { it.name }),
+                        channelIndex = idx,
+                        isLive = true
+                    )
+                } else {
+                    play(item.url, item.name, item.url, item.xtream, item.source, isLive = true)
+                }
+            }
+        }
     }
 
     private fun refresh() {
@@ -1153,9 +1457,12 @@ class MainActivity : Activity() {
         val genre = if (library) group else ""
         handler.removeCallbacks(showLoader)
         handler.postDelayed(showLoader, 120)
-        reads.execute {
+        dbReads.execute {
             if (section == Page.HOME) {
                 val feed = runCatching { db.home() }.getOrNull()
+                if (tvMode && feed != null) {
+                    TvWatchNext.syncAsync(applicationContext)
+                }
                 runOnUiThread {
                     if (available && token == generation) {
                         handler.removeCallbacks(showLoader)
@@ -1166,7 +1473,7 @@ class MainActivity : Activity() {
                 return@execute
             }
             val cursor = try {
-                db.list(section, term, id, type, genre).also { c ->
+                db.list(section, term, id, type, genre, sortOrder).also { c ->
                     try { c.count } catch (e: Exception) { c.close(); throw e }
                 }
             } catch (_: Exception) { null }
@@ -1204,7 +1511,13 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-                films.changeCursor(cursor)
+                if (tvMode && tvGridMode) {
+                    films.changeCursor(null)
+                    tvGridAdapter?.changeCursor(cursor)
+                } else {
+                    tvGridAdapter?.changeCursor(null)
+                    films.changeCursor(cursor)
+                }
                 val showEmpty = cursor != null && count == 0 && term.isBlank() && genre.isEmpty() && type == Category.ALL && !typing
                 if (showEmpty) {
                     when (section) {
@@ -1228,8 +1541,23 @@ class MainActivity : Activity() {
                         }
                     }
                     emptyState.visibility = View.VISIBLE
+                    tvPreview?.apply {
+                        clear()
+                        visibility = View.GONE
+                    }
                 } else {
                     emptyState.visibility = View.GONE
+                    if (tvMode) {
+                        tvPreview?.visibility = if (count > 0) View.VISIBLE else View.GONE
+                        if (count == 0) {
+                            tvPreview?.clear()
+                        } else if (cursor != null) {
+                            val previewIndex = if (savedFocusPos >= 0) savedFocusPos.coerceIn(0, count - 1) else 0
+                            if (cursor.moveToPosition(previewIndex)) {
+                                updateTvPreview(Title.read(cursor))
+                            }
+                        }
+                    }
                 }
                 if (savedFocusPos >= 0) {
                     if (count > 0) {
@@ -1270,6 +1598,7 @@ class MainActivity : Activity() {
         val subtitle = context.label("", 13f, muted)
         val heart = iconButton(R.drawable.ic_heart, tr("Favori")) {}
         val mainArea: LinearLayout? = if (tvMode) context.row() else null
+        var boundItem: Title? = null
         init {
             gravity = Gravity.CENTER_VERTICAL
             posterBox.background = shape(panel, 4)
@@ -1295,7 +1624,7 @@ class MainActivity : Activity() {
             if (tvMode && mainArea != null) {
                 isFocusable = false
                 descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-                setPadding(dp(28), dp(5), dp(32), dp(5))
+                setPadding(dp(28), dp(5), dp(14), dp(5))
                 clipChildren = false
                 clipToPadding = false
                 mainArea.id = View.generateViewId()
@@ -1305,12 +1634,22 @@ class MainActivity : Activity() {
                 mainArea.isClickable = true
                 mainArea.pillSurface(0xFF15161B.toInt(), 0x16FFFFFF, 12)
                 mainArea.tvFocusRing(12, 1.015f)
+                val prevMainFocus = mainArea.onFocusChangeListener
+                mainArea.onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+                    prevMainFocus?.onFocusChange(v, hasFocus)
+                    if (hasFocus) boundItem?.let { updateTvPreview(it) }
+                }
                 mainArea.addView(posterBox, dp(86), dp(48))
                 mainArea.addView(words, weight())
                 addView(mainArea, weight())
                 heart.id = View.generateViewId()
                 heart.pillSurface(0xFF15161B.toInt(), 0x16FFFFFF, 12)
                 heart.tvFocusRing(12, 1.06f)
+                val prevHeartFocus = heart.onFocusChangeListener
+                heart.onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+                    prevHeartFocus?.onFocusChange(v, hasFocus)
+                    if (hasFocus) boundItem?.let { updateTvPreview(it) }
+                }
                 mainArea.nextFocusRightId = heart.id
                 heart.nextFocusLeftId = mainArea.id
                 addView(heart, LayoutParams(dp(48), dp(48)).apply { marginStart = dp(10) })
@@ -1329,9 +1668,62 @@ class MainActivity : Activity() {
     }
 
     private inner class FilmAdapter : CursorAdapter(this@MainActivity, null, 0) {
+        private val useMobileGrid get() = !tvMode && mobileGridMode
+        private val gridCols get() = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 4 else 3
+
+        override fun getViewTypeCount(): Int = 2
+        override fun getItemViewType(position: Int): Int = if (useMobileGrid) 1 else 0
+
+        override fun getCount(): Int {
+            val total = super.getCount()
+            if (!useMobileGrid) return total
+            val cols = gridCols
+            return if (total == 0) 0 else (total + cols - 1) / cols
+        }
+
+        override fun getItemId(position: Int): Long =
+            if (useMobileGrid) position.toLong() else super.getItemId(position)
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            if (!useMobileGrid) return super.getView(position, convertView, parent)
+            val cols = gridCols
+            val rowView = (convertView as? LinearLayout)?.takeIf { it.tag == "grid-row-$cols" }
+                ?: LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    tag = "grid-row-$cols"
+                    setPadding(dp(Spacing.LG), dp(5), dp(Spacing.LG), dp(5))
+                    clipChildren = false
+                    clipToPadding = false
+                    repeat(cols) { idx ->
+                        val cell = FilmGridCell()
+                        addView(cell, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                            if (idx < cols - 1) marginEnd = dp(10)
+                        })
+                    }
+                }
+            val cur = cursor ?: return rowView
+            val total = cur.count
+            for (slot in 0 until cols) {
+                val cell = rowView.getChildAt(slot) as FilmGridCell
+                val itemIndex = position * cols + slot
+                if (itemIndex < total && cur.moveToPosition(itemIndex)) {
+                    cell.visibility = View.VISIBLE
+                    bindGridCell(cell, Title.read(cur))
+                } else {
+                    posters.cancel(cell.poster)
+                    cell.boundItem = null
+                    cell.setOnClickListener(null)
+                    cell.setOnLongClickListener(null)
+                    cell.visibility = View.INVISIBLE
+                }
+            }
+            return rowView
+        }
+
         override fun newView(context: Context, cursor: Cursor, parent: ViewGroup): View = FilmRow()
         override fun bindView(view: View, context: Context, c: Cursor) = with(view as FilmRow) {
             val item = Title.read(c)
+            boundItem = item
             title.text = item.name
             subtitle.text = item.subtitle
             val showBadge = page != Page.LIBRARY || category == Category.ALL
@@ -1380,6 +1772,90 @@ class MainActivity : Activity() {
         }
     }
 
+    private inner class FilmGridCell : LinearLayout(this@MainActivity) {
+        val posterBox = FrameLayout(context)
+        val poster = ImageView(context)
+        val progressTrack = FrameLayout(context)
+        val progressFill = View(context)
+        val title = context.label("", 13f, paper, bold = true)
+        val meta = context.label("", 11f, muted)
+        var boundItem: Title? = null
+
+        init {
+            orientation = VERTICAL
+            isFocusable = true
+            isClickable = true
+            pillSurface(0xFF15161B.toInt(), 0x16FFFFFF, 10)
+            tvFocusRing(10, 1.03f)
+            pad(6, 6)
+            val prevFocus = onFocusChangeListener
+            onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+                prevFocus?.onFocusChange(v, hasFocus)
+                if (hasFocus) boundItem?.let { updateTvPreview(it) }
+            }
+            posterBox.background = shape(panel, 6)
+            posterBox.clipToOutline = true
+            posterBox.addView(poster, FrameLayout.LayoutParams(-1, -1))
+            progressTrack.setBackgroundColor(0x73000000)
+            progressFill.setBackgroundColor(coral)
+            progressTrack.addView(progressFill, FrameLayout.LayoutParams(0, -1))
+            progressTrack.visibility = View.GONE
+            posterBox.addView(progressTrack, FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM))
+            addView(posterBox, LayoutParams(-1, dp(164)))
+            title.isSingleLine = true
+            title.ellipsize = TextUtils.TruncateAt.END
+            title.setPadding(dp(2), dp(6), dp(2), 0)
+            addView(title, LayoutParams(-1, -2))
+            meta.isSingleLine = true
+            meta.ellipsize = TextUtils.TruncateAt.END
+            meta.setPadding(dp(2), dp(1), dp(2), dp(2))
+            addView(meta, LayoutParams(-1, -2))
+        }
+    }
+
+    private fun bindGridCell(cell: FilmGridCell, item: Title) = with(cell) {
+        boundItem = item
+        val isLive = item.category == Category.LIVE
+        val targetH = dp(if (isLive) (if (tvMode) 92 else 68) else (if (tvMode) 164 else 146))
+        val lp = posterBox.layoutParams as LinearLayout.LayoutParams
+        if (lp.height != targetH) {
+            lp.height = targetH
+            posterBox.layoutParams = lp
+        }
+        title.text = item.name
+        meta.text = buildList {
+            if (item.year > 0) add(item.year.toString())
+            if (item.rating > 0f) add("★ ${String.format(java.util.Locale.US, "%.1f", item.rating)}")
+        }.joinToString(" · ").ifEmpty { item.subtitle }
+        bindPoster(poster, item, 384)
+        if (item.progress > 0f) {
+            progressTrack.visibility = View.VISIBLE
+            progressFill.layoutParams = (progressFill.layoutParams as FrameLayout.LayoutParams).apply {
+                val widthBasis = if (tvMode) dp(120) else dp(96)
+                width = (widthBasis * item.progress.coerceIn(0f, 1f)).toInt().coerceAtLeast(dp(4))
+            }
+        } else {
+            progressTrack.visibility = View.GONE
+        }
+        setOnClickListener { open(item) }
+        setOnLongClickListener { exploreTitle(item); true }
+        setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+                (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_INFO)
+            ) {
+                exploreTitle(item)
+                true
+            } else false
+        }
+    }
+
+    private inner class FilmGridAdapter : CursorAdapter(this@MainActivity, null, 0) {
+        override fun newView(context: Context, cursor: Cursor, parent: ViewGroup): View = FilmGridCell()
+        override fun bindView(view: View, context: Context, c: Cursor) {
+            bindGridCell(view as FilmGridCell, Title.read(c))
+        }
+    }
+
     private fun renderQuickFilters(chips: List<QuickFilter>) {
         quickFilterRow.removeAllViews()
         if (chips.isEmpty()) {
@@ -1424,8 +1900,416 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun loadTitleDetails(
+        item: Title,
+        allowNetwork: Boolean,
+        onResult: (TitleDetails, Boolean) -> Unit
+    ) {
+        val mem = infoCache[item.url]
+        val canFetchRemote = allowNetwork && item.xtream &&
+            (item.category == Category.MOVIES || item.category == Category.SERIES || item.episodes)
+        if (mem != null && (mem.remoteLoaded || !canFetchRemote)) {
+            onResult(mem, false)
+            return
+        }
+        infoLoader.execute {
+            val facets = runCatching { db.facetsForTitle(item.url, null) }.getOrDefault(emptyList())
+            val local = TitleInfo.fromLocal(item, facets)
+            val cached = runCatching { db.cachedInfo(item.url) }.getOrNull()
+            val initial = TitleInfo.merge(cached ?: mem, local)
+            infoCache[item.url] = initial
+            val shouldFetch = canFetchRemote && !initial.remoteLoaded
+            runOnUiThread {
+                if (available) onResult(initial, shouldFetch)
+            }
+            if (!shouldFetch) return@execute
+
+            val remote = runCatching {
+                if (item.episodes) {
+                    val resolved = db.resolveUrl(item.url)
+                    Catalog.fetchSeriesInfoOnly(applicationContext, Uri.parse(resolved))
+                } else {
+                    val login = db.sourceLoginForUrl(item.url)
+                    val vodUrl = login?.let { TitleInfo.vodInfoUrl(it, item.url) }
+                    vodUrl?.let { Catalog.fetchVodInfo(applicationContext, Uri.parse(it)) }
+                }
+            }.getOrNull()
+
+            val merged = TitleInfo.merge(remote ?: TitleDetails(remoteLoaded = true), initial)
+            infoCache[item.url] = merged
+            runCatching { db.saveInfo(item.url, merged) }
+            runOnUiThread {
+                if (available) onResult(merged, false)
+            }
+        }
+    }
+
+    private fun updateTvPreview(item: Title) {
+        val panel = tvPreview ?: return
+        val token = ++previewGeneration
+        pendingPreview?.let(handler::removeCallbacks)
+        pendingPreview = null
+
+        val cached = infoCache[item.url]
+        val nowMs = System.currentTimeMillis()
+        val cachedEpg = epgCache[item.url]?.takeIf { nowMs - it.first < 120_000L }?.second
+        val canFetchRemote = item.xtream &&
+            (item.category == Category.MOVIES || item.category == Category.SERIES || item.episodes)
+        val canFetchEpg = item.xtream && item.category == Category.LIVE && cachedEpg == null
+
+        if (cached != null) {
+            panel.show(item, cached, loading = !cached.remoteLoaded && canFetchRemote, epg = cachedEpg)
+            if ((cached.remoteLoaded || !canFetchRemote) && !canFetchEpg && !item.episodes) return
+        } else {
+            panel.show(item, TitleInfo.fromLocal(item, emptyList()), loading = canFetchRemote, epg = cachedEpg)
+        }
+
+        val task = Runnable {
+            if (!available || token != previewGeneration) return@Runnable
+            if (item.category == Category.LIVE && canFetchEpg) {
+                infoLoader.execute {
+                    val epg = runCatching {
+                        val login = db.sourceLoginForUrl(item.url)
+                        val epgUrl = login?.let { TitleInfo.shortEpgUrl(it, item.url) }
+                        epgUrl?.let { Catalog.fetchShortEpg(applicationContext, Uri.parse(it)) }
+                    }.getOrNull()
+                    if (epg != null) epgCache[item.url] = System.currentTimeMillis() to epg
+                    runOnUiThread {
+                        if (available && token == previewGeneration) {
+                            panel.show(item, infoCache[item.url] ?: TitleInfo.fromLocal(item, emptyList()), loading = false, epg = epg)
+                        }
+                    }
+                }
+                return@Runnable
+            }
+            var lastEp: EpisodeProgress? = null
+            if (item.episodes) {
+                infoLoader.execute {
+                    lastEp = runCatching { db.lastEpisodeForSeries(item.url) }.getOrNull()
+                    runOnUiThread {
+                        if (available && token == previewGeneration && lastEp != null) {
+                            panel.show(item, infoCache[item.url] ?: TitleInfo.fromLocal(item, emptyList()), loading = !((infoCache[item.url]?.remoteLoaded) == true) && canFetchRemote, lastEpisode = lastEp)
+                        }
+                    }
+                }
+            }
+            loadTitleDetails(item, allowNetwork = true) { details, stillLoading ->
+                if (available && token == previewGeneration) {
+                    panel.show(item, details, loading = stillLoading, epg = cachedEpg, lastEpisode = lastEp)
+                }
+            }
+        }
+        pendingPreview = task
+        handler.postDelayed(task, 220)
+    }
+
+    private fun openTrailer(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            Toast.makeText(this, tr("Impossible d’ouvrir la bande-annonce."), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun addSimilarRail(container: LinearLayout, dialog: Dialog, sourceItem: Title, similar: List<Title>) {
+        if (similar.isEmpty()) return
+        container.addView(label(tr("Titres similaires").uppercase(InterfaceLanguage.locale), 10.5f, coral, bold = true).apply {
+            letterSpacing = 0.12f
+            setPadding(dp(20), dp(14), dp(20), dp(8))
+        })
+        val scroller = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+        }
+        val strip = row().apply {
+            setPadding(dp(20), dp(2), dp(20), dp(14))
+            clipChildren = false
+        }
+        for ((idx, sim) in similar.withIndex()) {
+            val card = column().apply {
+                pillSurface(0xFF111217.toInt(), 0x1AFFFFFF, 10)
+                tvFocusRing(10, 1.04f)
+                pad(6, 6)
+                isClickable = true
+                setOnClickListener {
+                    dialog.dismiss()
+                    open(sim)
+                }
+            }
+            val img = ImageView(this)
+            bindPoster(img, sim, 256)
+            val frame = FrameLayout(this).apply {
+                background = shape(panel, 6)
+                clipToOutline = true
+                addView(img, FrameLayout.LayoutParams(-1, -1))
+            }
+            card.addView(frame, LinearLayout.LayoutParams(dp(84), dp(120)))
+            card.addView(label(sim.name, 11.5f, paper, bold = true).apply {
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(5), dp(2), 0)
+            }, LinearLayout.LayoutParams(dp(84), -2))
+            strip.addView(card, LinearLayout.LayoutParams(-2, -2).apply {
+                if (idx < similar.lastIndex) marginEnd = dp(10)
+            })
+        }
+        scroller.addView(strip)
+        container.addView(scroller, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun showMovieDetail(item: Title) {
+        var favoriteState = item.favorite
+        trameDialog(
+            title = item.name,
+            subtitle = item.subtitle,
+            maxWidthDp = if (tvMode) 700 else 420,
+            fixedHeightRatio = 0f
+        ) { dialog ->
+            val outer = if (tvMode) {
+                row().apply {
+                    gravity = Gravity.TOP
+                    setPadding(dp(22), dp(18), dp(22), dp(22))
+                    clipChildren = false
+                    clipToPadding = false
+                }
+            } else {
+                column().apply {
+                    setPadding(dp(20), dp(16), dp(20), dp(20))
+                    clipChildren = false
+                    clipToPadding = false
+                }
+            }
+
+            val isEdition = editions.any { it.url == item.url }
+            val posterW = if (tvMode) (if (isEdition) 204 else 148) else (if (isEdition) 220 else 120)
+            val posterH = if (tvMode) (if (isEdition) 118 else 222) else (if (isEdition) 124 else 180)
+            val posterImg = ImageView(this@MainActivity).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            bindPoster(posterImg, item, 640)
+            val posterFrame = FrameLayout(this@MainActivity).apply {
+                background = shape(ink, 12).apply {
+                    setStroke(dp(1).coerceAtLeast(1), 0x22FFFFFF)
+                }
+                clipToOutline = true
+                addView(posterImg, FrameLayout.LayoutParams(-1, -1))
+                if (item.progress > 0f) {
+                    val track = row().apply {
+                        weightSum = 1000f
+                        setBackgroundColor(0x73000000)
+                        val permille = (item.progress.coerceIn(0.03f, 1f) * 1000f)
+                        addView(View(this@MainActivity).apply { setBackgroundColor(coral) }, LinearLayout.LayoutParams(0, -1, permille))
+                        addView(View(this@MainActivity), LinearLayout.LayoutParams(0, -1, 1000f - permille))
+                    }
+                    addView(track, FrameLayout.LayoutParams(-1, dp(4), Gravity.BOTTOM))
+                }
+            }
+            if (tvMode) {
+                outer.addView(posterFrame, LinearLayout.LayoutParams(dp(posterW), dp(posterH)).apply {
+                    marginEnd = dp(22)
+                })
+            } else {
+                outer.addView(posterFrame, LinearLayout.LayoutParams(dp(posterW), dp(posterH)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = dp(14)
+                })
+            }
+
+            val infoCol = column().apply {
+                clipChildren = false
+                clipToPadding = false
+            }
+
+            val metaLine = label("", 12.5f, 0xE0FFB199.toInt(), bold = true).apply {
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, 0, 0, dp(6))
+                visibility = View.GONE
+            }
+            infoCol.addView(metaLine, LinearLayout.LayoutParams(-1, -2))
+
+            val genresLine = label("", 12.5f, muted).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, 0, 0, dp(10))
+                visibility = View.GONE
+            }
+            infoCol.addView(genresLine, LinearLayout.LayoutParams(-1, -2))
+
+            if (item.progress > 0f && item.remainingLabel.isNotEmpty()) {
+                infoCol.addView(label(item.remainingLabel, 12.5f, coral, bold = true).apply {
+                    setPadding(0, 0, 0, dp(10))
+                })
+            }
+
+            infoCol.addView(label(tr("Résumé").uppercase(InterfaceLanguage.locale), 10.5f, coral, bold = true).apply {
+                letterSpacing = 0.12f
+                setPadding(0, 0, 0, dp(4))
+            })
+
+            val plotText = label(item.plot ?: tr("Chargement du résumé…"), 14f, if (item.plot != null) 0xECF6F3F0.toInt() else muted).apply {
+                setLineSpacing(dp(3).toFloat(), 1f)
+                maxLines = if (tvMode) 6 else 8
+                ellipsize = TextUtils.TruncateAt.END
+                if (item.plot == null) setTypeface(null, Typeface.ITALIC)
+            }
+            infoCol.addView(plotText, LinearLayout.LayoutParams(-1, -2))
+
+            val directorLine = label("", 12.5f, muted).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(10), 0, 0)
+                visibility = View.GONE
+            }
+            infoCol.addView(directorLine, LinearLayout.LayoutParams(-1, -2))
+
+            val castLine = label("", 12.5f, muted).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(4), 0, 0)
+                visibility = View.GONE
+            }
+            infoCol.addView(castLine, LinearLayout.LayoutParams(-1, -2))
+
+            val actionsRow = row().apply {
+                clipChildren = false
+                clipToPadding = false
+                setPadding(0, dp(18), 0, 0)
+            }
+            val playLabel = if (item.progress > 0f) tr("Reprendre") else tr("Regarder")
+            val playBtn = primaryCta(playLabel) {
+                dialog.dismiss()
+                play(item.url, item.name, item.url, item.xtream, item.source)
+            }.apply {
+                val icon = context.getDrawable(R.drawable.ic_play)!!.mutate().apply {
+                    setTint(ink)
+                    setBounds(0, 0, dp(15), dp(15))
+                }
+                setCompoundDrawables(icon, null, null, null)
+                compoundDrawablePadding = dp(Spacing.SM)
+            }
+            actionsRow.addView(playBtn, LinearLayout.LayoutParams(-2, dp(48)))
+
+            val favBtn = iconButton(
+                if (favoriteState) R.drawable.ic_heart_on else R.drawable.ic_heart,
+                item.favoriteAction
+            ) {}
+            favBtn.setOnClickListener {
+                favoriteState = !favoriteState
+                favBtn.setImageResource(if (favoriteState) R.drawable.ic_heart_on else R.drawable.ic_heart)
+                favBtn.imageTintList = ColorStateList.valueOf(if (favoriteState) coral else muted)
+                mutate { db.toggle(item.url) }
+            }
+            actionsRow.addView(favBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                marginStart = dp(10)
+            })
+
+            val moreBtn = secondaryCta(tr("Plus d’options")) {
+                dialog.dismiss()
+                exploreTitle(item)
+            }
+            actionsRow.addView(moreBtn, LinearLayout.LayoutParams(-2, dp(48)).apply {
+                marginStart = dp(10)
+            })
+
+            var trailerUrl: String? = null
+            val trailerBtn = secondaryCta(tr("Bande-annonce")) {
+                trailerUrl?.let { openTrailer(it) }
+            }.apply {
+                setTextColor(coral)
+                visibility = View.GONE
+            }
+            actionsRow.addView(trailerBtn, LinearLayout.LayoutParams(-2, dp(48)).apply {
+                marginStart = dp(10)
+            })
+
+            infoCol.addView(actionsRow, LinearLayout.LayoutParams(-1, -2))
+            val detailScrollContent = column().apply {
+                clipChildren = false
+                clipToPadding = false
+            }
+            if (tvMode) {
+                outer.addView(infoCol, weight())
+                detailScrollContent.addView(outer, LinearLayout.LayoutParams(-1, -2))
+            } else {
+                outer.addView(infoCol, LinearLayout.LayoutParams(-1, -2))
+                detailScrollContent.addView(outer, LinearLayout.LayoutParams(-1, -2))
+            }
+            val similarContainer = column().apply {
+                clipChildren = false
+                clipToPadding = false
+            }
+            detailScrollContent.addView(similarContainer, LinearLayout.LayoutParams(-1, -2))
+            addView(ScrollView(this@MainActivity).apply {
+                isVerticalScrollBarEnabled = false
+                clipChildren = false
+                clipToPadding = false
+                addView(detailScrollContent)
+            }, LinearLayout.LayoutParams(-1, -2))
+
+            dialog.setOnDismissListener { posters.cancel(posterImg) }
+
+            dbReads.execute {
+                val similar = runCatching { db.similarTitles(item, limit = 6) }.getOrDefault(emptyList())
+                runOnUiThread {
+                    if (available && dialog.isShowing && similar.isNotEmpty()) {
+                        addSimilarRail(similarContainer, dialog, item, similar)
+                    }
+                }
+            }
+
+            loadTitleDetails(item, allowNetwork = true) { details, stillLoading ->
+                if (!dialog.isShowing) return@loadTitleDetails
+                if (!details.trailer.isNullOrBlank()) {
+                    trailerUrl = details.trailer
+                    trailerBtn.visibility = View.VISIBLE
+                }
+                val parts = buildList {
+                    details.year?.let { add(it) }
+                    details.rating?.let { add("★ $it") }
+                    details.duration?.let { add(it) }
+                }
+                if (parts.isNotEmpty()) {
+                    metaLine.text = parts.joinToString(" · ")
+                    metaLine.visibility = View.VISIBLE
+                }
+                if (!details.genres.isNullOrBlank()) {
+                    genresLine.text = details.genres
+                    genresLine.visibility = View.VISIBLE
+                }
+                val plot = details.plot ?: item.plot
+                when {
+                    !plot.isNullOrBlank() -> {
+                        plotText.text = plot
+                        plotText.setTextColor(0xECF6F3F0.toInt())
+                        plotText.typeface = Typeface.DEFAULT
+                    }
+                    stillLoading -> {
+                        plotText.text = tr("Chargement du résumé…")
+                        plotText.setTextColor(muted)
+                        plotText.setTypeface(null, Typeface.ITALIC)
+                    }
+                    else -> {
+                        plotText.text = tr("Aucun résumé disponible.")
+                        plotText.setTextColor(muted)
+                        plotText.setTypeface(null, Typeface.ITALIC)
+                    }
+                }
+                if (!details.director.isNullOrBlank()) {
+                    directorLine.text = "${tr("Réalisation")} : ${details.director}"
+                    directorLine.visibility = View.VISIBLE
+                }
+                if (!details.cast.isNullOrBlank()) {
+                    castLine.text = "${tr("Avec")} : ${details.cast}"
+                    castLine.visibility = View.VISIBLE
+                }
+            }
+        }.show()
+    }
+
     private fun exploreTitle(item: Title) {
-        reads.execute {
+        dbReads.execute {
             val facets = runCatching { db.facetsForTitle(item.url, if (page == Page.LIBRARY) sourceId else null) }
                 .getOrDefault(emptyList())
             runOnUiThread {
@@ -1433,7 +2317,14 @@ class MainActivity : Activity() {
                 val labels = mutableListOf<String>()
                 val handlers = mutableListOf<() -> Unit>()
                 labels.add(if (item.episodes) tr("Voir les épisodes") else tr("Regarder"))
-                handlers.add { open(item) }
+                handlers.add {
+                    if (item.episodes) chooseEpisode(item)
+                    else play(item.url, item.name, item.url, item.xtream, item.source)
+                }
+                if (!item.episodes && item.category == Category.MOVIES) {
+                    labels.add(tr("Voir la fiche"))
+                    handlers.add { showMovieDetail(item) }
+                }
                 labels.add(if (item.favorite) tr("Retirer des favoris") else tr("Ajouter aux favoris"))
                 handlers.add { mutate { db.toggle(item.url) } }
                 if (item.progress > 0f) {
@@ -1480,27 +2371,62 @@ class MainActivity : Activity() {
         source: String,
         episodeUrls: ArrayList<String>? = null,
         episodeTitles: ArrayList<String>? = null,
-        episodeIndex: Int = -1
+        episodeSeasons: LongArray? = null,
+        episodeNumbers: IntArray? = null,
+        episodeIndex: Int = -1,
+        channelUrls: ArrayList<String>? = null,
+        channelTitles: ArrayList<String>? = null,
+        channelIndex: Int = -1,
+        isLive: Boolean = false
     ) {
         val intent = Intent(this, PlayerActivity::class.java)
             .putExtra("uri", url).putExtra("title", title).putExtra("source", source)
             .putExtra("history", history).putExtra("xtream", xtream)
+            .putExtra("isLive", isLive)
         if (episodeUrls != null && episodeTitles != null && episodeIndex >= 0) {
             intent.putStringArrayListExtra("episodeUrls", episodeUrls)
             intent.putStringArrayListExtra("episodeTitles", episodeTitles)
+            if (episodeSeasons != null) intent.putExtra("episodeSeasons", episodeSeasons)
+            if (episodeNumbers != null) intent.putExtra("episodeNumbers", episodeNumbers)
             intent.putExtra("episodeIndex", episodeIndex)
+        }
+        if (channelUrls != null && channelTitles != null && channelIndex >= 0) {
+            intent.putStringArrayListExtra("channelUrls", channelUrls)
+            intent.putStringArrayListExtra("channelTitles", channelTitles)
+            intent.putExtra("channelIndex", channelIndex)
         }
         startActivity(intent)
     }
 
-    private fun chooseEpisode(uri: Uri, title: String) {
-        val loading = loadingSheet(title, tr("Chargement des épisodes…"))
-        reads.execute {
-            val result = runCatching { Catalog.episodes(applicationContext, uri) }
+    private fun chooseEpisode(item: Title) {
+        val logicalSeriesUrl = XtreamUrl.redact(item.url)
+        val title = item.name
+        val cancelToken = CancelToken()
+        var fetchFuture: java.util.concurrent.Future<*>? = null
+        val loading = loadingSheet(title, tr("Chargement des épisodes…")) {
+            cancelToken.cancel()
+            fetchFuture?.cancel(true)
+        }
+        fetchFuture = netReads.submit {
+            val resolvedUri = Uri.parse(db.resolveUrl(item.url))
+            val result = runCatching { Catalog.seriesBundle(applicationContext, resolvedUri, cancelToken) }
+            if (cancelToken.cancelled || Thread.currentThread().isInterrupted) return@submit
+            val facets = runCatching { db.facetsForTitle(logicalSeriesUrl, null) }.getOrDefault(emptyList())
+            val local = TitleInfo.fromLocal(item, facets)
+            val bundle = result.getOrNull()
+            val mergedDetails = if (bundle != null) {
+                TitleInfo.merge(bundle.details, local).also { merged ->
+                    infoCache[item.url] = merged
+                    runCatching { db.saveInfo(logicalSeriesUrl, merged) }
+                }
+            } else local
+            val epProgress = runCatching { db.episodeProgressForSeries(logicalSeriesUrl) }.getOrDefault(emptyMap())
+            val lastEp = runCatching { db.lastEpisodeForSeries(logicalSeriesUrl) }.getOrNull()
+            val similar = runCatching { db.similarTitles(item, limit = 6) }.getOrDefault(emptyList())
             runOnUiThread {
-                if (!available || !loading.isShowing) return@runOnUiThread
+                if (cancelToken.cancelled || !available || !loading.isShowing) return@runOnUiThread
                 loading.dismiss()
-                val episodes = result.getOrNull()
+                val episodes = bundle?.episodes
                 if (episodes == null) {
                     messageSheet(title, (result.exceptionOrNull() as? SourceError)?.message
                         ?: tr("Impossible de charger les épisodes."))
@@ -1513,21 +2439,251 @@ class MainActivity : Activity() {
                 val indexed = episodes.mapIndexed { idx, ep -> idx to ep }
                 val seasons = indexed.groupBy { it.second.season }
                 val seasonKeys = seasons.keys.sorted()
-                var activeSeason = seasonKeys.first()
+                val epSeasonsArr = episodes.map { it.season }.toLongArray()
+                val epNumbersArr = IntArray(episodes.size) { idx ->
+                    val s = episodes[idx].season
+                    seasons[s].orEmpty().indexOfFirst { it.first == idx } + 1
+                }
+                val resumeIdx = lastEp?.let { lp ->
+                    val redactedLpUrl = XtreamUrl.redact(lp.episodeUrl)
+                    val found = episodes.indexOfFirst { it.url == redactedLpUrl || it.url == lp.episodeUrl }
+                    if (found >= 0) {
+                        if (lp.watched && found + 1 < episodes.size) found + 1 else found
+                    } else -1
+                } ?: -1
+                var activeSeason = if (resumeIdx >= 0) episodes[resumeIdx].season else seasonKeys.first()
+
+                val subtitleParts = buildList {
+                    add("${episodes.size} " + tr("Épisodes").lowercase(InterfaceLanguage.locale))
+                    mergedDetails.year?.let { add(it) }
+                    mergedDetails.rating?.let { add("★ $it") }
+                    mergedDetails.duration?.let { add(it) }
+                }
 
                 trameDialog(
                     title = title,
-                    subtitle = "${episodes.size} " + tr("Épisodes").lowercase(InterfaceLanguage.locale),
-                    maxWidthDp = if (tvMode) 580 else 420,
-                    fixedHeightRatio = 0.82f
+                    subtitle = subtitleParts.joinToString(" · "),
+                    maxWidthDp = if (tvMode) 680 else 420,
+                    fixedHeightRatio = 0.84f
                 ) { dialog ->
-                    val listContainer = column().apply {
-                        setPadding(dp(18), dp(10), dp(18), dp(20))
+                    fun launchEpisode(globalIndex: Int) {
+                        val ep = episodes[globalIndex]
+                        dialog.dismiss()
+                        play(
+                            url = ep.url,
+                            title = ep.title,
+                            history = logicalSeriesUrl,
+                            xtream = true,
+                            source = title,
+                            episodeUrls = ArrayList(episodes.map { it.url }),
+                            episodeTitles = ArrayList(episodes.map { it.title }),
+                            episodeSeasons = epSeasonsArr,
+                            episodeNumbers = epNumbersArr,
+                            episodeIndex = globalIndex
+                        )
                     }
-                    val scroller = ScrollView(this@MainActivity).apply {
+
+                    val seriesPosterImg = ImageView(this@MainActivity).apply {
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                    if (mergedDetails.hasAnyMetadata || resumeIdx >= 0) {
+                        val recapRow = row().apply {
+                            gravity = Gravity.TOP
+                            setPadding(dp(18), dp(12), dp(18), dp(10))
+                            clipChildren = false
+                            clipToPadding = false
+                        }
+                        if (tvMode) {
+                            bindPoster(seriesPosterImg, item, 384)
+                            val posterFrame = FrameLayout(this@MainActivity).apply {
+                                background = shape(ink, 8).apply {
+                                    setStroke(dp(1).coerceAtLeast(1), 0x22FFFFFF)
+                                }
+                                clipToOutline = true
+                                addView(seriesPosterImg, FrameLayout.LayoutParams(-1, -1))
+                            }
+                            recapRow.addView(posterFrame, LinearLayout.LayoutParams(dp(64), dp(96)).apply {
+                                marginEnd = dp(14)
+                            })
+                        }
+                        val recapCol = column().apply {
+                            clipChildren = false
+                            clipToPadding = false
+                        }
+                        if (!mergedDetails.genres.isNullOrBlank()) {
+                            recapCol.addView(label(mergedDetails.genres, 12f, 0xE0FFB199.toInt(), bold = true).apply {
+                                isSingleLine = true
+                                ellipsize = TextUtils.TruncateAt.END
+                                setPadding(0, 0, 0, dp(4))
+                            })
+                        }
+                        if (!mergedDetails.plot.isNullOrBlank()) {
+                            recapCol.addView(label(mergedDetails.plot, 13f, 0xE6F6F3F0.toInt()).apply {
+                                maxLines = if (tvMode) 3 else 4
+                                ellipsize = TextUtils.TruncateAt.END
+                                setLineSpacing(dp(2).toFloat(), 1f)
+                            })
+                        }
+                        val creditParts = buildList {
+                            mergedDetails.director?.let { add("${tr("Réalisation")} : $it") }
+                            mergedDetails.cast?.let { add("${tr("Avec")} : $it") }
+                        }
+                        if (creditParts.isNotEmpty()) {
+                            recapCol.addView(label(creditParts.joinToString(" · "), 11.5f, muted).apply {
+                                maxLines = 1
+                                ellipsize = TextUtils.TruncateAt.END
+                                setPadding(0, dp(4), 0, 0)
+                            })
+                        }
+                        if (resumeIdx >= 0 || !mergedDetails.trailer.isNullOrBlank()) {
+                            val ctaRow = row().apply {
+                                clipChildren = false
+                                clipToPadding = false
+                                setPadding(0, dp(10), 0, 0)
+                            }
+                            if (resumeIdx >= 0) {
+                                val rSeason = epSeasonsArr[resumeIdx]
+                                val rNum = epNumbersArr[resumeIdx]
+                                val tag = if (rSeason > 0) "S$rSeason · E$rNum" else "E$rNum"
+                                ctaRow.addView(primaryCta("${tr("Reprendre")} $tag") {
+                                    launchEpisode(resumeIdx)
+                                }, LinearLayout.LayoutParams(-2, dp(44)).apply { marginEnd = dp(10) })
+                            }
+                            if (!mergedDetails.trailer.isNullOrBlank()) {
+                                ctaRow.addView(secondaryCta(tr("Bande-annonce")) {
+                                    openTrailer(mergedDetails.trailer)
+                                }.apply { setTextColor(coral) }, LinearLayout.LayoutParams(-2, dp(44)))
+                            }
+                            recapCol.addView(ctaRow, LinearLayout.LayoutParams(-1, -2))
+                        }
+                        recapRow.addView(recapCol, weight())
+                        addView(recapRow, LinearLayout.LayoutParams(-1, -2))
+                        addView(View(this@MainActivity).apply { setBackgroundColor(0x16FFFFFF) },
+                            LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
+                        dialog.setOnDismissListener { posters.cancel(seriesPosterImg) }
+                    }
+
+                    var currentSeasonItems: List<Pair<Int, Episode>> = emptyList()
+                    class EpisodeRowHolder(val root: LinearLayout) {
+                        val numBadge: TextView = label("", 12f, coral, bold = true).apply {
+                            gravity = Gravity.CENTER
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        }
+                        val titleView: TextView = label("", 14.5f, paper, bold = true).apply {
+                            if (tvMode) isSingleLine = true else maxLines = 2
+                            ellipsize = TextUtils.TruncateAt.END
+                        }
+                        val metaView: TextView = label("", 11.5f, muted).apply {
+                            isSingleLine = true
+                            ellipsize = TextUtils.TruncateAt.END
+                            setPadding(0, dp(2), 0, 0)
+                        }
+                        val plotView: TextView = label("", 12f, 0xC8F6F3F0.toInt()).apply {
+                            maxLines = 2
+                            ellipsize = TextUtils.TruncateAt.END
+                            setPadding(0, dp(3), 0, 0)
+                        }
+                        val progressFill: View = View(this@MainActivity).apply { setBackgroundColor(coral) }
+                        val progressRest: View = View(this@MainActivity)
+                        val progressTrack: LinearLayout = row().apply {
+                            weightSum = 1000f
+                            background = shape(0x33FFFFFF, 2)
+                            clipToOutline = true
+                            addView(progressFill, LinearLayout.LayoutParams(0, -1, 0f))
+                            addView(progressRest, LinearLayout.LayoutParams(0, -1, 1000f))
+                        }
+
+                        init {
+                            root.minimumHeight = dp(56)
+                            root.setPadding(dp(14), dp(10), dp(12), dp(10))
+                            root.isClickable = true
+                            root.background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, shape(paper, 0))
+                            root.tvFocusRing(10, 1.01f)
+                            root.addView(numBadge, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(12) })
+                            val textCol = column().apply {
+                                addView(titleView)
+                                addView(metaView)
+                                addView(plotView)
+                                addView(progressTrack, LinearLayout.LayoutParams(dp(120), dp(3)).apply { topMargin = dp(5) })
+                            }
+                            root.addView(textCol, weight())
+                            root.addView(ImageView(this@MainActivity).apply {
+                                setImageResource(R.drawable.ic_play)
+                                imageTintList = ColorStateList.valueOf(0x88F6F3F0.toInt())
+                                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                            }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(8) })
+                        }
+                    }
+
+                    val episodeAdapter = object : BaseAdapter() {
+                        override fun getCount(): Int = currentSeasonItems.size
+                        override fun getItem(position: Int): Pair<Int, Episode> = currentSeasonItems[position]
+                        override fun getItemId(position: Int): Long = currentSeasonItems[position].first.toLong()
+                        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                            val holder = (convertView?.tag as? EpisodeRowHolder) ?: EpisodeRowHolder(row()).also {
+                                it.root.tag = it
+                            }
+                            val (globalIndex, ep) = currentSeasonItems[position]
+                            val prog = epProgress[ep.url]
+                            val watched = prog?.watched == true
+                            holder.numBadge.text = if (watched) "✓" else "${position + 1}"
+                            holder.numBadge.setTextColor(if (watched) 0xFF7BE495.toInt() else coral)
+                            holder.numBadge.background = GradientDrawable().apply {
+                                setColor(if (watched) 0x207BE495 else 0x1EFF967A)
+                                cornerRadius = dp(14).toFloat()
+                                setStroke(dp(1).coerceAtLeast(1), if (watched) 0x487BE495 else 0x38FF967A)
+                            }
+                            holder.titleView.text = ep.title.replace('\n', ' ').replace('\r', ' ').trim()
+                            val epMeta = buildList {
+                                if (ep.season > 0) add("${tr("Saison")} ${ep.season}")
+                                ep.duration?.let { add(it) }
+                                if (watched) add(tr("Vu"))
+                            }.joinToString(" · ")
+                            holder.metaView.text = epMeta
+                            holder.metaView.visibility = if (epMeta.isNotEmpty()) View.VISIBLE else View.GONE
+                            if (!ep.plot.isNullOrBlank()) {
+                                holder.plotView.text = ep.plot
+                                holder.plotView.visibility = View.VISIBLE
+                            } else {
+                                holder.plotView.visibility = View.GONE
+                            }
+                            if (prog != null && !watched && prog.progress > 0f) {
+                                holder.progressTrack.visibility = View.VISIBLE
+                                val permille = (prog.progress.coerceIn(0.03f, 1f) * 1000f)
+                                (holder.progressFill.layoutParams as LinearLayout.LayoutParams).weight = permille
+                                (holder.progressRest.layoutParams as LinearLayout.LayoutParams).weight = 1000f - permille
+                                holder.progressTrack.requestLayout()
+                            } else {
+                                holder.progressTrack.visibility = View.GONE
+                            }
+                            holder.root.setOnClickListener {
+                                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                launchEpisode(globalIndex)
+                            }
+                            return holder.root
+                        }
+                    }
+
+                    val episodeListView = ListView(this@MainActivity).apply {
+                        divider = ColorDrawable(0x14FFFFFF)
+                        dividerHeight = dp(1).coerceAtLeast(1)
+                        selector = ColorDrawable(Color.TRANSPARENT)
+                        itemsCanFocus = true
                         isVerticalScrollBarEnabled = false
-                        addView(listContainer)
+                        setBackgroundColor(0xFF111217.toInt())
                     }
+                    if (similar.isNotEmpty()) {
+                        val similarWrapper = column().apply {
+                            setBackgroundColor(0xFF15161B.toInt())
+                            clipChildren = false
+                            clipToPadding = false
+                        }
+                        addSimilarRail(similarWrapper, dialog, item, similar)
+                        episodeListView.addFooterView(similarWrapper, null, false)
+                    }
+                    episodeListView.adapter = episodeAdapter
+
                     val seasonButtons = mutableListOf<Pair<Long, Button>>()
 
                     fun renderSeason(season: Long) {
@@ -1539,75 +2695,17 @@ class MainActivity : Activity() {
                             btn.typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
                             btn.pillSurface(if (selected) 0x28FF967A else 0x12FFFFFF, if (selected) 0x48FF967A else 0x1EFFFFFF, 24)
                         }
-                        listContainer.removeAllViews()
-                        val groupCard = column().apply {
-                            background = GradientDrawable().apply {
-                                setColor(0xFF111217.toInt())
-                                cornerRadius = dp(16).toFloat()
-                                setStroke(dp(1).coerceAtLeast(1), 0x1AFFFFFF)
-                            }
-                            clipToOutline = true
-                        }
-                        val items = seasons[season].orEmpty()
-                        items.forEachIndexed { rowIdx, (globalIndex, ep) ->
-                            if (rowIdx > 0) {
-                                groupCard.addView(View(this@MainActivity).apply { setBackgroundColor(0x14FFFFFF) },
-                                    LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { marginStart = dp(56) })
-                            }
-                            val rowView = row().apply {
-                                minimumHeight = dp(56)
-                                setPadding(dp(14), dp(10), dp(12), dp(10))
-                                isClickable = true
-                                background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, shape(paper, 0))
-                                tvFocusRing(10, 1.01f)
-                                setOnClickListener {
-                                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    dialog.dismiss()
-                                    play(
-                                        ep.url, ep.title, uri.toString(), xtream = true, source = title,
-                                        episodeUrls = ArrayList(episodes.map { it.url }),
-                                        episodeTitles = ArrayList(episodes.map { it.title }),
-                                        episodeIndex = globalIndex
-                                    )
-                                }
-                                val numBadge = label("${rowIdx + 1}", 12f, coral, bold = true).apply {
-                                    gravity = Gravity.CENTER
-                                    background = GradientDrawable().apply {
-                                        setColor(0x1EFF967A)
-                                        cornerRadius = dp(14).toFloat()
-                                        setStroke(dp(1).coerceAtLeast(1), 0x38FF967A)
-                                    }
-                                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                                }
-                                addView(numBadge, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(12) })
-                                val textCol = column().apply {
-                                    val cleanEpTitle = ep.title.replace('\n', ' ').replace('\r', ' ').trim()
-                                    addView(label(cleanEpTitle, 14.5f, paper, bold = true).apply {
-                                        if (tvMode) isSingleLine = true else maxLines = 2
-                                        ellipsize = TextUtils.TruncateAt.END
-                                    })
-                                    if (ep.season > 0) {
-                                        addView(label("${tr("Saison")} ${ep.season}", 11.5f, muted).apply {
-                                            isSingleLine = true
-                                            ellipsize = TextUtils.TruncateAt.END
-                                            setPadding(0, dp(2), 0, 0)
-                                        })
-                                    }
-                                }
-                                addView(textCol, weight())
-                                addView(ImageView(this@MainActivity).apply {
-                                    setImageResource(R.drawable.ic_play)
-                                    imageTintList = ColorStateList.valueOf(0x88F6F3F0.toInt())
-                                    scaleType = ImageView.ScaleType.CENTER_INSIDE
-                                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                                }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(8) })
-                            }
-                            groupCard.addView(rowView, LinearLayout.LayoutParams(-1, -2))
-                        }
-                        listContainer.addView(groupCard, LinearLayout.LayoutParams(-1, -2))
-                        scroller.scrollTo(0, 0)
+                        currentSeasonItems = seasons[season].orEmpty()
+                        episodeAdapter.notifyDataSetChanged()
+                        val localResumeIdx = if (resumeIdx >= 0 && episodes[resumeIdx].season == season) {
+                            currentSeasonItems.indexOfFirst { it.first == resumeIdx }.coerceAtLeast(0)
+                        } else 0
+                        episodeListView.setSelection(localResumeIdx)
                         if (tvMode) {
-                            groupCard.post { groupCard.findFirstFocusable()?.requestFocus() }
+                            episodeListView.post {
+                                val first = episodeListView.getChildAt((localResumeIdx - episodeListView.firstVisiblePosition).coerceIn(0, (episodeListView.childCount - 1).coerceAtLeast(0)))
+                                (first ?: episodeListView).requestFocus()
+                            }
                         }
                     }
 
@@ -1662,7 +2760,7 @@ class MainActivity : Activity() {
                         seasonScroller.addView(tabRow)
                         addView(seasonScroller, LinearLayout.LayoutParams(-1, -2))
                     }
-                    addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+                    addView(episodeListView, LinearLayout.LayoutParams(-1, 0, 1f))
                     renderSeason(activeSeason)
                 }.show()
             }
@@ -1785,6 +2883,7 @@ class MainActivity : Activity() {
     ) {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.enableTvBackDismiss()
 
         val card = column().apply {
             background = GradientDrawable(
@@ -1899,6 +2998,7 @@ class MainActivity : Activity() {
     private fun settingsMenu() {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.enableTvBackDismiss()
 
         val card = column().apply {
             background = GradientDrawable(
@@ -2110,6 +3210,30 @@ class MainActivity : Activity() {
                 val selected = sizeOpts.indexOfFirst { it.first == currentSize }.coerceAtLeast(1)
                 showOptionSheet(tr("Taille des sous-titres"), sizeOpts.map { it.second }, selected) { idx ->
                     playerPrefs.edit().putString("subtitleSize", sizeOpts[idx].first).apply()
+                }
+            }
+            val bufferOpts = listOf(
+                "fast" to tr("Faible latence (Direct)"),
+                "balanced" to tr("Équilibrée"),
+                "stable" to tr("Stable (Wi-Fi / 4K)")
+            )
+            val currentBuffer = playerPrefs.getString("networkBuffer", "balanced")
+            rowItem(tr("Mémoire tampon réseau"), value = bufferOpts.find { it.first == currentBuffer }?.second ?: tr("Équilibrée")) {
+                val selected = bufferOpts.indexOfFirst { it.first == currentBuffer }.coerceAtLeast(1)
+                showOptionSheet(tr("Mémoire tampon réseau"), bufferOpts.map { it.second }, selected) { idx ->
+                    playerPrefs.edit().putString("networkBuffer", bufferOpts[idx].first).apply()
+                }
+            }
+            val hwOpts = listOf(
+                "auto" to tr("Automatique"),
+                "hw" to tr("Matériel"),
+                "sw" to tr("Logiciel")
+            )
+            val currentHw = playerPrefs.getString("hwDecoder", "auto")
+            rowItem(tr("Décodage vidéo"), value = hwOpts.find { it.first == currentHw }?.second ?: tr("Automatique")) {
+                val selected = hwOpts.indexOfFirst { it.first == currentHw }.coerceAtLeast(0)
+                showOptionSheet(tr("Décodage vidéo"), hwOpts.map { it.second }, selected) { idx ->
+                    playerPrefs.edit().putString("hwDecoder", hwOpts[idx].first).apply()
                 }
             }
         }
@@ -2416,8 +3540,18 @@ class MainActivity : Activity() {
     @Deprecated("Document picker callback")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
-        val uri = data?.data ?: return
         if (result != RESULT_OK) return
+        if (request == 14) {
+            val spoken = data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                if (page == Page.HOME) navigate(Page.LIBRARY)
+                search.setText(spoken)
+                search.setSelection(spoken.length)
+                focusFirstListItem()
+            }
+            return
+        }
+        val uri = data?.data ?: return
         when (request) {
             10, 11 -> importSources {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -2465,7 +3599,11 @@ class MainActivity : Activity() {
             language = InterfaceLanguage.tag,
             preferredAudio = playerPrefs.getString("preferredAudioLanguage", ""),
             preferredSubtitle = playerPrefs.getString("preferredSubtitleLanguage", ""),
-            subtitleSize = playerPrefs.getString("subtitleSize", "normal")
+            subtitleSize = playerPrefs.getString("subtitleSize", "normal"),
+            networkBuffer = playerPrefs.getString("networkBuffer", "balanced"),
+            hwDecoder = playerPrefs.getString("hwDecoder", "auto"),
+            sortOrder = sortOrder.name,
+            tvGridMode = tvGridMode
         )
         mutate(true, done = {
             Toast.makeText(this, tr("Sauvegarde exportée."), Toast.LENGTH_SHORT).show()
@@ -2491,7 +3629,19 @@ class MainActivity : Activity() {
             payload.preferences.preferredAudio?.let { playerPrefs.putString("preferredAudioLanguage", it) }
             payload.preferences.preferredSubtitle?.let { playerPrefs.putString("preferredSubtitleLanguage", it) }
             payload.preferences.subtitleSize?.let { playerPrefs.putString("subtitleSize", it) }
+            payload.preferences.networkBuffer?.let { playerPrefs.putString("networkBuffer", it) }
+            payload.preferences.hwDecoder?.let { playerPrefs.putString("hwDecoder", it) }
             playerPrefs.apply()
+            payload.preferences.sortOrder?.let { raw ->
+                SortOrder.entries.find { it.name == raw }?.let { restored ->
+                    sortOrder = restored
+                    preferences.edit().putString("sortOrder", restored.name).apply()
+                }
+            }
+            payload.preferences.tvGridMode?.let { restored ->
+                tvGridMode = restored
+                preferences.edit().putBoolean("tvGridMode", restored).apply()
+            }
             payload.preferences.language?.takeIf { it in InterfaceLanguage.options }?.let { lang ->
                 runOnUiThread { InterfaceLanguage.choose(this, lang) }
             }
@@ -2507,7 +3657,7 @@ class MainActivity : Activity() {
     }
 
     private fun manage() {
-        reads.execute {
+        dbReads.execute {
             val loaded = db.sources()
             runOnUiThread {
                 if (!available) return@runOnUiThread

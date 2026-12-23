@@ -141,37 +141,124 @@ extern "system" fn Java_app_trame_player_NativeCore_legacyCategory(
     })
 }
 
-fn deliver(
-    env: &mut JNIEnv,
-    sink: &JObject,
-    item: crate::MediaItem,
-) -> std::result::Result<(), Error> {
-    env.with_local_frame(8, |env| -> jni::errors::Result<()> {
-        let url = env.new_string(item.url.as_str())?;
-        let name = env.new_string(item.name)?;
-        let group = env.new_string(item.group)?;
-        let facets = env.new_string(item.facets.join("\n"))?;
-        let poster = match item.poster_url {
-            Some(url) => JObject::from(env.new_string(url.as_str())?),
-            None => JObject::null(),
-        };
-        env.call_method(
-            sink,
-            "item",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZLjava/lang/String;Ljava/lang/String;)V",
-            &[
-                (&url).into(),
-                (&name).into(),
-                (&group).into(),
-                JValue::Int(category(item.kind)),
-                JValue::Bool(item.opens_episodes.into()),
-                (&poster).into(),
-                (&facets).into(),
-            ],
-        )?;
+const BATCH_CAPACITY: usize = 256;
+
+struct Batcher {
+    items: Vec<crate::MediaItem>,
+}
+
+impl Batcher {
+    fn new() -> Self {
+        Self {
+            items: Vec::with_capacity(BATCH_CAPACITY),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    fn push(
+        &mut self,
+        env: &mut JNIEnv,
+        sink: &JObject,
+        item: crate::MediaItem,
+    ) -> std::result::Result<(), Error> {
+        self.items.push(item);
+        if self.items.len() >= BATCH_CAPACITY {
+            self.flush(env, sink)?;
+        }
         Ok(())
-    })
-    .map_err(|_| Error::InvalidResponse)
+    }
+
+    fn flush(&mut self, env: &mut JNIEnv, sink: &JObject) -> std::result::Result<(), Error> {
+        if self.items.is_empty() {
+            return Ok(());
+        }
+        let n = self.items.len();
+        let n_i32 = n as i32;
+        let drained: Vec<crate::MediaItem> = self.items.drain(..).collect();
+        env.with_local_frame(32, |env| -> jni::errors::Result<()> {
+            let string_cls = env.find_class("java/lang/String")?;
+            let urls = env.new_object_array(n_i32, &string_cls, JObject::null())?;
+            let titles = env.new_object_array(n_i32, &string_cls, JObject::null())?;
+            let groups = env.new_object_array(n_i32, &string_cls, JObject::null())?;
+            let posters = env.new_object_array(n_i32, &string_cls, JObject::null())?;
+            let facets = env.new_object_array(n_i32, &string_cls, JObject::null())?;
+            let plots = env.new_object_array(n_i32, &string_cls, JObject::null())?;
+
+            let mut cat_flags = Vec::with_capacity(n);
+            let mut years = Vec::with_capacity(n);
+            let mut added = Vec::with_capacity(n);
+            let mut ratings = Vec::with_capacity(n);
+
+            for (i, item) in drained.into_iter().enumerate() {
+                let idx = i as i32;
+                let url = env.new_string(item.url.as_str())?;
+                env.set_object_array_element(&urls, idx, &url)?;
+                env.delete_local_ref(url)?;
+
+                let title = env.new_string(item.name)?;
+                env.set_object_array_element(&titles, idx, &title)?;
+                env.delete_local_ref(title)?;
+
+                let group = env.new_string(item.group)?;
+                env.set_object_array_element(&groups, idx, &group)?;
+                env.delete_local_ref(group)?;
+
+                if let Some(p) = item.poster_url {
+                    let poster = env.new_string(p.as_str())?;
+                    env.set_object_array_element(&posters, idx, &poster)?;
+                    env.delete_local_ref(poster)?;
+                }
+
+                let facet_str = env.new_string(item.facets.join("\n"))?;
+                env.set_object_array_element(&facets, idx, &facet_str)?;
+                env.delete_local_ref(facet_str)?;
+
+                if let Some(p) = item.plot {
+                    let plot = env.new_string(p)?;
+                    env.set_object_array_element(&plots, idx, &plot)?;
+                    env.delete_local_ref(plot)?;
+                }
+
+                cat_flags.push(category(item.kind) | if item.opens_episodes { 0x100 } else { 0 });
+                years.push(i32::from(item.year.unwrap_or(0)));
+                added.push(item.added.unwrap_or(0));
+                ratings.push(item.rating.unwrap_or(0.0));
+            }
+
+            let cat_arr = env.new_int_array(n_i32)?;
+            env.set_int_array_region(&cat_arr, 0, &cat_flags)?;
+            let year_arr = env.new_int_array(n_i32)?;
+            env.set_int_array_region(&year_arr, 0, &years)?;
+            let added_arr = env.new_long_array(n_i32)?;
+            env.set_long_array_region(&added_arr, 0, &added)?;
+            let rating_arr = env.new_float_array(n_i32)?;
+            env.set_float_array_region(&rating_arr, 0, &ratings)?;
+
+            env.call_method(
+                sink,
+                "batch",
+                "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[I[I[J[FI)V",
+                &[
+                    (&urls).into(),
+                    (&titles).into(),
+                    (&groups).into(),
+                    (&posters).into(),
+                    (&facets).into(),
+                    (&plots).into(),
+                    (&cat_arr).into(),
+                    (&year_arr).into(),
+                    (&added_arr).into(),
+                    (&rating_arr).into(),
+                    JValue::Int(n_i32),
+                ],
+            )?;
+            Ok(())
+        })
+        .map_err(|_| Error::InvalidResponse)
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -186,13 +273,16 @@ extern "system" fn Java_app_trame_player_NativeCore_playlist(
     call(&mut env, |env| {
         let origin = text(env, &origin)?;
         let name = text(env, &name)?;
+        let mut batcher = Batcher::new();
         crate::playlist::visit(reader(input)?, &origin, &name, |item, manifest| {
             if manifest {
+                batcher.clear();
                 env.call_method(&sink, "reset", "()V", &[])
                     .map_err(|_| Error::InvalidResponse)?;
             }
-            deliver(env, &sink, item)
+            batcher.push(env, &sink, item)
         })?;
+        batcher.flush(env, &sink)?;
         Ok(())
     })
 }
@@ -208,12 +298,14 @@ extern "system" fn Java_app_trame_player_NativeCore_catalog(
 ) {
     call(&mut env, |env| {
         let server = crate::xtream::Server::from_login(&text(env, &login)?)?;
+        let mut batcher = Batcher::new();
         server.visit_catalog(
             server.kind,
             serde_json::Deserializer::from_reader(reader(streams)?),
             serde_json::Deserializer::from_reader(reader(groups)?),
-            |item| deliver(env, &sink, item),
+            |item| batcher.push(env, &sink, item),
         )?;
+        batcher.flush(env, &sink)?;
         Ok(())
     })
 }

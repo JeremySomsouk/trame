@@ -14,6 +14,10 @@ struct Film: Identifiable, Codable, Hashable, Sendable {
   var kind: MediaKind?
   var posterURL: URL?
   var facets: [String]?
+  var plot: String?
+  var added: Int64?
+  var rating: Float?
+  var year: Int?
   var id: URL { url }
 
   var symbol: String {
@@ -29,15 +33,38 @@ struct Film: Identifiable, Codable, Hashable, Sendable {
     }
   }
 
-  static let editions = [
-    ("corail", "Interférences"), ("maree", "Marée bleue"), ("orbite", "Orbite solaire"),
-  ].compactMap { key, title -> Film? in
+  var ratingLabel: String? {
+    rating.flatMap { $0 > 0 ? String(format: "★ %.1f", $0) : nil }
+  }
+
+  var yearLabel: String? {
+    year.flatMap { (1888...2100).contains($0) ? String($0) : nil }
+  }
+
+  var redactedKey: String {
+    artwork.map { "edition/" + $0 } ?? XtreamURL.redact(url.absoluteString)
+  }
+
+  static let editions: [Film] = [
+    (
+      "corail", "Interférences",
+      "Des ondes corail et ambre s’entrelacent dans un mouvement fluide conçu pour calibrer l’image et la fluidité."
+    ),
+    (
+      "maree", "Marée bleue",
+      "Une dérive lumineuse aux teintes marines qui traverse des textures lentes et contrastées en haute définition."
+    ),
+    (
+      "orbite", "Orbite solaire",
+      "Une étude géométrique de lumière dorée et de noir profond, idéale pour tester le contraste et les dégradés."
+    ),
+  ].compactMap { key, title, plot -> Film? in
     guard let url = Bundle.cinemaResources.url(forResource: key, withExtension: "mp4") else {
       return nil
     }
     return Film(
       url: url, title: title, group: "Études de mouvement", source: "Éditions Trame", artwork: key,
-      kind: .movies)
+      kind: .movies, plot: plot, year: 2025)
   }
 
   // A resource name stays stable when the application moves.

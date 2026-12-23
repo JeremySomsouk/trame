@@ -45,7 +45,9 @@ enum Importer {
       try Task.checkCancellation()
       return Film(
         url: $0.url, title: $0.name, group: $0.group, source: name,
-        opensEpisodes: $0.opensEpisodes ? true : nil, kind: $0.kind, posterURL: $0.posterUrl, facets: $0.facets)
+        opensEpisodes: $0.opensEpisodes ? true : nil, kind: $0.kind, posterURL: $0.posterUrl,
+        facets: $0.facets, plot: $0.plot, added: $0.added, rating: $0.rating,
+        year: $0.year.map(Int.init))
     }
     return (films, update.validators)
   }

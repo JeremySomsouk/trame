@@ -303,6 +303,18 @@ impl Server {
             if let Some(y) = year {
                 facets.push(format!("Années › {} › {y}", y / 10 * 10));
             }
+            let added = program
+                .added
+                .as_ref()
+                .and_then(Id::number)
+                .or_else(|| program.last_modified.as_ref().and_then(Id::number))
+                .filter(|v| *v > 0)
+                .and_then(|v| i64::try_from(v).ok());
+            let rating = program
+                .rating
+                .as_ref()
+                .and_then(Rating::score10)
+                .or_else(|| program.rating_5based.as_ref().and_then(Rating::score5_to_10));
             emit(MediaItem {
                 name: if name.is_empty() {
                     format!("Chaîne {id}")
@@ -317,6 +329,12 @@ impl Server {
                 poster_url: crate::poster_url(&self.api, program.cover.as_deref())
                     .or_else(|| crate::poster_url(&self.api, program.cover_big.as_deref()))
                     .or_else(|| crate::poster_url(&self.api, program.stream_icon.as_deref())),
+                plot: crate::clean_summary(program.plot.as_deref())
+                    .or_else(|| crate::clean_summary(program.description.as_deref()))
+                    .or_else(|| crate::clean_summary(program.overview.as_deref())),
+                added,
+                rating,
+                year,
             })
         })?;
         if seen.is_empty() {
@@ -396,11 +414,32 @@ pub(crate) fn episodes_from_reader(
                     |number| format!("Épisode {number}"),
                 )
             });
+        let ep_plot = raw.info.as_ref().and_then(|info| {
+            crate::clean_summary(info.plot.as_deref())
+                .or_else(|| crate::clean_summary(info.description.as_deref()))
+                .or_else(|| crate::clean_summary(info.overview.as_deref()))
+        });
+        let ep_duration = raw.info.as_ref().and_then(|info| {
+            info.duration
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !matches!(*s, "0" | "00:00:00" | "N/A" | "null"))
+                .map(str::to_owned)
+                .or_else(|| {
+                    info.duration_secs
+                        .as_ref()
+                        .and_then(Id::number)
+                        .filter(|s| *s > 0)
+                        .map(|s| format!("{s}s"))
+                })
+        });
         episodes.push(Episode {
             name,
             season,
             number,
             url: server.stream("series", id, extension(raw.container_extension.as_deref())),
+            plot: ep_plot,
+            duration: ep_duration,
         });
     };
     match info.episodes {
@@ -492,6 +531,41 @@ where
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum Rating {
+    Number(f64),
+    Text(String),
+}
+
+impl Rating {
+    fn value(&self) -> Option<f64> {
+        match self {
+            Self::Number(v) if v.is_finite() => Some(*v),
+            Self::Text(s) => s.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()),
+            _ => None,
+        }
+    }
+
+    fn score10(&self) -> Option<f32> {
+        let v = self.value()?;
+        if v > 0.0 && v <= 10.0 {
+            Some(v as f32)
+        } else {
+            None
+        }
+    }
+
+    fn score5_to_10(&self) -> Option<f32> {
+        let v = self.value()?;
+        if v > 0.0 && v <= 5.0 {
+            Some((v * 2.0) as f32)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Deserialize)]
 struct Program {
     #[serde(default, deserialize_with = "optional_field")]
     genre: Option<String>,
@@ -524,6 +598,20 @@ struct Program {
     category_id: Option<Id>,
     #[serde(default, deserialize_with = "optional_field")]
     container_extension: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    plot: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    description: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    overview: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    added: Option<Id>,
+    #[serde(default, deserialize_with = "optional_field")]
+    last_modified: Option<Id>,
+    #[serde(default, deserialize_with = "optional_field")]
+    rating: Option<Rating>,
+    #[serde(default, deserialize_with = "optional_field")]
+    rating_5based: Option<Rating>,
 }
 
 #[derive(Deserialize)]
@@ -578,12 +666,28 @@ impl SeasonEpisodes {
 }
 
 #[derive(Deserialize)]
+struct EpisodeInfo {
+    #[serde(default, deserialize_with = "optional_field")]
+    plot: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    description: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    overview: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    duration: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    duration_secs: Option<Id>,
+}
+
+#[derive(Deserialize)]
 struct EpisodeResponse {
     id: Id,
     season: Option<Id>,
     episode_num: Option<Id>,
     title: Option<String>,
     container_extension: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    info: Option<EpisodeInfo>,
 }
 
 #[derive(Serialize)]
@@ -592,6 +696,10 @@ pub struct Episode {
     pub season: u64,
     pub number: Option<u64>,
     pub url: Url,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<String>,
 }
 
 #[cfg(test)]
@@ -676,12 +784,47 @@ mod tests {
     #[test]
     fn reads_flat_and_indexed_episode_lists() {
         let endpoint = "https://example.test/panel/player_api.php?username=user&password=pass";
-        let response = br#"{"episodes":[[{"id":4}],{"0":{"id":5}},{"id":6,"season":"2"}]}"#;
+        let response = br#"{"episodes":[[{"id":4,"info":{"plot":"  <b>Pilot</b> recap  ","duration":"00:45:00"}}],{"0":{"id":5,"info":{"plot":"N/A"}}},{"id":6,"season":"2"}]}"#;
         let entries = episodes(endpoint, response).unwrap();
         assert_eq!(
             entries.iter().map(|entry| entry.season).collect::<Vec<_>>(),
             [1, 2, 0]
         );
+        assert_eq!(entries[2].plot.as_deref(), Some("Pilot recap"));
+        assert_eq!(entries[2].duration.as_deref(), Some("00:45:00"));
+        assert!(entries[0].plot.is_none());
+    }
+
+    #[test]
+    fn extracts_and_cleans_catalog_plot_summaries() {
+        let server = Server::new("https://example.test", "u", "p").unwrap();
+        let result = server
+            .catalog(
+                MediaKind::Series,
+                r#"[{"series_id":1,"name":"Série A","plot":"  Un <i>thriller</i>\n\tcaptivant. "},{"series_id":2,"name":"Série B","plot":"N/A","description":"Note courte"},{"series_id":3,"name":"Série C","plot":"0"}]"#.as_bytes(),
+                b"[]",
+            )
+            .unwrap();
+        assert_eq!(result.items[0].plot.as_deref(), Some("Un thriller captivant."));
+        assert_eq!(result.items[1].plot.as_deref(), Some("Note courte"));
+        assert!(result.items[2].plot.is_none());
+    }
+
+    #[test]
+    fn extracts_added_timestamp_rating_and_year() {
+        let server = Server::new("https://example.test", "u", "p").unwrap();
+        let result = server
+            .catalog(
+                MediaKind::Movies,
+                br#"[{"stream_id":10,"name":"Film A (2024)","added":"1710000000","rating":"8.2"},{"stream_id":11,"name":"Film B","last_modified":1720000000,"rating_5based":4.1}]"#,
+                b"[]",
+            )
+            .unwrap();
+        assert_eq!(result.items[0].added, Some(1710000000));
+        assert_eq!(result.items[0].year, Some(2024));
+        assert!((result.items[0].rating.unwrap() - 8.2).abs() < 0.01);
+        assert_eq!(result.items[1].added, Some(1720000000));
+        assert!((result.items[1].rating.unwrap() - 8.2).abs() < 0.01);
     }
 }
 

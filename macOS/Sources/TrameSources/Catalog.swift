@@ -24,6 +24,38 @@ public struct Channel: Identifiable, Sendable {
   public let name: String
   public let group: String
   public let url: URL
+  public let plot: String?
+  public let added: Int64?
+  public let rating: Float?
+  public let year: UInt16?
+
+  public init(
+    id: Int,
+    facets: [String]?,
+    posterUrl: URL?,
+    kind: MediaKind,
+    opensEpisodes: Bool,
+    name: String,
+    group: String,
+    url: URL,
+    plot: String? = nil,
+    added: Int64? = nil,
+    rating: Float? = nil,
+    year: UInt16? = nil
+  ) {
+    self.id = id
+    self.facets = facets
+    self.posterUrl = posterUrl
+    self.kind = kind
+    self.opensEpisodes = opensEpisodes
+    self.name = name
+    self.group = group
+    self.url = url
+    self.plot = plot
+    self.added = added
+    self.rating = rating
+    self.year = year
+  }
 }
 
 public struct Catalog: Sendable, Decodable {
@@ -35,6 +67,10 @@ public struct Catalog: Sendable, Decodable {
     let posterUrl: URL?
     let kind: MediaKind
     let opensEpisodes: Bool
+    let plot: String?
+    let added: Int64?
+    let rating: Float?
+    let year: UInt16?
   }
   private enum CodingKeys: String, CodingKey { case name, items }
 
@@ -56,7 +92,8 @@ public struct Catalog: Sendable, Decodable {
         Channel(
           id: result.count, facets: item.facets, posterUrl: item.posterUrl, kind: item.kind,
           opensEpisodes: item.opensEpisodes,
-          name: item.name, group: item.group, url: item.url))
+          name: item.name, group: item.group, url: item.url,
+          plot: item.plot, added: item.added, rating: item.rating, year: item.year))
     }
     channels = result
   }

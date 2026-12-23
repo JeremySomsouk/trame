@@ -47,6 +47,14 @@ pub struct MediaItem {
     pub facets: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub poster_url: Option<Url>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<u16>,
 }
 
 #[derive(Serialize)]
@@ -82,6 +90,36 @@ fn poster_url(origin: &Url, value: Option<&str>) -> Option<Url> {
         return None;
     }
     origin.join(value).ok().filter(is_web_address)
+}
+
+pub(crate) fn clean_summary(value: Option<&str>) -> Option<String> {
+    let raw = value?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    // Strip basic HTML tags providers occasionally embed in plot fields.
+    let mut plain = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                plain.push(' ');
+            }
+            _ if !in_tag => plain.push(ch),
+            _ => {}
+        }
+    }
+    let normalized = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty()
+        || ["0", "null", "n/a", "none", "-"]
+            .iter()
+            .any(|s| normalized.eq_ignore_ascii_case(s))
+    {
+        return None;
+    }
+    Some(normalized)
 }
 
 fn web_address(value: &str) -> Result<Url, Error> {

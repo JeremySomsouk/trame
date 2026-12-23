@@ -275,50 +275,72 @@ internal class Library private constructor(private val app: Context) :
     }
 
     private fun migrateCredentialFreeUrls(db: SQLiteDatabase) {
-        // 1. film(url) with UNIQUE(source, url)
-        db.compileStatement("UPDATE OR IGNORE film SET url=? WHERE _id=?").use { update ->
-            val collisions = mutableListOf<Long>()
-            db.rawQuery(
-                """SELECT _id, url FROM film
-                   WHERE url LIKE 'http%'
-                   AND (url LIKE '%/live/%' OR url LIKE '%/movie/%' OR url LIKE '%/series/%' OR lower(url) LIKE '%/player_api.php?%')""",
-                null
-            ).use { rows ->
-                while (rows.moveToNext()) {
-                    val id = rows.getLong(0)
-                    val raw = rows.getString(1)
-                    val redacted = XtreamUrl.redact(raw)
-                    if (redacted != raw) {
+        // 1. film(url) with UNIQUE(source, url) — only for Xtream sources, batched by _id
+        //    so we never mutate `film` while an open SQLiteCursor is paginating over it.
+        db.execSQL("DROP INDEX IF EXISTS film_url")
+        try {
+            db.compileStatement("UPDATE OR IGNORE film SET url=? WHERE _id=?").use { update ->
+                val collisions = mutableListOf<Long>()
+                var lastId = 0L
+                while (true) {
+                    val batch = mutableListOf<Pair<Long, String>>()
+                    var batchMaxId = lastId
+                    var rowCount = 0
+                    db.rawQuery(
+                        """SELECT f._id, f.url FROM film f
+                           JOIN source s ON s.id=f.source
+                           WHERE f._id > ?
+                           AND (s.kind='xtream' OR lower(s.uri) LIKE '%/player_api.php?%')
+                           AND f.url LIKE 'http%'
+                           ORDER BY f._id LIMIT 4000""",
+                        arrayOf(lastId.toString())
+                    ).use { rows ->
+                        while (rows.moveToNext()) {
+                            rowCount++
+                            val id = rows.getLong(0)
+                            if (id > batchMaxId) batchMaxId = id
+                            val raw = rows.getString(1)
+                            val redacted = XtreamUrl.redact(raw)
+                            if (redacted != raw) batch.add(id to redacted)
+                        }
+                    }
+                    for ((id, redacted) in batch) {
                         update.bindString(1, redacted)
                         update.bindLong(2, id)
-                        val changed = update.executeUpdateDelete()
-                        if (changed == 0) collisions.add(id)
+                        if (update.executeUpdateDelete() == 0) collisions.add(id)
+                    }
+                    if (rowCount < 4000) break
+                    lastId = batchMaxId
+                }
+                if (collisions.isNotEmpty()) {
+                    db.compileStatement("DELETE FROM film WHERE _id=?").use { del ->
+                        for (id in collisions) {
+                            del.bindLong(1, id)
+                            del.executeUpdateDelete()
+                        }
                     }
                 }
             }
-            if (collisions.isNotEmpty()) {
-                db.compileStatement("DELETE FROM film WHERE _id=?").use { del ->
-                    for (id in collisions) {
-                        del.bindLong(1, id)
-                        del.executeUpdateDelete()
-                    }
-                }
-            }
+        } finally {
+            db.execSQL("CREATE INDEX IF NOT EXISTS film_url ON film(url)")
         }
         // 2. Single-column PRIMARY KEY tables: activity, title_info, series_tracks
         for ((table, col) in listOf("activity" to "url", "title_info" to "url", "series_tracks" to "series_url")) {
+            val updates = mutableListOf<Pair<String, String>>()
+            db.rawQuery("SELECT $col FROM $table WHERE $col LIKE 'http%'", null).use { rows ->
+                while (rows.moveToNext()) {
+                    val raw = rows.getString(0)
+                    val redacted = XtreamUrl.redact(raw)
+                    if (redacted != raw) updates.add(raw to redacted)
+                }
+            }
+            if (updates.isEmpty()) continue
             val dupes = mutableListOf<String>()
             db.compileStatement("UPDATE OR IGNORE $table SET $col=? WHERE $col=?").use { update ->
-                db.rawQuery("SELECT $col FROM $table WHERE $col LIKE 'http%'", null).use { rows ->
-                    while (rows.moveToNext()) {
-                        val raw = rows.getString(0)
-                        val redacted = XtreamUrl.redact(raw)
-                        if (redacted != raw) {
-                            update.bindString(1, redacted)
-                            update.bindString(2, raw)
-                            if (update.executeUpdateDelete() == 0) dupes.add(raw)
-                        }
-                    }
+                for ((raw, redacted) in updates) {
+                    update.bindString(1, redacted)
+                    update.bindString(2, raw)
+                    if (update.executeUpdateDelete() == 0) dupes.add(raw)
                 }
             }
             if (dupes.isNotEmpty()) {
@@ -331,33 +353,37 @@ internal class Library private constructor(private val app: Context) :
             }
         }
         // 3. episode_progress(series_url, episode_url)
-        val epDupes = mutableListOf<Pair<String, String>>()
-        db.compileStatement("UPDATE OR IGNORE episode_progress SET series_url=?, episode_url=? WHERE series_url=? AND episode_url=?").use { update ->
-            db.rawQuery(
-                "SELECT series_url, episode_url FROM episode_progress WHERE series_url LIKE 'http%' OR episode_url LIKE 'http%'",
-                null
-            ).use { rows ->
-                while (rows.moveToNext()) {
-                    val sRaw = rows.getString(0)
-                    val eRaw = rows.getString(1)
-                    val sNew = XtreamUrl.redact(sRaw)
-                    val eNew = XtreamUrl.redact(eRaw)
-                    if (sNew != sRaw || eNew != eRaw) {
-                        update.bindString(1, sNew)
-                        update.bindString(2, eNew)
-                        update.bindString(3, sRaw)
-                        update.bindString(4, eRaw)
-                        if (update.executeUpdateDelete() == 0) epDupes.add(sRaw to eRaw)
-                    }
-                }
+        val epUpdates = mutableListOf<Array<String>>()
+        db.rawQuery(
+            "SELECT series_url, episode_url FROM episode_progress WHERE series_url LIKE 'http%' OR episode_url LIKE 'http%'",
+            null
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                val sRaw = rows.getString(0)
+                val eRaw = rows.getString(1)
+                val sNew = XtreamUrl.redact(sRaw)
+                val eNew = XtreamUrl.redact(eRaw)
+                if (sNew != sRaw || eNew != eRaw) epUpdates.add(arrayOf(sNew, eNew, sRaw, eRaw))
             }
         }
-        if (epDupes.isNotEmpty()) {
-            db.compileStatement("DELETE FROM episode_progress WHERE series_url=? AND episode_url=?").use { del ->
-                for ((sRaw, eRaw) in epDupes) {
-                    del.bindString(1, sRaw)
-                    del.bindString(2, eRaw)
-                    del.executeUpdateDelete()
+        if (epUpdates.isNotEmpty()) {
+            val epDupes = mutableListOf<Pair<String, String>>()
+            db.compileStatement("UPDATE OR IGNORE episode_progress SET series_url=?, episode_url=? WHERE series_url=? AND episode_url=?").use { update ->
+                for (u in epUpdates) {
+                    update.bindString(1, u[0])
+                    update.bindString(2, u[1])
+                    update.bindString(3, u[2])
+                    update.bindString(4, u[3])
+                    if (update.executeUpdateDelete() == 0) epDupes.add(u[2] to u[3])
+                }
+            }
+            if (epDupes.isNotEmpty()) {
+                db.compileStatement("DELETE FROM episode_progress WHERE series_url=? AND episode_url=?").use { del ->
+                    for ((sRaw, eRaw) in epDupes) {
+                        del.bindString(1, sRaw)
+                        del.bindString(2, eRaw)
+                        del.executeUpdateDelete()
+                    }
                 }
             }
         }
@@ -420,18 +446,26 @@ internal class Library private constructor(private val app: Context) :
     private fun createIndexesAndSearch(db: SQLiteDatabase) {
         db.execSQL("CREATE INDEX IF NOT EXISTS film_source_cat_genre ON film(source, category, genre)")
         db.execSQL("CREATE INDEX IF NOT EXISTS film_cat_genre ON film(category, genre)")
-        try {
-            db.execSQL("DROP TRIGGER IF EXISTS film_fts_delete")
-            db.execSQL("DROP TABLE IF EXISTS film_fts")
-            db.execSQL("CREATE VIRTUAL TABLE film_fts USING fts5(title, taxonomy, facets, tokenize='unicode61 remove_diacritics 2')")
-            db.execSQL("CREATE TRIGGER film_fts_delete AFTER DELETE ON film BEGIN DELETE FROM film_fts WHERE rowid=old._id; END")
-        } catch (_: Exception) {
-            // Custom ROMs without FTS5 fall back to multi-token LIKE queries.
-        }
+        // A failed CREATE VIRTUAL TABLE can leave a sqlite_master entry visible
+        // inside SQLiteOpenHelper's transaction. Skip the DDL entirely without FTS5.
+        if (!supportsFts(db)) return
+        db.execSQL("DROP TRIGGER IF EXISTS film_fts_delete")
+        db.execSQL("DROP TABLE IF EXISTS film_fts")
+        db.execSQL("CREATE VIRTUAL TABLE film_fts USING fts5(title, taxonomy, facets, tokenize='unicode61 remove_diacritics 2')")
+        db.execSQL("CREATE TRIGGER film_fts_delete AFTER DELETE ON film BEGIN DELETE FROM film_fts WHERE rowid=old._id; END")
     }
 
+    private fun supportsFts(db: SQLiteDatabase): Boolean =
+        db.rawQuery("PRAGMA module_list", null).use { rows ->
+            // Older SQLite versions return no rows for an unknown pragma.
+            while (rows.moveToNext()) if (rows.getString(0) == "fts5") return@use true
+            false
+        }
+
     private fun hasFts(db: SQLiteDatabase): Boolean =
-        db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='film_fts'", null).use { it.moveToFirst() }
+        supportsFts(db) && db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='film_fts'", null
+        ).use { it.moveToFirst() }
 
     private fun rebuildSearchIndex(db: SQLiteDatabase) {
         if (!hasFts(db)) return
@@ -757,7 +791,12 @@ internal class Library private constructor(private val app: Context) :
             recommendations = cached.recommendations
             discover = cached.discover
         } else {
-            recommendations = titles("""WITH RECURSIVE tastes AS (
+            recommendations = if (playedCount == 0L && favCount == 0L) {
+                titles("""SELECT ${Title.directColumns} FROM film f JOIN source s ON s.id=f.source
+                    LEFT JOIN activity a ON a.url=f.url
+                    WHERE f.is_primary=1 AND f.title NOT GLOB '###*###' AND $eligible
+                    ORDER BY f._id LIMIT 8""")
+            } else titles("""WITH RECURSIVE tastes AS (
                     SELECT f.genre, f.category FROM activity a JOIN film f ON f.url=a.url AND f.is_primary=1
                     JOIN source s ON s.id=f.source WHERE (a.played>0 OR a.favorite=1) AND $eligible
                 ), matching_facets AS (

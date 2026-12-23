@@ -61,7 +61,7 @@ internal class FeaturePage(
         shown = null
     }
 
-    fun render(feed: HomeFeed?) {
+    fun render(feed: HomeFeed?, errorDetail: String? = null) {
         if (feed != null && feed == shown) return
         val heartWasFocused = heroHeartButton?.hasFocus() == true
         val prevScrollY = scrollY
@@ -70,7 +70,11 @@ internal class FeaturePage(
         val latest = feed?.recent?.firstOrNull()
         val lead = latest ?: feed?.recommendations?.firstOrNull()
         if (lead == null || feed == null) {
-            sections.addView(context.label(if (feed == null) tr("Impossible de lire la bibliothèque.") else tr("Aucun titre disponible."), 15f, muted))
+            val msg = if (feed == null) {
+                if (!errorDetail.isNullOrBlank()) "${tr("Impossible de lire la bibliothèque.")}\n$errorDetail"
+                else tr("Impossible de lire la bibliothèque.")
+            } else tr("Aucun titre disponible.")
+            sections.addView(context.label(msg, 15f, muted))
             return
         }
 

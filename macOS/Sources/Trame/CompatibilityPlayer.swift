@@ -129,7 +129,7 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
   }
 
   private func reportProgress(force: Bool) {
-    guard let duration, duration > 0 else { return }
+    guard !isLive, let duration, duration > 0 else { return }
     if force || abs(timeline.elapsed - lastReportedTime) >= 5 {
       lastReportedTime = timeline.elapsed
       onProgress?(timeline.elapsed, duration)
@@ -143,7 +143,7 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
 
   func mediaPlayerStateChanged(_ notification: Notification) {
     let next = player.state
-    if next != .esAdded && !(next == .stopped && state == .error) { state = next }
+    if next != state && next != .esAdded && !(next == .stopped && state == .error) { state = next }
     if next == .esAdded {
       applyPreferredTracks()
       objectWillChange.send()
@@ -170,7 +170,10 @@ private final class VLCSession: NSObject, ObservableObject, @preconcurrency VLCM
   }
 
   func mediaPlayerTimeChanged(_ notification: Notification) {
-    if let ms = player.time.value?.doubleValue { timeline.elapsed = max(0, ms / 1000) }
+    if let ms = player.time.value?.doubleValue {
+      let seconds = max(0, ms / 1000)
+      if seconds != timeline.elapsed { timeline.elapsed = seconds }
+    }
     if player.isPlaying {
       if state != .playing { state = .playing }
       started()
@@ -271,6 +274,7 @@ struct CompatibilityPlayer: View {
   var preferredSubtitleOverride: String? = nil
   var onTrackPreferenceChanged: (@MainActor (String?, String?) -> Void)? = nil
   var toggleFullScreen: () -> Void = { NSApp.keyWindow?.toggleFullScreen(nil) }
+  var onEnd: @MainActor () -> Void = {}
   var onProgress: @MainActor (Double, Double) -> Void = { _, _ in }
   let ready: () -> Void
   @StateObject private var session = VLCSession()
@@ -344,6 +348,7 @@ struct CompatibilityPlayer: View {
       session.speed = speed
       session.open(url, offset: offset, autoplay: autoplay, ready: ready)
     }
+    .onChange(of: session.state) { if session.state == .ended { onEnd() } }
     .onChange(of: url) { _, nextURL in
       session.isLive = isLive
       session.open(nextURL, offset: 0, autoplay: true, ready: ready)

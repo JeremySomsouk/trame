@@ -69,6 +69,9 @@ fn is_web_address(url: &Url) -> bool {
 
 // Providers also encode hierarchy in display names when parent IDs are absent.
 fn group_path(label: &str) -> String {
+    if !label.contains(['›', '|', '/', '>']) {
+        return label.trim().to_owned();
+    }
     label
         .replace(" | ", " › ")
         .replace(" / ", " › ")
@@ -151,3 +154,6 @@ pub fn xtream_catalog(login: &str, streams: &[u8], categories: &[u8]) -> Result<
     let server = xtream::Server::from_login(login)?;
     server.catalog(server.kind, streams, categories)
 }
+
+#[cfg(test)]
+mod performance;

@@ -12,6 +12,17 @@ On macOS, double-click the video or press `F` for immersive full screen with aut
 
 On Android and Android TV, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. Tap the video or use an Android TV remote (D-pad and media keys) to control playback, including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next / Previous episode**. On Android TV, scan a local Wi-Fi QR code from **Settings → Set up from phone** to enter Xtream or M3U credentials from your phone without typing on a remote.
 
+## 0.9.0 QA build
+
+- **Profiles** share sources. Favorites, history, progress, track preferences, hidden categories and collections belong to each viewer. The original viewer is called Default. Backup v2 covers the current viewer's existing activity fields and sources. It omits other profiles, collections, pins, guide data and parental settings.
+- **Parental controls** use a device-wide PIN. Right-click a title on Mac or long-press on Android to hide its group for one viewer or lock it for everyone. Unlock groups in Settings. The adult filter looks for common markers in provider titles and categories. Review the catalog manually before sharing it with children. This filter cannot classify unlabelled content.
+- **Collections** include a Watchlist. Add series and select **New episodes** to check for unstarted episodes after the last recorded one. This check contacts the provider on demand. Open the episode context menu to mark it watched or unwatched, or mark its season watched. Use **Other editions** on a movie to find versions. The unfiltered Movies shelf groups dated variants conservatively. Search shows individual entries.
+- **Live TV** supports favorites-only switching, moving favorites or collection items to the top, and a two-hour guide. Open the calendar in the Mac toolbar or **Settings → TV guide** on Android. Import a local, uncompressed XMLTV file using **XMLTV…**. Channel matching uses the first display name or the channel ID if no name is provided. Import again to update the schedule. Xtream catch-up depends on provider archive flags and local time. Future shows offer calendar handoff where available.
+- **My sources** shows counts and refresh dates. **Test connection** checks reachability and requests Xtream account status, expiry and connection counts when available. A dash means unknown.
+- **Sleep timer** stops playback after 15, 30 or 60 minutes, or at the end of a non-live title. Android VLC supports Chromecast. On Android phones, **AirPlay via app** opens the system chooser for a compatible third-party video sender. Only select a trusted app because the URL may include login details.
+
+See the [three-day QA checklist](docs/QA-0.9.0.md) and [performance review](docs/PERFORMANCE-0.9.0.md).
+
 ## Preview
 
 <table>
@@ -37,7 +48,7 @@ Download the Mac ZIP or Android / Android TV APK from [GitHub Releases](https://
 
 ## Architecture
 
-One shared Rust engine streams and structures catalogs at constant memory, feeding two native apps with automatic engine fallback and compatible encrypted backups.
+The shared Rust engine parses catalogs for both native apps. Android streams batches into SQLite. The Mac app builds an in-memory catalog from the serialized result.
 
 | Layer | Stack | Responsibilities |
 | --- | --- | --- |

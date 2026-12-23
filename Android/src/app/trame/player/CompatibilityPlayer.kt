@@ -178,10 +178,12 @@ internal class CompatibilityPlayer(
                 resolver.openAssetFileDescriptor(uri, "r", signal)
             } catch (_: Exception) { null }
             main.post {
-                pendingOpen = null
-                if (closed) {
+                if (closed || pendingOpen !== signal || signal.isCanceled) {
                     file?.close()
-                } else if (file == null) {
+                    return@post
+                }
+                pendingOpen = null
+                if (file == null) {
                     onFailure()
                 } else {
                     descriptor = file
@@ -218,7 +220,7 @@ internal class CompatibilityPlayer(
 
     /**
      * Hot-swaps the active media on the existing LibVLC engine and attached surface
-     * for sub-500 ms channel zapping and episode transitions.
+     * to avoid engine initialization on channel and episode changes.
      */
     fun switchMedia(
         uri: Uri,

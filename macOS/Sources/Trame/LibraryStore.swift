@@ -53,6 +53,10 @@ struct SeriesTrackPreference: Codable, Equatable, Sendable {
 }
 
 struct LibraryActivity: Codable, Equatable, Sendable {
+  var viewer = "Default"
+  var parked: [String: LibraryActivity] = [:]
+  var lists: [String: [String]] = [:]
+  var hidden: Set<String> = []
   var favorites: Set<String> = []
   var recent: [String] = []
   var progress: [String: WatchProgress] = [:]
@@ -74,11 +78,15 @@ struct LibraryActivity: Codable, Equatable, Sendable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case favorites, recent, progress, episodeProgress, seriesTracks
+    case viewer, parked, lists, hidden, favorites, recent, progress, episodeProgress, seriesTracks
   }
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
+    viewer = try container.decodeIfPresent(String.self, forKey: .viewer) ?? "Default"
+    parked = try container.decodeIfPresent([String: LibraryActivity].self, forKey: .parked) ?? [:]
+    lists = try container.decodeIfPresent([String: [String]].self, forKey: .lists) ?? [:]
+    hidden = try container.decodeIfPresent(Set<String>.self, forKey: .hidden) ?? []
     favorites = try container.decodeIfPresent(Set<String>.self, forKey: .favorites) ?? []
     recent = try container.decodeIfPresent([String].self, forKey: .recent) ?? []
     progress =
@@ -174,12 +182,17 @@ struct LibraryIndex: Sendable {
     }
     var seenRecent: Set<String> = []
     let migratedRecent = saved.recent.compactMap(resolveLibraryKey).filter { seenRecent.insert($0).inserted }
-    return LibraryActivity(
+    var result = LibraryActivity(
       favorites: Set(saved.favorites.compactMap(resolveLibraryKey)),
       recent: migratedRecent,
       progress: migratedProgress,
       episodeProgress: migratedEpisodes,
       seriesTracks: migratedTracks)
+    result.viewer = saved.viewer
+    result.parked = saved.parked
+    result.lists = saved.lists
+    result.hidden = saved.hidden
+    return result
   }
 
   static let editions = LibraryIndex(
@@ -556,5 +569,26 @@ final class LibraryStore: NSObject, @unchecked Sendable {
         catalog.sources.remove(at: i)
         return true
       }, then: completion)
+  }
+}
+
+extension LibraryIndex {
+  func filtered(groups: Set<String>, adult: Bool) -> LibraryIndex {
+    var result = LibraryIndex(sources: sources)
+    let markers = ["xxx", "adult", "18+", "+18", "porn", "erotic", "érotique", "erotik"]
+    for film in all {
+      if groups.contains(film.group) || groups.contains(where: { film.group.hasPrefix($0 + " › ") }) {
+        continue
+      }
+      if adult {
+        let text = (film.group + " " + film.title).lowercased()
+        if markers.contains(where: { text.contains($0) }) { continue }
+      }
+      let offset = result.all.count
+      result.byKey[film.libraryKey] = offset
+      if result.byRedactedURL[film.redactedKey] == nil { result.byRedactedURL[film.redactedKey] = offset }
+      result.all.append(film)
+    }
+    return result
   }
 }

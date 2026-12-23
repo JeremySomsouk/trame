@@ -9,7 +9,7 @@ final class PlaybackWindowState: ObservableObject {
 
 @MainActor
 final class PlaybackWindow: NSObject, ObservableObject, NSWindowDelegate {
-  private(set) var window: NSWindow?
+  @Published private(set) var window: NSWindow?
   private var filmID: Film.ID?
   private let windowState = PlaybackWindowState()
 

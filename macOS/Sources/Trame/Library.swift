@@ -33,6 +33,13 @@ struct Film: Identifiable, Codable, Hashable, Sendable {
     }
   }
 
+  var editionTitle: String {
+    let formats = Set(["hd", "fhd", "uhd", "4k", "hdr", "hevc", "1080p", "2160p", "vostfr"])
+    let words = BrowserCollection.fold(title).split(separator: " ").map(String.init)
+    let key = words.filter { !formats.contains($0) && $0 != year.map(String.init) }
+    return key.isEmpty ? title : key.joined(separator: " ")
+  }
+
   var ratingLabel: String? {
     rating.flatMap { $0 > 0 ? String(format: "★ %.1f", $0) : nil }
   }

@@ -51,7 +51,7 @@ internal typealias MediaRows = (MediaSink) -> Unit
 
 internal object Catalog {
     private const val byteLimit = 2L * 1024 * 1024 * 1024
-    private const val userAgent = "Trame/0.8"
+    private const val userAgent = "Trame/0.9"
     private fun tooLarge(): Nothing = throw SourceError(tr("La liste dépasse 2 Go. Importez une liste plus petite."))
 
     fun web(uri: Uri) = (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) && !uri.host.isNullOrBlank()
@@ -211,6 +211,46 @@ internal object Catalog {
             val text = readBoundedText(body.input, 512 * 1024)
             TitleInfo.parseVodInfo(text)
         }
+
+    fun diagnose(context: Context, source: Source): String {
+        val account = source.uri.lastPathSegment.equals("player_api.php", true)
+        val endpoint = if (account) source.uri.buildUpon().clearQuery()
+            .appendQueryParameter("username", source.uri.getQueryParameter("username"))
+            .appendQueryParameter("password", source.uri.getQueryParameter("password")).build() else source.uri
+        val started = android.os.SystemClock.elapsedRealtime()
+        return open(context, endpoint, 5000, 8000).use { body ->
+            val summary = mutableListOf<String>()
+            if (account) {
+                val user = org.json.JSONObject(readBoundedText(body.input, 512 * 1024)).optJSONObject("user_info")
+                    ?: throw SourceError(tr("Réponse Xtream inattendue."))
+                val status = when {
+                    user.optInt("auth", -1) == 0 -> tr("Accès refusé")
+                    else -> user.optString("status").take(32).ifEmpty { "—" }
+                }
+                summary.add(status)
+                val expiry = user.optLong("exp_date").takeIf { it in 1..253402300799L }
+                summary.add(tr("Expiration") + " · " + (expiry?.let {
+                    java.text.DateFormat.getDateInstance().format(java.util.Date(it * 1000))
+                } ?: "—"))
+                summary.add(tr("Connexions") + " · " + user.optInt("active_cons", -1).let {
+                    if (it >= 0) it.toString() else "—"
+                } + "/" + user.optInt("max_connections", -1).let { if (it >= 0) it.toString() else "—" })
+            } else if (body.input.read() < 0) throw SourceError(tr("Réponse inattendue."))
+            val elapsed = android.os.SystemClock.elapsedRealtime() - started
+            (listOf(tr("Source accessible") + " · $elapsed ms") + summary).joinToString("\n")
+        }
+    }
+
+    fun guide(context: Context, shortUrl: String): List<EpgProgram> {
+        val full = shortUrl.replace("action=get_short_epg&", "action=get_simple_data_table&").substringBefore("&limit=")
+        val rows = runCatching {
+            open(context, Uri.parse(full), 4500, 6000).use { body ->
+                TitleInfo.parseShortEpg(readBoundedText(body.input, 4194304), includeArchive = true)?.schedule
+            }
+        }.getOrNull()
+        if (!rows.isNullOrEmpty()) return rows
+        return fetchShortEpg(context, Uri.parse(shortUrl))?.schedule.orEmpty()
+    }
 
     fun fetchShortEpg(context: Context, endpoint: Uri, cancelToken: CancelToken? = null): EpgNowNext? =
         open(context, endpoint, connectTimeoutMs = 4500, readTimeoutMs = 6000, cancelToken = cancelToken).use { body ->

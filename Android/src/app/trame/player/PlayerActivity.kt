@@ -70,6 +70,10 @@ internal fun xtreamPlaybackFallback(uri: Uri): Uri? {
     return if (changed) uri.buildUpon().encodedPath(parts.joinToString("/")).build() else null
 }
 
+internal object PlaybackSessions {
+    var visible = 0
+}
+
 class PlayerActivity : Activity() {
     override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(InterfaceLanguage.context(base))
 
@@ -110,10 +114,15 @@ class PlayerActivity : Activity() {
     private var lastBackHandledMs = 0L
     private lateinit var mediaSession: MediaSession
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastProgressWrite = -5000L
     private val progressTick = object : Runnable {
         override fun run() {
             if (ready && isCurrentlyPlaying()) {
-                saveCurrentProgress()
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastProgressWrite >= 5000L) {
+                    saveCurrentProgress()
+                    lastProgressWrite = now
+                }
                 updateUpNext()
                 mainHandler.postDelayed(this, if (hasNextEpisode()) 1000 else 5000)
             }
@@ -300,6 +309,10 @@ class PlayerActivity : Activity() {
             glassSurface(22, 0x32ffffff)
             if (isTv()) visibility = View.GONE
         }
+        bar.addView(iconButton(R.drawable.ic_timer, tr("Minuterie")) {
+            showSleepTimer()
+        }.also { sleepButton = it }, dp(44), dp(44))
+        setSleepTimer(state?.getLong("sleepDeadline") ?: 0L)
         bar.addView(lockButton, dp(44), dp(44))
         topOverlay.addView(bar)
 
@@ -679,6 +692,7 @@ class PlayerActivity : Activity() {
 
         video.setOnPreparedListener { player ->
             if (useVLC) return@setOnPreparedListener
+            reportReady("System")
             systemPlayer = player
             systemVideoWidth = player.videoWidth
             systemVideoHeight = player.videoHeight
@@ -730,7 +744,8 @@ class PlayerActivity : Activity() {
             progress.visibility = View.GONE
             playing = false
             position = 0
-            saveProgressValue(0, video.duration)
+            saveProgressValue(video.duration, video.duration)
+            if (sleepDeadline == -1L) finish()
             video.seekTo(0)
             controls.show(0)
             updateMediaSession()
@@ -966,49 +981,64 @@ class PlayerActivity : Activity() {
     }
 
     private fun saveProgressValue(posMs: Int, durMs: Int) {
-        if (durMs <= 0) return
+        if (durMs <= 0 || isLiveStream || intent.getBooleanExtra("replay", false)) return
         val key = progressKey()
         val seriesKey = historyKey()
         val epIdx = episodeIndex
+        val isEpisode = epIdx in episodeUrls.indices
         val epTitle = episodeTitles.getOrNull(epIdx) ?: titleLabel.text.toString()
         val epSeason = episodeSeasons.getOrNull(epIdx) ?: 0L
         val epNum = episodeNumbers.getOrNull(epIdx) ?: (epIdx + 1)
         Library.writes.execute {
             val lib = Library.open(applicationContext)
-            lib.saveProgress(key, posMs, durMs)
-            if (epIdx >= 0 && epIdx < episodeUrls.size) {
-                lib.saveProgress(seriesKey, posMs, durMs)
+            if (isEpisode) {
                 lib.saveEpisodeProgress(seriesKey, key, epTitle, epSeason, epNum, posMs.toLong(), durMs.toLong())
-            }
+            } else lib.saveProgress(key, posMs, durMs)
         }
     }
 
+    @Volatile private var epgGeneration = 0
+
     private fun refreshLiveEpg() {
-        if (!isLiveStream || !intent.getBooleanExtra("xtream", false)) {
+        if (!isLiveStream) {
             epgLabel.visibility = View.GONE
             return
         }
+        epgLabel.visibility = View.GONE
         val currentUrl = uri.toString()
+        val request = ++epgGeneration
         resumeReads.execute {
+            if (request != epgGeneration) return@execute
             val epg = runCatching {
                 val login = Library.open(applicationContext).sourceLoginForUrl(currentUrl)
-                val epgUrl = login?.let { TitleInfo.shortEpgUrl(it, currentUrl) }
+                val epgUrl = login?.let { TitleInfo.shortEpgUrl(it, currentUrl, limit = 48) }
                 epgUrl?.let { Catalog.fetchShortEpg(applicationContext, Uri.parse(it)) }
             }.getOrNull()
             runOnUiThread {
-                if (isFinishing || isDestroyed || uri.toString() != currentUrl) return@runOnUiThread
-                val nowTitle = epg?.now?.title
-                if (!nowTitle.isNullOrBlank()) {
-                    val nextTitle = epg.next?.title
-                    epgLabel.text = if (!nextTitle.isNullOrBlank()) {
-                        "${tr("En ce moment")} : $nowTitle · ${tr("À suivre")} : $nextTitle"
-                    } else {
-                        "${tr("En ce moment")} : $nowTitle"
+                if (isFinishing || isDestroyed || request != epgGeneration || uri.toString() != currentUrl) return@runOnUiThread
+                if (epg == null) return@runOnUiThread
+                epgLabel.text = listOfNotNull(
+                    epg.now?.let { tr("En ce moment") + " · " + it.title },
+                    epg.next?.let { tr("À suivre") + " · " + it.title }
+                ).joinToString("   ")
+                epgLabel.isFocusable = true
+                epgLabel.tooltipText = tr("Guide TV")
+                epgLabel.setOnClickListener {
+                    val format = java.text.DateFormat.getDateTimeInstance(
+                        java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                    val rows = epg.schedule.map {
+                        val time = if (it.startMs > 0) format.format(java.util.Date(it.startMs)) + "   " else ""
+                        time + it.title
                     }
-                    epgLabel.visibility = View.VISIBLE
-                } else {
-                    epgLabel.visibility = View.GONE
+                    android.app.AlertDialog.Builder(this).setTitle(tr("Guide TV"))
+                        .setItems(rows.toTypedArray()) { _, index ->
+                            val program = epg.schedule[index]
+                            android.app.AlertDialog.Builder(this).setTitle(program.title)
+                                .setMessage(program.description ?: tr("Aucun résumé disponible."))
+                                .setPositiveButton(android.R.string.ok, null).show()
+                        }.show()
                 }
+                epgLabel.visibility = View.VISIBLE
             }
         }
     }
@@ -1133,8 +1163,44 @@ class PlayerActivity : Activity() {
         mainHandler.postDelayed(progressTick, if (hasNextEpisode()) 1000 else 5000)
     }
 
+    private lateinit var sleepButton: View
+    private var sleepDeadline = 0L
+    private val sleepAction = Runnable { finish() }
+
+    private fun setSleepTimer(deadline: Long) {
+        mainHandler.removeCallbacks(sleepAction)
+        sleepDeadline = deadline
+        if (deadline > 0) {
+            mainHandler.postDelayed(sleepAction, (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
+        }
+        sleepButton.alpha = if (deadline == 0L) 0.75f else 1f
+        sleepButton.contentDescription = tr("Minuterie") + " · " + sleepStatus()
+        if (::upNextCard.isInitialized && deadline == -1L) updateUpNext()
+    }
+
+    private fun sleepStatus(): String = when (sleepDeadline) {
+        -1L -> tr("Fin du titre")
+        0L -> tr("Désactivé")
+        else -> "${((sleepDeadline - android.os.SystemClock.elapsedRealtime() + 59999) / 60000).coerceAtLeast(0)} min"
+    }
+
+    private fun showSleepTimer() {
+        val choices = mutableListOf(tr("Désactivé"), "15 min", "30 min", "60 min")
+        if (!isLiveStream) choices.add(tr("Fin du titre"))
+        android.app.AlertDialog.Builder(this)
+            .setTitle(tr("Minuterie") + " · " + sleepStatus())
+            .setItems(choices.toTypedArray()) { _, index ->
+                setSleepTimer(when (index) {
+                    0 -> 0L
+                    4 -> -1L
+                    else -> android.os.SystemClock.elapsedRealtime() + listOf(15L, 30L, 60L)[index - 1] * 60000
+                })
+                showHud(tr("Minuterie") + " · " + sleepStatus())
+            }.show()
+    }
+
     private fun updateUpNext() {
-        if (!hasNextEpisode() || locked || upNextDismissedFor == episodeIndex || !ready) {
+        if (sleepDeadline == -1L || !hasNextEpisode() || locked || upNextDismissedFor == episodeIndex || !ready) {
             if (upNextCard.visibility == View.VISIBLE) {
                 upNextCard.visibility = View.GONE
                 syncTvOverlayBack()
@@ -1305,6 +1371,24 @@ class PlayerActivity : Activity() {
         castButton.compoundDrawables[0]?.mutate()?.setTint(tint)
     }
 
+    private fun externalSender() {
+        val media = playbackUri
+        AlertDialog.Builder(this)
+            .setTitle(tr("AirPlay via une app…"))
+            .setMessage(tr("Choisissez une app AirPlay de confiance. Elle recevra le fichier ou l’adresse complète, qui peut contenir vos identifiants."))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (media != playbackUri) return@setPositiveButton
+                val request = Intent(Intent.ACTION_VIEW).setDataAndType(media, "video/*")
+                if (media.scheme == "content") request.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                try {
+                    startActivity(Intent.createChooser(request, tr("Diffuser")))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    messageSheet(tr("Diffuser"), tr("Aucun appareil trouvé"))
+                }
+            }.show()
+    }
+
     private fun showCastDialog() {
         val vlc = compatibility ?: return
         vlc.ensureCastDiscovery()
@@ -1367,6 +1451,9 @@ class PlayerActivity : Activity() {
             return
         }
         val builder = AlertDialog.Builder(this).setTitle(tr("Diffuser")).setNegativeButton(tr("Fermer"), null)
+        if (playbackUri.scheme in setOf("https", "http", "content")) {
+            builder.setNeutralButton(tr("AirPlay via une app…")) { _, _ -> externalSender() }
+        }
         if (devices.isEmpty() && active == null) {
             builder.setMessage(tr("Aucun appareil trouvé"))
         } else {
@@ -1481,7 +1568,19 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private var openingAt = 0L
+
+    private fun reportReady(engine: String) {
+        if (openingAt == 0L) return
+        if (android.util.Log.isLoggable("TrameTiming", android.util.Log.DEBUG)) {
+            val elapsed = android.os.SystemClock.elapsedRealtime() - openingAt
+            android.util.Log.d("TrameTiming", "$engine ready ${elapsed}ms")
+        }
+        openingAt = 0L
+    }
+
     private fun open() {
+        openingAt = android.os.SystemClock.elapsedRealtime()
         ready = false
         picture.keepScreenOn = true
         framing = VideoFraming()
@@ -1541,6 +1640,7 @@ class PlayerActivity : Activity() {
                 if (compatibility !== next) return@eventListener
                 when (event.type) {
                     Event.Playing -> {
+                        reportReady("VLC")
                         val first = !ready
                         ready = true
                         picture.keepScreenOn = true
@@ -1586,6 +1686,7 @@ class PlayerActivity : Activity() {
                         if (isLiveStream && active && attemptLiveReconnect()) return@eventListener
                         position = 0
                         saveProgressValue(next.duration, next.duration)
+                        if (sleepDeadline == -1L) finish()
                         progress.visibility = View.GONE
                         if (!locked) controls.show(0)
                         updateMediaSession()
@@ -1759,6 +1860,7 @@ class PlayerActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        PlaybackSessions.visible++
         if (!pipReceiverRegistered) {
             val filter = IntentFilter(ACTION_PIP_TOGGLE)
             if (Build.VERSION.SDK_INT >= 33) {
@@ -1802,7 +1904,7 @@ class PlayerActivity : Activity() {
         active = true
         if (needsOpen) {
             needsOpen = false
-            if (!resumeLookupDone) {
+            if (!resumeLookupDone && !isLiveStream) {
                 resumeLookupDone = true
                 val key = progressKey()
                 resumeReads.execute {
@@ -1814,6 +1916,7 @@ class PlayerActivity : Activity() {
                     }
                 }
             } else {
+                resumeLookupDone = true
                 open()
             }
         } else if (ready && playing) {
@@ -1873,6 +1976,7 @@ class PlayerActivity : Activity() {
     }
 
     override fun onStop() {
+        PlaybackSessions.visible--
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(resetReconnectCounter)
         if (pipReceiverRegistered) {
@@ -1888,6 +1992,7 @@ class PlayerActivity : Activity() {
         super.onStop()
     }
     override fun onDestroy() {
+        mainHandler.removeCallbacks(sleepAction)
         mainHandler.removeCallbacks(progressTick)
         mainHandler.removeCallbacks(hideHud)
         mainHandler.removeCallbacks(reconnectRunnable)
@@ -1901,6 +2006,7 @@ class PlayerActivity : Activity() {
         state.putBoolean("useVLC", useVLC)
         state.putBoolean("fullscreen", fullscreen)
         state.putString("displayMode", displayMode.name)
+        state.putLong("sleepDeadline", sleepDeadline)
         state.putFloat("playbackSpeed", playbackSpeed)
         state.putStringArrayList("episodeUrls", episodeUrls)
         state.putStringArrayList("episodeTitles", episodeTitles)

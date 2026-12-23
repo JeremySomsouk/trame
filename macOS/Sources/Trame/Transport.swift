@@ -36,7 +36,7 @@ final class Transport: ObservableObject {
   private var failureObserver: AnyCancellable?
   private var endObserver: AnyCancellable?
   private var timeObserver: Any?
-  private var reachedEnd = false
+  @Published private(set) var reachedEnd = false
   private var onFirstPlayback: (@MainActor () -> Void)?
   private var url: URL?
   private var resumeTime: CMTime?
@@ -203,7 +203,7 @@ final class Transport: ObservableObject {
       let item = player.currentItem
     else { return }
     let target = min(range.upperBound, max(range.lowerBound, seconds))
-    reachedEnd = false
+    if reachedEnd { reachedEnd = false }
     let tolerance = CMTime(value: 1, timescale: 4)
     player.seek(
       to: CMTime(seconds: target, preferredTimescale: 600),

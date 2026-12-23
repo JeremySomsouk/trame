@@ -62,6 +62,10 @@ run_jvm_test "XtreamUrlTest" "app.trame.player.XtreamUrlTestKt" \
   Android/src/app/trame/player/XtreamUrl.kt \
   Android/tests/XtreamUrlTest.kt
 
+run_jvm_test "EpisodeResumeTest" "app.trame.player.EpisodeResumeTestKt" \
+  Android/src/app/trame/player/EpisodeResume.kt \
+  Android/tests/EpisodeResumeTest.kt
+
 run_jvm_test "VaultTest" "app.trame.player.VaultTestKt" \
   Android/src/app/trame/player/XtreamUrl.kt \
   Android/src/app/trame/player/Vault.kt \

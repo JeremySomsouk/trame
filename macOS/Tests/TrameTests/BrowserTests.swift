@@ -111,3 +111,77 @@ import Testing
   #expect(drilled.first?.clearsTo == "")
   #expect(drilled.contains(where: { !$0.active && $0.path == "France › Genres" }))
 }
+
+@Test func filteredCatalogDoesNotExposeLockedOrAdultTitles() async throws {
+  let films = ["Sports", "Locked › Sports", "XXX", "News"].enumerated().map { i, group in
+    Film(url: URL(filePath: "/channel-\(i)"), title: i == 3 ? "18+" : "Public", group: group, source: "Test")
+  }
+  let visible = LibraryIndex(all: films).filtered(groups: ["Locked"], adult: true)
+  #expect(visible.all == [films[0]])
+  #expect(visible.byKey.count == 1)
+  #expect(visible.byRedactedURL.count == 1)
+  #expect(try await visible.favorites(for: Set(films.map(\.libraryKey))) == [films[0]])
+}
+
+@Test func catalogPerformanceProbe() async throws {
+  guard ProcessInfo.processInfo.environment["TRAME_TIMINGS"] != nil else { return }
+  let films = (0..<50_000).map { i in
+    Film(url: URL(filePath: "/channel-\(i)"), title: "Channel \(i)", group: "Region \(i % 40)",
+         source: "Test", kind: .live)
+  }
+  let start = ContinuousClock.now
+  let index = try await BrowserCollection.build(films: films)
+  let built = ContinuousClock.now
+  for _ in 0..<5 {
+    let before = ContinuousClock.now
+    let matches = try await index.matches(text: "channel 47893", group: "")
+    #expect(matches.count == 1)
+    print("search", before.duration(to: .now))
+  }
+  let filtering = ContinuousClock.now
+  let visible = LibraryIndex(all: films).filtered(groups: ["Region 2"], adult: true)
+  #expect(visible.all.count == 48750)
+  print("build", start.duration(to: built), "filter", filtering.duration(to: .now))
+}
+
+@Test func xmlGuideMatchesDisplayNamesAndTimeZones() throws {
+  let formatter = DateFormatter()
+  formatter.locale = Locale(identifier: "en_US_POSIX")
+  formatter.dateFormat = "yyyyMMddHHmmss Z"
+  formatter.timeZone = TimeZone(secondsFromGMT: 7200)
+  let start = Date()
+  let end = start.addingTimeInterval(3600)
+  let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  try """
+    <tv><channel id="station"><display-name>Local</display-name></channel>
+    <programme channel="station" start="\(formatter.string(from: start))" stop="\(formatter.string(from: end))">
+    <title>News &amp; Sport</title></programme></tv>
+    """.write(to: url, atomically: true, encoding: .utf8)
+  let program = try #require(XMLGuide.read(url)["local"]?.first)
+  #expect(program.title == "News & Sport")
+  #expect(abs(program.start.timeIntervalSince(start)) < 1)
+  #expect(program.end.timeIntervalSince(program.start) == 3600)
+  try "<tv/>".write(to: url, atomically: true, encoding: .utf8)
+  #expect(throws: (any Error).self) { try XMLGuide.read(url) }
+}
+
+@Test func asciiFoldAndRankingPreserveProviderSearch() async throws {
+  #expect(BrowserCollection.fold(" !!AC+ / TEST_1...") == "ac+ test 1")
+  #expect(BrowserCollection.fold("Été & Œuvre") == "ete oeuvre")
+  let films = ["AC+", "Radio AC+", "AC+ Talk"].map {
+    Film(url: URL(filePath: "/\($0)"), title: $0, group: "Live", source: "Fixture")
+  }
+  let index = try await BrowserCollection.build(films: films)
+  #expect(try await index.matches(text: "AC+", group: "") == [films[0], films[2], films[1]])
+}
+
+@Test func movieEditionsGroupOnlyOnUnfilteredShelf() async throws {
+  let films = ["Title [HD]", "Title [4K]", "Title"].enumerated().map { i, title in
+    Film(url: URL(filePath: "/movie-\(i)"), title: title, group: "", source: "Test", kind: .movies,
+         year: i == 2 ? 2002 : 2022)
+  }
+  let shelf = try await BrowserCollection.build(films: films, kind: .movies)
+  #expect(try await shelf.matches(text: "", group: "", groupEditions: true) == [films[0], films[2]])
+  #expect(try await shelf.matches(text: "title", group: "", groupEditions: true) == films)
+}

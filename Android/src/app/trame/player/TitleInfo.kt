@@ -25,7 +25,8 @@ internal data class EpgProgram(
     val title: String,
     val description: String?,
     val startMs: Long,
-    val endMs: Long
+    val endMs: Long,
+    val archive: Boolean = false
 ) {
     fun progressAt(nowMs: Long = System.currentTimeMillis()): Float {
         if (endMs <= startMs) return 0f
@@ -35,7 +36,8 @@ internal data class EpgProgram(
 
 internal data class EpgNowNext(
     val now: EpgProgram? = null,
-    val next: EpgProgram? = null
+    val next: EpgProgram? = null,
+    val schedule: List<EpgProgram> = emptyList()
 ) {
     val hasData get() = now != null || next != null
 }
@@ -60,7 +62,7 @@ internal object TitleInfo {
         return null
     }
 
-    fun shortEpgUrl(sourceLogin: String, streamUrl: String): String? {
+    fun shortEpgUrl(sourceLogin: String, streamUrl: String, limit: Int = 4): String? {
         val queryStart = sourceLogin.indexOf('?')
         if (queryStart < 0) return null
         val base = sourceLogin.substring(0, queryStart)
@@ -78,7 +80,7 @@ internal object TitleInfo {
         if (kept.none { it.substringBefore('=').equals("username", true) } ||
             kept.none { it.substringBefore('=').equals("password", true) }
         ) return null
-        val params = kept + listOf("action=get_short_epg", "stream_id=$streamId", "limit=4")
+        val params = kept + listOf("action=get_short_epg", "stream_id=$streamId", "limit=${limit.coerceIn(1, 48)}")
         return "$base?${params.joinToString("&")}"
     }
 
@@ -96,7 +98,7 @@ internal object TitleInfo {
         return cleanText(decoded)
     }
 
-    fun parseShortEpg(json: String, nowMs: Long = System.currentTimeMillis()): EpgNowNext? {
+    fun parseShortEpg(json: String, nowMs: Long = System.currentTimeMillis(), includeArchive: Boolean = false): EpgNowNext? {
         val trimmed = json.trim()
         if (!trimmed.startsWith("{")) return null
         return runCatching {
@@ -113,17 +115,16 @@ internal object TitleInfo {
                     ?: obj.optLong("stop_timestamp", 0L)
                 val startMs = if (startSec > 0L) startSec * 1000L else 0L
                 val endMs = if (endSec > 0L) endSec * 1000L else 0L
-                programs.add(EpgProgram(title, desc, startMs, endMs))
+                programs.add(EpgProgram(title, desc, startMs, endMs, obj.optInt("has_archive") == 1))
             }
             if (programs.isEmpty()) return null
-            val now = programs.firstOrNull { it.startMs in 1..nowMs && it.endMs > nowMs }
-                ?: programs.firstOrNull { it.endMs == 0L || it.endMs > nowMs }
-            val next = if (now != null) {
-                programs.firstOrNull { it !== now && it.startMs >= now.startMs }
-            } else {
-                programs.firstOrNull { it.startMs > nowMs }
-            }
-            if (now == null && next == null) null else EpgNowNext(now, next)
+            if (includeArchive) return EpgNowNext(schedule = programs.sortedBy { it.startMs })
+            val schedule = programs.filter { it.endMs == 0L || it.endMs > nowMs }
+                .sortedBy { it.startMs }.take(48)
+            val now = schedule.firstOrNull { it.startMs <= nowMs }
+            val next = schedule.firstOrNull { it.startMs > nowMs }
+                ?: schedule.getOrNull(1)
+            if (schedule.isEmpty()) null else EpgNowNext(now, next, schedule)
         }.getOrNull()
     }
 

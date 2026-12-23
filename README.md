@@ -12,7 +12,9 @@ On macOS, double-click the video or press `F` for immersive full screen with aut
 
 On Android and Android TV, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. Tap the video or use an Android TV remote (D-pad and media keys) to control playback, including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next / Previous episode**. On Android TV, scan a local Wi-Fi QR code from **Settings → Set up from phone** to enter Xtream or M3U credentials from your phone without typing on a remote.
 
-## 0.9.0 QA build
+## 0.9.1 QA build
+
+0.9.1 fixes an Android series sheet layout issue that could let episode rows overlap the trailer button.
 
 - **Profiles** share sources. Favorites, history, progress, track preferences, hidden categories and collections belong to each viewer. The original viewer is called Default. Backup v2 covers the current viewer's existing activity fields and sources. It omits other profiles, collections, pins, guide data and parental settings.
 - **Parental controls** use a device-wide PIN. Right-click a title on Mac or long-press on Android to hide its group for one viewer or lock it for everyone. Unlock groups in Settings. The adult filter looks for common markers in provider titles and categories. Review the catalog manually before sharing it with children. This filter cannot classify unlabelled content.

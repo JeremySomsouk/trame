@@ -180,11 +180,14 @@ struct Studio: View {
   @AppStorage("interfaceLanguage") private var language = "fr"
   @AppStorage("preferredAudioLanguage") private var preferredAudio = ""
   @AppStorage("preferredSubtitleLanguage") private var preferredSubtitle = ""
+  @AppStorage("sortOrder") private var sortOrderRaw = BrowserSortOrder.defaultOrder.rawValue
+  @AppStorage("browserGridMode") private var browserGridMode = false
   @ObservedObject var library: Library
   let playerWindow: PlaybackWindow
   @ObservedObject var updater: AppUpdater
   @ViewState private var page = Page.home
   @ViewState private var adding = false
+  @ViewState private var detailFilm: Film?
   @ViewState private var backupAction: BackupAction?
   @ViewState private var backupPassphrase = ""
   @ViewState private var backupURL: URL?
@@ -217,6 +220,11 @@ struct Studio: View {
     let key: CollectionKey
     let text: String
     let group: String
+    let sort: BrowserSortOrder
+  }
+
+  private var sortOrder: BrowserSortOrder {
+    BrowserSortOrder(rawValue: sortOrderRaw) ?? .defaultOrder
   }
 
   private var query: Query {
@@ -225,7 +233,7 @@ struct Studio: View {
         page: page, kind: page == .library ? mediaKind : nil, catalog: library.catalogRevision,
         selection: page == .recent
           ? library.recentRevision : page == .favorites ? library.favoritesRevision : 0),
-      text: search, group: group)
+      text: search, group: group, sort: sortOrder)
   }
 
   var body: some View {
@@ -259,7 +267,12 @@ struct Studio: View {
         ProgressView(tr("Ouverture de la bibliothèque…")).frame(
           maxWidth: .infinity, maxHeight: .infinity)
       } else if page == .home {
-        HomePage(library: library, loadPosters: loadPosters, play: play) { path in
+        HomePage(
+          library: library,
+          loadPosters: loadPosters,
+          play: open,
+          showDetails: { detailFilm = $0 }
+        ) { path in
           exploreFacet(path)
         }
       } else {
@@ -293,6 +306,25 @@ struct Studio: View {
         adding = false
         navigate(.library)
       }
+    }
+    .sheet(item: $detailFilm) { film in
+      MovieDetailSheet(
+        film: film,
+        library: library,
+        loadPosters: loadPosters,
+        play: play,
+        selectSimilar: { next in
+          if next.kind == .movies && next.opensEpisodes != true {
+            detailFilm = next
+          } else {
+            detailFilm = nil
+            open(next)
+          }
+        },
+        close: { detailFilm = nil }
+      )
+      .environment(\.locale, Locale(identifier: language))
+      .tint(coral)
     }
     .alert(
       tr(backupAction == .export ? "Exporter une sauvegarde chiffrée…" : "Importer une sauvegarde chiffrée…"),
@@ -499,7 +531,9 @@ struct Studio: View {
         let prefs = BackupPreferences(
           language: language,
           preferredAudio: preferredAudio,
-          preferredSubtitle: preferredSubtitle)
+          preferredSubtitle: preferredSubtitle,
+          sortOrder: sortOrder.rawValue,
+          tvGridMode: browserGridMode)
         let data = try library.exportBackup(passphrase: passphrase, preferences: prefs)
         try data.write(to: url, options: .atomic)
         library.notice = tr("Sauvegarde exportée.")
@@ -511,6 +545,10 @@ struct Studio: View {
           }
           if let audio = prefs.preferredAudio { preferredAudio = audio }
           if let sub = prefs.preferredSubtitle { preferredSubtitle = sub }
+          if let sort = prefs.sortOrder, BrowserSortOrder(rawValue: sort) != nil {
+            sortOrderRaw = sort
+          }
+          if let grid = prefs.tvGridMode { browserGridMode = grid }
         }
         library.notice = tr("Sauvegarde importée.")
       }
@@ -519,8 +557,18 @@ struct Studio: View {
     }
   }
 
+  private func open(_ film: Film) {
+    if film.kind == .movies && film.opensEpisodes != true {
+      detailFilm = film
+    } else {
+      play(film)
+    }
+  }
+
   private func play(_ film: Film) {
     let resume = library.resumePosition(for: film)
+    let liveChannels = film.kind == .live ? library.liveChannels(around: film, limit: 120) : []
+    let liveIndex = liveChannels.firstIndex(where: { $0.url == film.url })
     playerWindow.open(
       film, resumePosition: resume,
       onProgress: { [library] position, duration in
@@ -531,7 +579,10 @@ struct Studio: View {
       },
       episodeProgress: { [library] url, position, duration in
         library.recordProgress(url: url, position: position, duration: duration)
-      }
+      },
+      liveChannels: liveChannels,
+      liveChannelIndex: liveIndex,
+      library: library
     ) { [library] in
       library.played(film)
     }
@@ -610,7 +661,7 @@ struct Studio: View {
         group = ""
         return
       }
-      let result = try await snapshot.matches(text: input.text, group: input.group)
+      let result = try await snapshot.matches(text: input.text, group: input.group, sort: input.sort)
       try Task.checkCancellation()
       guard query == input else { return }
       matches = result
@@ -736,17 +787,54 @@ struct Studio: View {
                     : tr("Vos dernières lectures apparaîtront ici."))
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-          HStack {
+          HStack(spacing: 12) {
             Text(matches.count.formatted(.number.locale(InterfaceLanguage.locale)) + " " + tr(matches.count == 1 ? "titre" : "titres"))
               .font(.caption).monospacedDigit().foregroundStyle(.secondary)
             Spacer()
+            Menu {
+              ForEach(BrowserSortOrder.allCases) { option in
+                Button {
+                  sortOrderRaw = option.rawValue
+                } label: {
+                  if sortOrder == option {
+                    Label(tr(option.labelKey), systemImage: "checkmark")
+                  } else {
+                    Text(tr(option.labelKey))
+                  }
+                }
+              }
+            } label: {
+              Label(tr(sortOrder.labelKey), systemImage: "arrow.up.arrow.down")
+                .font(.caption)
+            }
+            .fixedSize()
+            .help(tr("Trier par"))
+            Picker("", selection: $browserGridMode) {
+              Image(systemName: "list.bullet").tag(false).help(tr("Liste"))
+              Image(systemName: "square.grid.2x2").tag(true).help(tr("Grille"))
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 64)
             Toggle(tr("Affiches"), isOn: $loadPosters).toggleStyle(.switch).controlSize(.mini)
               .font(.caption).foregroundStyle(.secondary)
           }
           ScrollView {
-            LazyVStack(spacing: 0) {
-              ForEach(matches) { film in
-                row(film).overlay(alignment: .bottom) { Divider() }
+            if browserGridMode {
+              LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 144, maximum: 184), spacing: 16)],
+                spacing: 18
+              ) {
+                ForEach(matches) { film in
+                  gridCard(film)
+                }
+              }
+              .padding(.bottom, 16)
+            } else {
+              LazyVStack(spacing: 0) {
+                ForEach(matches) { film in
+                  row(film).overlay(alignment: .bottom) { Divider() }
+                }
               }
             }
           }
@@ -755,10 +843,93 @@ struct Studio: View {
     }.padding(24).task(id: input) { await updateBrowser(input) }
   }
 
+  private func gridCard(_ film: Film) -> some View {
+    let isPortrait = film.artwork == nil && (film.kind == .movies || film.kind == .series)
+    let wp = library.progress(for: film)
+    let meta = [film.yearLabel, film.ratingLabel].compactMap { $0 }.joined(separator: " · ")
+    return Button {
+      open(film)
+    } label: {
+      VStack(alignment: .leading, spacing: 6) {
+        Poster(
+          film: film, loadPosters: loadPosters, maxPixelSize: 420,
+          progress: (wp?.resumePosition ?? 0) > 0 ? (wp?.fraction ?? 0) : 0
+        )
+        .aspectRatio(isPortrait ? 2.0 / 3 : 16.0 / 9, contentMode: .fill)
+        .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(.white.opacity(0.12), lineWidth: 1)
+        )
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+          Text(film.title)
+            .font(.callout.weight(.semibold))
+            .lineLimit(1)
+          Spacer(minLength: 0)
+          if library.favorite(film) {
+            Image(systemName: "heart.fill")
+              .font(.system(size: 10))
+              .foregroundStyle(coral)
+          }
+        }
+        Text(
+          meta.isEmpty
+            ? (film.group.isEmpty ? InterfaceLanguage.sourceName(film.source) : InterfaceLanguage.path(film.group))
+            : meta
+        )
+        .font(.caption)
+        .foregroundStyle(meta.isEmpty ? Color.secondary : coral.opacity(0.9))
+        .lineLimit(1)
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .contextMenu { filmContextMenu(film) }
+  }
+
+  @ViewBuilder
+  private func filmContextMenu(_ film: Film) -> some View {
+    Button(film.opensEpisodes == true ? tr("Voir les épisodes") : tr("Regarder")) {
+      play(film)
+    }
+    if film.kind == .movies && film.opensEpisodes != true {
+      Button(tr("Voir la fiche")) { detailFilm = film }
+    }
+    Button(library.favorite(film) ? tr("Retirer des favoris") : tr("Ajouter aux favoris")) {
+      library.toggle(film)
+    }
+    let facets = ([film.group].filter { !$0.isEmpty } + (film.facets ?? [])).reduce(into: [String]()) { acc, item in
+      if !acc.contains(item) { acc.append(item) }
+    }
+    if !facets.isEmpty {
+      Section(tr("Explorer")) {
+        ForEach(facets.prefix(12), id: \.self) { path in
+          Button(InterfaceLanguage.path(path)) {
+            if page == .library {
+              group = path
+            } else {
+              exploreFacet(path)
+            }
+          }
+        }
+      }
+    }
+    if film.artwork == nil {
+      Button(tr("Retirer de la bibliothèque"), role: .destructive) {
+        library.remove(film)
+      }
+    }
+  }
+
   private func row(_ film: Film) -> some View {
-    HStack {
+    let meta = [film.yearLabel, film.ratingLabel].compactMap { $0 }.joined(separator: " · ")
+    let groupLine = film.group.isEmpty
+      ? InterfaceLanguage.sourceName(film.source)
+      : InterfaceLanguage.path(film.group) + " · " + InterfaceLanguage.sourceName(film.source)
+    return HStack {
       Button {
-        play(film)
+        open(film)
       } label: {
         HStack(spacing: 14) {
           let wp = library.progress(for: film)
@@ -766,42 +937,49 @@ struct Studio: View {
             film: film, loadPosters: loadPosters,
             progress: (wp?.resumePosition ?? 0) > 0 ? (wp?.fraction ?? 0) : 0)
             .frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 4))
-          VStack(alignment: .leading, spacing: 4) {
+          VStack(alignment: .leading, spacing: 3) {
             Text(film.title).font(.headline).lineLimit(1)
-            Text(film.group.isEmpty ? InterfaceLanguage.sourceName(film.source) : InterfaceLanguage.path(film.group) + " · " + InterfaceLanguage.sourceName(film.source)).font(
-              .caption
-            ).foregroundStyle(.secondary).lineLimit(1)
+            Text(meta.isEmpty ? groupLine : meta + " · " + groupLine)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+            if film.kind == .live {
+              LiveRowEpg(film: film, library: library)
+            }
           }
           Spacer()
-          Image(systemName: "play.fill").font(.caption).foregroundStyle(.secondary)
+          Image(systemName: film.kind == .movies && film.opensEpisodes != true ? "info.circle" : "play.fill")
+            .font(.caption).foregroundStyle(.secondary)
         }.contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityLabel(tr("Lire") + " " + film.title)
       FavoriteButton(film: film, library: library)
-    }.padding(.vertical, 7).contextMenu {
-      let facets = ([film.group].filter { !$0.isEmpty } + (film.facets ?? [])).reduce(into: [String]()) { acc, item in
-        if !acc.contains(item) { acc.append(item) }
-      }
-      if !facets.isEmpty {
-        Section(tr("Explorer")) {
-          ForEach(facets.prefix(12), id: \.self) { path in
-            Button(InterfaceLanguage.path(path)) {
-              if page == .library {
-                group = path
-              } else {
-                exploreFacet(path)
-              }
-            }
-          }
-        }
-      }
-      if film.artwork == nil {
-        Button(tr("Retirer de la bibliothèque"), role: .destructive) {
-          library.remove(film)
-        }
-      }
-    }
+    }.padding(.vertical, 7).contextMenu { filmContextMenu(film) }
   }
 
+}
+
+struct LiveRowEpg: View {
+  let film: Film
+  @ObservedObject var library: Library
+  @ViewState private var epg: EpgNowNext?
+
+  var body: some View {
+    Group {
+      if let now = epg?.now {
+        Text(
+          tr("En ce moment") + " : " + now.title
+            + (epg?.next.map { " · " + tr("À suivre") + " : " + $0.title } ?? "")
+        )
+        .font(.caption2)
+        .foregroundStyle(coral.opacity(0.88))
+        .lineLimit(1)
+      }
+    }
+    .task(id: film.url) {
+      let loaded = await library.shortEpg(for: film)
+      if !Task.isCancelled { epg = loaded }
+    }
+  }
 }
 
 struct FavoriteButton: View {

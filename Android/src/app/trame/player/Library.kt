@@ -6,16 +6,56 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
-internal data class Source(val uri: Uri, val name: String, val kind: String, val id: Long = 0) {
+internal data class Source(
+    val uri: Uri,
+    val name: String,
+    val kind: String,
+    val id: Long = 0,
+    val etag: String? = null,
+    val lastModified: String? = null,
+    val syncedAt: Long = 0L
+) {
     val refreshable get() = kind == "playlist" || kind == "xtream"
 }
+
+internal enum class SortOrder(private val key: String) {
+    DEFAULT("Par défaut"),
+    RECENTLY_ADDED("Ajouts récents"),
+    TOP_RATED("Mieux notés"),
+    NEWEST_YEAR("Plus récents"),
+    ALPHA("A–Z");
+    val label get() = tr(key)
+}
+
+internal data class EpisodeProgress(
+    val seriesUrl: String,
+    val episodeUrl: String,
+    val episodeTitle: String,
+    val season: Long,
+    val episodeNum: Int,
+    val positionMs: Long,
+    val durationMs: Long,
+    val watched: Boolean
+) {
+    val progress: Float
+        get() = if (watched) 1f
+        else if (durationMs > 0L && positionMs >= 10_000L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+        else 0f
+}
+
+internal data class SeriesTrackPrefs(val audioLang: String?, val subtitleLang: String?)
 
 internal data class Title(
     val url: String, val name: String, val group: String, val source: String, val favorite: Boolean,
     val episodes: Boolean, val xtream: Boolean, val category: Category, val poster: String?,
     val progress: Float = 0f,
-    val remainingMs: Long = 0L
+    val remainingMs: Long = 0L,
+    val plot: String? = null,
+    val added: Long = 0L,
+    val rating: Float = 0f,
+    val year: Int = 0
 ) {
     val subtitle: String get() = if (group.isBlank()) InterfaceLanguage.sourceName(source) else InterfaceLanguage.path(group) + " · " + InterfaceLanguage.sourceName(source)
     val favoriteAction: String get() = if (favorite) tr("Retirer {0} des favoris", name) else tr("Ajouter {0} aux favoris", name)
@@ -30,9 +70,15 @@ internal data class Title(
     }
 
     companion object {
+        const val directColumns = """f._id, f.url, f.title, f.genre, s.name, coalesce(a.favorite,0),
+            f.episodes, (s.kind='xtream'), f.category, f.poster,
+            coalesce(a.position_ms,0), coalesce(a.duration_ms,0), f.plot,
+            f.added, f.rating, f.year"""
+
         const val columns = """min(f._id) AS _id, f.url, f.title, f.genre, s.name, coalesce(a.favorite,0),
             max(f.episodes), max(s.kind='xtream'), f.category, max(f.poster),
-            coalesce(a.position_ms,0), coalesce(a.duration_ms,0)"""
+            coalesce(a.position_ms,0), coalesce(a.duration_ms,0), max(f.plot),
+            max(f.added), max(f.rating), max(f.year)"""
 
         fun read(c: Cursor): Title {
             val posMs = c.getLong(10)
@@ -43,11 +89,13 @@ internal data class Title(
             val leftMs = if (progress > 0f && durMs > posMs) durMs - posMs else 0L
             val cleanTitle = c.getString(2).replace('\n', ' ').replace('\r', ' ').trim()
             val cleanGroup = c.getString(3).replace('\n', ' ').replace('\r', ' ').trim()
+            val rawPlot = if (c.isNull(12)) null else c.getString(12)
             return Title(
                 c.getString(1), cleanTitle, cleanGroup, c.getString(4), c.getInt(5) != 0,
                 c.getInt(6) != 0, c.getInt(7) != 0,
                 Category.entries.find { it.code == c.getInt(8) } ?: Category.ALL, c.getString(9),
-                progress, leftMs
+                progress, leftMs, TitleInfo.cleanText(rawPlot),
+                c.getLong(13), c.getFloat(14), c.getInt(15)
             )
         }
     }
@@ -56,17 +104,28 @@ internal data class Title(
 internal data class HomeFeed(
     val recent: List<Title>,
     val recommendations: List<Title>,
-    val discover: List<QuickFilter> = emptyList()
+    val discover: List<QuickFilter> = emptyList(),
+    val continueWatching: List<Title> = emptyList(),
+    val recentMovies: List<Title> = emptyList(),
+    val recentSeries: List<Title> = emptyList(),
+    val favorites: List<Title> = emptyList()
 )
 
 internal class Library private constructor(private val app: Context) :
-    SQLiteOpenHelper(app, "library.db", null, 9) {
+    SQLiteOpenHelper(app, "library.db", null, 12) {
     companion object {
         val writes = Executors.newSingleThreadExecutor()
         private var instance: Library? = null
         @Synchronized fun open(context: Context): Library =
             instance ?: Library(context.applicationContext).also { instance = it }
     }
+
+    private val catalogVersion = AtomicInteger(0)
+    @Volatile private var scopeLogins: Map<String, String> = emptyMap()
+    @Volatile private var scopeLoginsLoaded = false
+    private data class HomeCacheKey(val version: Int, val playedCount: Long, val favCount: Long)
+    private data class HomeCacheValue(val key: HomeCacheKey, val recommendations: List<Title>, val discover: List<QuickFilter>)
+    @Volatile private var homeCache: HomeCacheValue? = null
 
     init { setWriteAheadLoggingEnabled(true) }
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
@@ -151,28 +210,202 @@ internal class Library private constructor(private val app: Context) :
                 }
             }
         }
+        if (old < 10) {
+            db.execSQL("ALTER TABLE film ADD COLUMN plot TEXT")
+            createTitleInfo(db)
+            for (edition in editions) {
+                db.execSQL("UPDATE film SET plot=? WHERE source=1 AND url=?", arrayOf<Any>(edition.plot, edition.url))
+            }
+        }
+        if (old < 11) {
+            db.execSQL("ALTER TABLE film ADD COLUMN added INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE film ADD COLUMN rating REAL NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE film ADD COLUMN year INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE title_info ADD COLUMN trailer TEXT")
+            createEpisodeAndTrackTables(db)
+        }
+        if (old < 12) {
+            db.execSQL("ALTER TABLE source ADD COLUMN etag TEXT")
+            db.execSQL("ALTER TABLE source ADD COLUMN last_modified TEXT")
+            db.execSQL("ALTER TABLE source ADD COLUMN synced_at INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE film ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 1")
+            migrateCredentialFreeUrls(db)
+            recomputePrimaryFlags(db)
+            createPrimaryIndexes(db)
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE source (id INTEGER PRIMARY KEY, uri TEXT UNIQUE, name TEXT NOT NULL,
-            kind TEXT NOT NULL, poster_pending INTEGER NOT NULL DEFAULT 0)""")
+            kind TEXT NOT NULL, poster_pending INTEGER NOT NULL DEFAULT 0,
+            etag TEXT, last_modified TEXT, synced_at INTEGER NOT NULL DEFAULT 0)""")
         db.execSQL("""CREATE TABLE film (_id INTEGER PRIMARY KEY, source INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
-            url TEXT NOT NULL, title TEXT NOT NULL, genre TEXT NOT NULL, episodes INTEGER NOT NULL DEFAULT 0, category INTEGER NOT NULL DEFAULT 0, poster TEXT, UNIQUE(source,url))""")
+            url TEXT NOT NULL, title TEXT NOT NULL, genre TEXT NOT NULL, episodes INTEGER NOT NULL DEFAULT 0,
+            category INTEGER NOT NULL DEFAULT 0, poster TEXT, plot TEXT,
+            added INTEGER NOT NULL DEFAULT 0, rating REAL NOT NULL DEFAULT 0, year INTEGER NOT NULL DEFAULT 0,
+            is_primary INTEGER NOT NULL DEFAULT 1,
+            UNIQUE(source,url))""")
         createFacets(db)
+        createTitleInfo(db)
+        createEpisodeAndTrackTables(db)
         db.execSQL("CREATE INDEX film_url ON film(url)")
         db.execSQL("CREATE TABLE activity (url TEXT PRIMARY KEY, favorite INTEGER DEFAULT 0, played INTEGER DEFAULT 0, position_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0)")
         createIndexesAndSearch(db)
         db.execSQL("INSERT INTO source(id,uri,name,kind) VALUES(1,'editions','Éditions Trame','edition')")
         for (edition in editions) {
-            db.execSQL("INSERT INTO film(source,url,title,genre,category) VALUES(1,?,?,'Études de mouvement',?)",
-                arrayOf<Any>(edition.url, edition.title, Category.MOVIES.code))
+            db.execSQL("INSERT INTO film(source,url,title,genre,category,plot) VALUES(1,?,?,'Études de mouvement',?,?)",
+                arrayOf<Any>(edition.url, edition.title, Category.MOVIES.code, edition.plot))
         }
         rebuildSearchIndex(db)
+    }
+
+    private fun migrateCredentialFreeUrls(db: SQLiteDatabase) {
+        // 1. film(url) with UNIQUE(source, url)
+        db.compileStatement("UPDATE OR IGNORE film SET url=? WHERE _id=?").use { update ->
+            val collisions = mutableListOf<Long>()
+            db.rawQuery(
+                """SELECT _id, url FROM film
+                   WHERE url LIKE 'http%'
+                   AND (url LIKE '%/live/%' OR url LIKE '%/movie/%' OR url LIKE '%/series/%' OR lower(url) LIKE '%/player_api.php?%')""",
+                null
+            ).use { rows ->
+                while (rows.moveToNext()) {
+                    val id = rows.getLong(0)
+                    val raw = rows.getString(1)
+                    val redacted = XtreamUrl.redact(raw)
+                    if (redacted != raw) {
+                        update.bindString(1, redacted)
+                        update.bindLong(2, id)
+                        val changed = update.executeUpdateDelete()
+                        if (changed == 0) collisions.add(id)
+                    }
+                }
+            }
+            if (collisions.isNotEmpty()) {
+                db.compileStatement("DELETE FROM film WHERE _id=?").use { del ->
+                    for (id in collisions) {
+                        del.bindLong(1, id)
+                        del.executeUpdateDelete()
+                    }
+                }
+            }
+        }
+        // 2. Single-column PRIMARY KEY tables: activity, title_info, series_tracks
+        for ((table, col) in listOf("activity" to "url", "title_info" to "url", "series_tracks" to "series_url")) {
+            val dupes = mutableListOf<String>()
+            db.compileStatement("UPDATE OR IGNORE $table SET $col=? WHERE $col=?").use { update ->
+                db.rawQuery("SELECT $col FROM $table WHERE $col LIKE 'http%'", null).use { rows ->
+                    while (rows.moveToNext()) {
+                        val raw = rows.getString(0)
+                        val redacted = XtreamUrl.redact(raw)
+                        if (redacted != raw) {
+                            update.bindString(1, redacted)
+                            update.bindString(2, raw)
+                            if (update.executeUpdateDelete() == 0) dupes.add(raw)
+                        }
+                    }
+                }
+            }
+            if (dupes.isNotEmpty()) {
+                db.compileStatement("DELETE FROM $table WHERE $col=?").use { del ->
+                    for (raw in dupes) {
+                        del.bindString(1, raw)
+                        del.executeUpdateDelete()
+                    }
+                }
+            }
+        }
+        // 3. episode_progress(series_url, episode_url)
+        val epDupes = mutableListOf<Pair<String, String>>()
+        db.compileStatement("UPDATE OR IGNORE episode_progress SET series_url=?, episode_url=? WHERE series_url=? AND episode_url=?").use { update ->
+            db.rawQuery(
+                "SELECT series_url, episode_url FROM episode_progress WHERE series_url LIKE 'http%' OR episode_url LIKE 'http%'",
+                null
+            ).use { rows ->
+                while (rows.moveToNext()) {
+                    val sRaw = rows.getString(0)
+                    val eRaw = rows.getString(1)
+                    val sNew = XtreamUrl.redact(sRaw)
+                    val eNew = XtreamUrl.redact(eRaw)
+                    if (sNew != sRaw || eNew != eRaw) {
+                        update.bindString(1, sNew)
+                        update.bindString(2, eNew)
+                        update.bindString(3, sRaw)
+                        update.bindString(4, eRaw)
+                        if (update.executeUpdateDelete() == 0) epDupes.add(sRaw to eRaw)
+                    }
+                }
+            }
+        }
+        if (epDupes.isNotEmpty()) {
+            db.compileStatement("DELETE FROM episode_progress WHERE series_url=? AND episode_url=?").use { del ->
+                for ((sRaw, eRaw) in epDupes) {
+                    del.bindString(1, sRaw)
+                    del.bindString(2, eRaw)
+                    del.executeUpdateDelete()
+                }
+            }
+        }
+    }
+
+    private fun recomputePrimaryFlags(db: SQLiteDatabase) {
+        db.execSQL(
+            """UPDATE film SET is_primary = CASE
+                WHEN _id = (SELECT f2._id FROM film f2 WHERE f2.url = film.url ORDER BY f2.source DESC, f2._id ASC LIMIT 1)
+                THEN 1 ELSE 0 END
+               WHERE url IN (SELECT url FROM film GROUP BY url HAVING count(*) > 1)
+                  OR (is_primary = 0 AND NOT EXISTS (SELECT 1 FROM film f2 WHERE f2.url = film.url AND f2.is_primary = 1))"""
+        )
+    }
+
+    private fun createPrimaryIndexes(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS film_primary_added ON film(is_primary, category, added DESC, _id DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS film_primary_rating ON film(is_primary, category, rating DESC, year DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS film_primary_year ON film(is_primary, category, year DESC, added DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS film_primary_title ON film(is_primary, category, title COLLATE NOCASE)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS film_primary_source ON film(is_primary, source, _id)")
+    }
+
+    private fun createTitleInfo(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS title_info (
+            url TEXT PRIMARY KEY,
+            plot TEXT,
+            genres TEXT,
+            director TEXT,
+            cast_names TEXT,
+            year TEXT,
+            rating TEXT,
+            duration TEXT,
+            trailer TEXT,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )""")
+    }
+
+    private fun createEpisodeAndTrackTables(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS episode_progress (
+            series_url TEXT NOT NULL,
+            episode_url TEXT NOT NULL,
+            episode_title TEXT NOT NULL,
+            season INTEGER NOT NULL DEFAULT 0,
+            episode_num INTEGER NOT NULL DEFAULT 0,
+            position_ms INTEGER NOT NULL DEFAULT 0,
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            watched INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(series_url, episode_url)
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS episode_progress_series ON episode_progress(series_url, updated_at DESC)")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS series_tracks (
+            series_url TEXT PRIMARY KEY,
+            audio_lang TEXT,
+            subtitle_lang TEXT
+        )""")
     }
 
     private fun createIndexesAndSearch(db: SQLiteDatabase) {
         db.execSQL("CREATE INDEX IF NOT EXISTS film_source_cat_genre ON film(source, category, genre)")
         db.execSQL("CREATE INDEX IF NOT EXISTS film_cat_genre ON film(category, genre)")
+        createPrimaryIndexes(db)
         try {
             db.execSQL("DROP TRIGGER IF EXISTS film_fts_delete")
             db.execSQL("DROP TABLE IF EXISTS film_fts")
@@ -216,11 +449,41 @@ internal class Library private constructor(private val app: Context) :
         return try { block(db).also { db.setTransactionSuccessful() } } finally { db.endTransaction() }
     }
 
-    fun load(source: Source): Long {
-        if (source.kind == "media") return replace(source) { sink ->
-            sink.item(source.uri.toString(), source.name, "", mediaCategory(source.uri), false, null, "")
+    private fun refreshScopeLogins(db: SQLiteDatabase = readableDatabase) {
+        val map = linkedMapOf<String, String>()
+        db.rawQuery(
+            "SELECT uri FROM source WHERE kind='xtream' OR lower(uri) LIKE '%/player_api.php?%' ORDER BY id DESC",
+            null
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                val plain = Vault.unprotectLocal(rows.getString(0))
+                val scope = XtreamUrl.scopeKey(plain)
+                if (scope != null && scope !in map) {
+                    map[scope] = plain
+                }
+            }
         }
-        return Catalog.withRows(app, source) { rows -> replace(source, rows) }
+        scopeLogins = map
+        scopeLoginsLoaded = true
+    }
+
+    fun load(source: Source): Long {
+        if (source.kind == "media") return replace(source, { sink ->
+            sink.item(source.uri.toString(), source.name, "", mediaCategory(source.uri), false, null, "")
+        }, SyncMeta())
+        val prevMeta = if (source.etag != null || source.lastModified != null) {
+            SyncMeta(source.etag, source.lastModified)
+        } else null
+        return try {
+            Catalog.withRows(app, source, prevMeta) { rows, meta -> replace(source, rows, meta) }
+        } catch (_: NotModifiedException) {
+            if (source.id > 0) {
+                transaction { db ->
+                    db.execSQL("UPDATE source SET synced_at=? WHERE id=?", arrayOf<Any>(System.currentTimeMillis(), source.id))
+                }
+            }
+            source.id
+        }
     }
 
     private fun findSourceId(db: SQLiteDatabase, plainUri: String): Long? =
@@ -231,8 +494,9 @@ internal class Library private constructor(private val app: Context) :
             null
         }
 
-    private fun replace(source: Source, rows: MediaRows) = transaction { db ->
+    private fun replace(source: Source, rows: MediaRows, meta: SyncMeta = SyncMeta()) = transaction { db ->
         val plainUri = source.uri.toString()
+        val isXtream = source.kind == "xtream" || source.uri.lastPathSegment.equals("player_api.php", true)
         val existingId = findSourceId(db, plainUri)
         val id = existingId ?: run {
             val storedUri = if (source.kind == "playlist" || source.kind == "xtream") {
@@ -245,31 +509,59 @@ internal class Library private constructor(private val app: Context) :
                 stmt.executeInsert()
             }
         }
+        val ftsAvailable = hasFts(db)
+        if (ftsAvailable) {
+            db.execSQL("DROP TRIGGER IF EXISTS film_fts_delete")
+            db.execSQL("DELETE FROM film_fts WHERE rowid IN (SELECT _id FROM film WHERE source=?)", arrayOf(id))
+        }
         db.execSQL("DELETE FROM film WHERE source=?", arrayOf(id))
-        val ftsInsert = if (hasFts(db)) {
+        val ftsInsert = if (ftsAvailable) {
             db.compileStatement("INSERT OR REPLACE INTO film_fts(rowid,title,taxonomy,facets) VALUES(?,?,?,?)")
         } else null
+        val facetInsert = db.compileStatement("INSERT OR IGNORE INTO facet(film_id,path) VALUES(?,?)")
         try {
-            db.compileStatement("INSERT OR IGNORE INTO film(source,url,title,genre,episodes,category,poster) VALUES(?,?,?,?,?,?,?)").use { insert ->
+            db.compileStatement("INSERT OR IGNORE INTO film(source,url,title,genre,episodes,category,poster,plot,added,rating,year,is_primary) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)").use { insert ->
                 insert.bindLong(1, id)
                 var any = false
                 val add = object : MediaSink {
                     override fun reset() {
+                        if (ftsAvailable) {
+                            db.execSQL("DELETE FROM film_fts WHERE rowid IN (SELECT _id FROM film WHERE source=?)", arrayOf(id))
+                        }
                         db.execSQL("DELETE FROM film WHERE source=?", arrayOf(id))
                         any = false
                     }
-                    override fun item(url: String, title: String, group: String, category: Int, opensEpisodes: Boolean, poster: String?, facets: String) {
-                        insert.bindString(2, url)
+                    override fun item(
+                        url: String, title: String, group: String, category: Int, opensEpisodes: Boolean,
+                        poster: String?, facets: String, plot: String?, added: Long, rating: Float, year: Int
+                    ) {
+                        val storedUrl = if (isXtream) XtreamUrl.redact(url) else url
+                        insert.bindString(2, storedUrl)
                         insert.bindString(3, title)
                         insert.bindString(4, group)
                         insert.bindLong(5, if (opensEpisodes) 1 else 0)
                         insert.bindLong(6, category.toLong())
                         if (poster == null) insert.bindNull(7) else insert.bindString(7, poster)
+                        if (plot.isNullOrBlank()) insert.bindNull(8) else insert.bindString(8, plot)
+                        insert.bindLong(9, added)
+                        insert.bindDouble(10, rating.toDouble())
+                        insert.bindLong(11, year.toLong())
                         val filmId = insert.executeInsert()
                         if (filmId >= 0) {
                             if (facets.isNotEmpty()) {
-                                for (path in facets.lineSequence().filter { it.isNotBlank() }) {
-                                    db.execSQL("INSERT OR IGNORE INTO facet(film_id,path) VALUES(?,?)", arrayOf<Any>(filmId, path))
+                                facetInsert.bindLong(1, filmId)
+                                var start = 0
+                                val len = facets.length
+                                while (start < len) {
+                                    val nl = facets.indexOf('\n', start).let { if (it < 0) len else it }
+                                    if (nl > start) {
+                                        val path = facets.substring(start, nl)
+                                        if (path.isNotBlank()) {
+                                            facetInsert.bindString(2, path)
+                                            facetInsert.executeInsert()
+                                        }
+                                    }
+                                    start = nl + 1
                                 }
                             }
                             if (ftsInsert != null) {
@@ -287,22 +579,47 @@ internal class Library private constructor(private val app: Context) :
                 if (!any) throw SourceError(tr("Aucun titre lisible dans cette source."))
             }
         } finally {
+            facetInsert.close()
             ftsInsert?.close()
+            if (ftsAvailable) {
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS film_fts_delete AFTER DELETE ON film BEGIN DELETE FROM film_fts WHERE rowid=old._id; END")
+            }
         }
+        recomputePrimaryFlags(db)
         db.execSQL("DELETE FROM activity WHERE NOT EXISTS (SELECT 1 FROM film WHERE film.url=activity.url)")
-        db.execSQL("UPDATE source SET kind=?,name=?,poster_pending=0 WHERE id=?", arrayOf<Any>(source.kind, source.name, id))
+        db.compileStatement("UPDATE source SET kind=?,name=?,poster_pending=0,etag=?,last_modified=?,synced_at=? WHERE id=?").use { stmt ->
+            stmt.bindString(1, source.kind)
+            stmt.bindString(2, source.name)
+            if (meta.etag == null) stmt.bindNull(3) else stmt.bindString(3, meta.etag)
+            if (meta.lastModified == null) stmt.bindNull(4) else stmt.bindString(4, meta.lastModified)
+            stmt.bindLong(5, System.currentTimeMillis())
+            stmt.bindLong(6, id)
+            stmt.executeUpdateDelete()
+        }
+        catalogVersion.incrementAndGet()
+        refreshScopeLogins(db)
         id
     }
 
     fun pendingPosters(): List<Source> = readableDatabase.rawQuery(
-        "SELECT uri,name,kind,id FROM source WHERE poster_pending=1 ORDER BY id DESC", null
+        "SELECT uri,name,kind,id,etag,last_modified,synced_at FROM source WHERE poster_pending=1 ORDER BY id DESC", null
     ).use { rows -> buildList {
         while (rows.moveToNext()) {
-            add(Source(Uri.parse(Vault.unprotectLocal(rows.getString(0))), rows.getString(1), rows.getString(2), rows.getLong(3)))
+            add(
+                Source(
+                    Uri.parse(Vault.unprotectLocal(rows.getString(0))),
+                    rows.getString(1),
+                    rows.getString(2),
+                    rows.getLong(3),
+                    if (rows.isNull(4)) null else rows.getString(4),
+                    if (rows.isNull(5)) null else rows.getString(5),
+                    rows.getLong(6)
+                )
+            )
         }
     } }
 
-    fun recoverPosters(source: Source) = Catalog.withRows(app, source) { rows ->
+    fun recoverPosters(source: Source) = Catalog.withRows(app, source) { rows, _ ->
         transaction { db ->
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             // A refresh or removal can finish while the catalogue is downloading.
@@ -310,17 +627,21 @@ internal class Library private constructor(private val app: Context) :
             val pending = db.rawQuery("SELECT 1 FROM source WHERE id=? AND poster_pending=1", args)
                 .use { it.moveToFirst() }
             if (!pending) return@transaction
+            val isXtream = source.kind == "xtream" || source.uri.lastPathSegment.equals("player_api.php", true)
             db.compileStatement("UPDATE film SET poster=? WHERE source=? AND url=?").use { update ->
                 update.bindLong(2, source.id)
                 rows(object : MediaSink {
                     override fun reset() {
                         db.execSQL("UPDATE film SET poster=NULL WHERE source=?", arrayOf(source.id))
                     }
-                    override fun item(url: String, title: String, group: String, category: Int, opensEpisodes: Boolean, poster: String?, facets: String) {
+                    override fun item(
+                        url: String, title: String, group: String, category: Int, opensEpisodes: Boolean,
+                        poster: String?, facets: String, plot: String?, added: Long, rating: Float, year: Int
+                    ) {
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
                         if (poster == null) return
                         update.bindString(1, poster)
-                        update.bindString(3, url)
+                        update.bindString(3, if (isXtream) XtreamUrl.redact(url) else url)
                         update.executeUpdateDelete()
                     }
                 })
@@ -330,7 +651,7 @@ internal class Library private constructor(private val app: Context) :
     }
 
     fun list(page: Page, text: String = "", sourceId: Long? = null, category: Category = Category.ALL,
-             group: String = ""): Cursor {
+             group: String = "", sortOrder: SortOrder = SortOrder.DEFAULT): Cursor {
         val conditions = mutableListOf<String>()
         val args = mutableListOf<String>()
         when (page) {
@@ -341,6 +662,8 @@ internal class Library private constructor(private val app: Context) :
         if (sourceId != null) {
             conditions.add("f.source=?")
             args.add(sourceId.toString())
+        } else {
+            conditions.add("f.is_primary=1")
         }
         if (category != Category.ALL) {
             conditions.add("f.category=?")
@@ -368,22 +691,29 @@ internal class Library private constructor(private val app: Context) :
         }
 
         val where = if (conditions.isEmpty()) "" else "WHERE " + conditions.joinToString(" AND ")
+        val orderSql = when {
+            page == Page.RECENT && sortOrder == SortOrder.DEFAULT -> "a.played DESC"
+            sortOrder == SortOrder.RECENTLY_ADDED -> "f.added DESC, f._id DESC"
+            sortOrder == SortOrder.TOP_RATED -> "f.rating DESC, f.year DESC, f.title COLLATE NOCASE"
+            sortOrder == SortOrder.NEWEST_YEAR -> "f.year DESC, f.added DESC, f.title COLLATE NOCASE"
+            sortOrder == SortOrder.ALPHA -> "f.title COLLATE NOCASE ASC"
+            ftsMatch != null -> "m.score, f._id"
+            else -> "s.id DESC, f._id"
+        }
         if (ftsMatch != null) {
-            val sort = if (page == Page.RECENT) "a.played DESC" else "min(m.score), _id"
             val sql = """WITH matched AS (
                     SELECT rowid AS film_id, bm25(film_fts, 10.0, 3.5, 2.0) AS score
                     FROM film_fts WHERE film_fts MATCH ?
                 )
-                SELECT ${Title.columns} FROM matched m
+                SELECT ${Title.directColumns} FROM matched m
                 JOIN film f ON f._id=m.film_id
                 JOIN source s ON s.id=f.source
                 LEFT JOIN activity a ON a.url=f.url
-                $where GROUP BY f.url ORDER BY $sort"""
+                $where ORDER BY $orderSql"""
             return db.rawQuery(sql, (listOf(ftsMatch) + args).toTypedArray())
         }
-        val sort = if (page == Page.RECENT) "a.played DESC" else "s.id DESC, _id"
-        val sql = """SELECT ${Title.columns} FROM film f JOIN source s ON s.id=f.source LEFT JOIN activity a ON a.url=f.url
-            $where GROUP BY f.url ORDER BY $sort"""
+        val sql = """SELECT ${Title.directColumns} FROM film f JOIN source s ON s.id=f.source LEFT JOIN activity a ON a.url=f.url
+            $where ORDER BY $orderSql"""
         return db.rawQuery(sql, args.toTypedArray())
     }
 
@@ -395,43 +725,75 @@ internal class Library private constructor(private val app: Context) :
         fun titles(sql: String): List<Title> = db.rawQuery(sql, null).use { rows ->
             buildList { while (rows.moveToNext()) add(Title.read(rows)) }
         }
-        val recent = titles("""SELECT ${Title.columns} FROM activity a JOIN film f ON f.url=a.url
+        val recent = titles("""SELECT ${Title.directColumns} FROM activity a JOIN film f ON f.url=a.url AND f.is_primary=1
             JOIN source s ON s.id=f.source WHERE a.played>0 AND $eligible
-            GROUP BY f.url ORDER BY a.played DESC, _id LIMIT 8""")
-        val recommendations = titles("""WITH RECURSIVE tastes AS (
-                SELECT f.genre, f.category FROM activity a JOIN film f ON f.url=a.url
-                JOIN source s ON s.id=f.source WHERE (a.played>0 OR a.favorite=1) AND $eligible
-            ), matching_facets AS (
-                SELECT DISTINCT candidate.film_id FROM facet candidate JOIN (
-                    SELECT DISTINCT x.path FROM activity a JOIN film f ON f.url=a.url
-                    JOIN source s ON s.id=f.source JOIN facet x ON x.film_id=f._id
-                    WHERE (a.played>0 OR a.favorite=1) AND $eligible AND x.path NOT LIKE 'Années › %'
-                    AND x.path NOT LIKE 'Éditions annoncées › %'
-                ) taste ON taste.path=candidate.path
-            ), paths(genre,category,branch,rest,depth) AS (
-                SELECT DISTINCT genre,category,'',genre,0 FROM film WHERE instr(genre,' › ')>0
-                UNION ALL
-                SELECT genre,category,
-                    branch || CASE WHEN depth=0 THEN '' ELSE ' › ' END || substr(rest,1,instr(rest,' › ')-1),
-                    substr(rest,instr(rest,' › ')+3),depth+1
-                FROM paths WHERE instr(rest,' › ')>0
-            ), preferred AS (
-                SELECT DISTINCT p.branch,p.category FROM paths p JOIN tastes t
-                ON t.genre=p.genre AND t.category=p.category WHERE p.depth>0
-            ), related AS (
-                SELECT p.genre,p.category,max(p.depth) AS depth FROM paths p JOIN preferred t
-                ON t.branch=p.branch AND t.category=p.category GROUP BY p.genre,p.category
-            )
-            SELECT ${Title.columns} FROM film f JOIN source s ON s.id=f.source LEFT JOIN activity a ON a.url=f.url
-            LEFT JOIN related r ON r.genre=f.genre AND r.category=f.category
-            WHERE coalesce(a.played,0)=0 AND f.title NOT GLOB '###*###' AND $eligible GROUP BY f.url
-            ORDER BY min(CASE
-                WHEN f._id IN (SELECT film_id FROM matching_facets) OR (f.genre<>'' AND f.genre IN (SELECT genre FROM tastes)) THEN -1000000
-                WHEN r.depth IS NOT NULL THEN -r.depth
-                WHEN f.category<>0 AND f.category IN (SELECT category FROM tastes) THEN 1
-                ELSE 2 END), _id LIMIT 8""")
-        val discover = if (imported) quickFilters(null, Category.ALL, "", limit = 8) else emptyList()
-        return HomeFeed(recent, recommendations, discover)
+            ORDER BY a.played DESC, f._id LIMIT 8""")
+
+        val playedCount = db.rawQuery("SELECT count(*) FROM activity WHERE played>0", null).use {
+            if (it.moveToFirst()) it.getLong(0) else 0L
+        }
+        val favCount = db.rawQuery("SELECT count(*) FROM activity WHERE favorite=1", null).use {
+            if (it.moveToFirst()) it.getLong(0) else 0L
+        }
+        val cacheKey = HomeCacheKey(catalogVersion.get(), playedCount, favCount)
+        val cached = homeCache?.takeIf { it.key == cacheKey }
+        val recommendations: List<Title>
+        val discover: List<QuickFilter>
+        if (cached != null) {
+            recommendations = cached.recommendations
+            discover = cached.discover
+        } else {
+            recommendations = titles("""WITH RECURSIVE tastes AS (
+                    SELECT f.genre, f.category FROM activity a JOIN film f ON f.url=a.url AND f.is_primary=1
+                    JOIN source s ON s.id=f.source WHERE (a.played>0 OR a.favorite=1) AND $eligible
+                ), matching_facets AS (
+                    SELECT DISTINCT candidate.film_id FROM facet candidate JOIN (
+                        SELECT DISTINCT x.path FROM activity a JOIN film f ON f.url=a.url AND f.is_primary=1
+                        JOIN source s ON s.id=f.source JOIN facet x ON x.film_id=f._id
+                        WHERE (a.played>0 OR a.favorite=1) AND $eligible AND x.path NOT LIKE 'Années › %'
+                        AND x.path NOT LIKE 'Éditions annoncées › %'
+                    ) taste ON taste.path=candidate.path
+                ), paths(genre,category,branch,rest,depth) AS (
+                    SELECT DISTINCT genre,category,'',genre,0 FROM film WHERE instr(genre,' › ')>0
+                    UNION ALL
+                    SELECT genre,category,
+                        branch || CASE WHEN depth=0 THEN '' ELSE ' › ' END || substr(rest,1,instr(rest,' › ')-1),
+                        substr(rest,instr(rest,' › ')+3),depth+1
+                    FROM paths WHERE instr(rest,' › ')>0
+                ), preferred AS (
+                    SELECT DISTINCT p.branch,p.category FROM paths p JOIN tastes t
+                    ON t.genre=p.genre AND t.category=p.category WHERE p.depth>0
+                ), related AS (
+                    SELECT p.genre,p.category,max(p.depth) AS depth FROM paths p JOIN preferred t
+                    ON t.branch=p.branch AND t.category=p.category GROUP BY p.genre,p.category
+                )
+                SELECT ${Title.directColumns} FROM film f JOIN source s ON s.id=f.source LEFT JOIN activity a ON a.url=f.url
+                LEFT JOIN related r ON r.genre=f.genre AND r.category=f.category
+                WHERE f.is_primary=1 AND coalesce(a.played,0)=0 AND f.title NOT GLOB '###*###' AND $eligible
+                ORDER BY CASE
+                    WHEN f._id IN (SELECT film_id FROM matching_facets) OR (f.genre<>'' AND f.genre IN (SELECT genre FROM tastes)) THEN -1000000
+                    WHEN r.depth IS NOT NULL THEN -r.depth
+                    WHEN f.category<>0 AND f.category IN (SELECT category FROM tastes) THEN 1
+                    ELSE 2 END, f._id LIMIT 8""")
+            discover = if (imported) quickFilters(null, Category.ALL, "", limit = 8) else emptyList()
+            homeCache = HomeCacheValue(cacheKey, recommendations, discover)
+        }
+        val continueWatching = titles("""SELECT ${Title.directColumns} FROM activity a JOIN film f ON f.url=a.url AND f.is_primary=1
+            JOIN source s ON s.id=f.source
+            WHERE a.duration_ms>0 AND a.position_ms>=10000 AND a.position_ms < a.duration_ms * 0.92 AND $eligible
+            ORDER BY a.played DESC, f._id LIMIT 10""")
+        val recentMovies = if (imported) titles("""SELECT ${Title.directColumns} FROM film f JOIN source s ON s.id=f.source
+            LEFT JOIN activity a ON a.url=f.url
+            WHERE f.is_primary=1 AND f.category=${Category.MOVIES.code} AND f.title NOT GLOB '###*###' AND $eligible
+            ORDER BY f.added DESC, f.year DESC, f._id DESC LIMIT 10""") else emptyList()
+        val recentSeries = if (imported) titles("""SELECT ${Title.directColumns} FROM film f JOIN source s ON s.id=f.source
+            LEFT JOIN activity a ON a.url=f.url
+            WHERE f.is_primary=1 AND f.category=${Category.SERIES.code} AND f.title NOT GLOB '###*###' AND $eligible
+            ORDER BY f.added DESC, f.year DESC, f._id DESC LIMIT 10""") else emptyList()
+        val favorites = titles("""SELECT ${Title.directColumns} FROM activity a JOIN film f ON f.url=a.url AND f.is_primary=1
+            JOIN source s ON s.id=f.source WHERE a.favorite=1 AND $eligible
+            ORDER BY a.played DESC, f.title COLLATE NOCASE LIMIT 10""")
+        return HomeFeed(recent, recommendations, discover, continueWatching, recentMovies, recentSeries, favorites)
     }
 
     fun quickFilters(
@@ -480,8 +842,9 @@ internal class Library private constructor(private val app: Context) :
 
     fun facetsForTitle(url: String, sourceId: Long? = null): List<String> {
         val db = readableDatabase
+        val key = XtreamUrl.redact(url)
         val sourceClause = if (sourceId != null) " AND f.source=?" else ""
-        val args = listOfNotNull(url, sourceId?.toString()).toTypedArray()
+        val args = listOfNotNull(key, sourceId?.toString()).toTypedArray()
         val found = linkedSetOf<String>()
         db.rawQuery("SELECT DISTINCT f.genre FROM film f WHERE f.url=? AND f.genre<>''$sourceClause", args).use { rows ->
             while (rows.moveToNext()) found.add(rows.getString(0))
@@ -495,6 +858,233 @@ internal class Library private constructor(private val app: Context) :
         return found.toList()
     }
 
+    fun cachedInfo(url: String): TitleDetails? = readableDatabase.rawQuery(
+        "SELECT plot, genres, director, cast_names, year, rating, duration, trailer FROM title_info WHERE url=?",
+        arrayOf(XtreamUrl.redact(url))
+    ).use { c ->
+        if (!c.moveToFirst()) return@use null
+        TitleDetails(
+            plot = if (c.isNull(0)) null else c.getString(0),
+            genres = if (c.isNull(1)) null else c.getString(1),
+            director = if (c.isNull(2)) null else c.getString(2),
+            cast = if (c.isNull(3)) null else c.getString(3),
+            year = if (c.isNull(4)) null else c.getString(4),
+            rating = if (c.isNull(5)) null else c.getString(5),
+            duration = if (c.isNull(6)) null else c.getString(6),
+            trailer = if (c.isNull(7)) null else c.getString(7),
+            remoteLoaded = true
+        )
+    }
+
+    fun saveInfo(url: String, details: TitleDetails) = transaction { db ->
+        db.compileStatement(
+            """INSERT OR REPLACE INTO title_info(url, plot, genres, director, cast_names, year, rating, duration, trailer, updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?)"""
+        ).use { stmt ->
+            stmt.bindString(1, XtreamUrl.redact(url))
+            if (details.plot == null) stmt.bindNull(2) else stmt.bindString(2, details.plot)
+            if (details.genres == null) stmt.bindNull(3) else stmt.bindString(3, details.genres)
+            if (details.director == null) stmt.bindNull(4) else stmt.bindString(4, details.director)
+            if (details.cast == null) stmt.bindNull(5) else stmt.bindString(5, details.cast)
+            if (details.year == null) stmt.bindNull(6) else stmt.bindString(6, details.year)
+            if (details.rating == null) stmt.bindNull(7) else stmt.bindString(7, details.rating)
+            if (details.duration == null) stmt.bindNull(8) else stmt.bindString(8, details.duration)
+            if (details.trailer == null) stmt.bindNull(9) else stmt.bindString(9, details.trailer)
+            stmt.bindLong(10, System.currentTimeMillis())
+            stmt.executeInsert()
+        }
+    }
+
+    fun similarTitles(item: Title, limit: Int = 8): List<Title> {
+        val db = readableDatabase
+        val key = XtreamUrl.redact(item.url)
+        val sql = """WITH item_facets AS (
+                SELECT DISTINCT x.path FROM facet x JOIN film f ON f._id=x.film_id
+                WHERE f.url=? AND x.path NOT LIKE 'Années › %' AND x.path NOT LIKE 'Éditions annoncées › %'
+            )
+            SELECT ${Title.directColumns} FROM film f
+            JOIN source s ON s.id=f.source
+            LEFT JOIN activity a ON a.url=f.url
+            WHERE f.is_primary=1 AND f.url<>? AND f.category=? AND f.title NOT GLOB '###*###'
+            AND (
+                f.genre=? OR EXISTS (
+                    SELECT 1 FROM facet x WHERE x.film_id=f._id AND x.path IN (SELECT path FROM item_facets)
+                )
+            )
+            ORDER BY (
+                SELECT count(*) FROM facet x WHERE x.film_id=f._id AND x.path IN (SELECT path FROM item_facets)
+            ) DESC, f.rating DESC, f.year DESC, f._id
+            LIMIT ?"""
+        return db.rawQuery(
+            sql,
+            arrayOf(key, key, item.category.code.toString(), item.group, limit.toString())
+        ).use { rows ->
+            buildList { while (rows.moveToNext()) add(Title.read(rows)) }
+        }
+    }
+
+    fun liveChannelsFor(item: Title, limit: Int = 120): List<Title> {
+        val db = readableDatabase
+        val hasGroup = item.group.isNotBlank()
+        val sql = if (hasGroup) {
+            """SELECT ${Title.directColumns} FROM film f JOIN source s ON s.id=f.source LEFT JOIN activity a ON a.url=f.url
+                WHERE f.is_primary=1 AND f.category=${Category.LIVE.code} AND f.genre=?
+                ORDER BY s.id DESC, f._id LIMIT ?"""
+        } else {
+            """SELECT ${Title.directColumns} FROM film f JOIN source s ON s.id=f.source LEFT JOIN activity a ON a.url=f.url
+                WHERE f.is_primary=1 AND f.category=${Category.LIVE.code}
+                ORDER BY s.id DESC, f._id LIMIT ?"""
+        }
+        val args = if (hasGroup) arrayOf(item.group, limit.toString()) else arrayOf(limit.toString())
+        return db.rawQuery(sql, args).use { rows ->
+            buildList { while (rows.moveToNext()) add(Title.read(rows)) }
+        }
+    }
+
+    fun titleByUrl(url: String): Title? {
+        val key = XtreamUrl.redact(url)
+        return readableDatabase.rawQuery(
+            """SELECT ${Title.directColumns} FROM film f
+               JOIN source s ON s.id=f.source
+               LEFT JOIN activity a ON a.url=f.url
+               WHERE f.url=? ORDER BY f.is_primary DESC, s.id DESC LIMIT 1""",
+            arrayOf(key)
+        ).use { c -> if (c.moveToFirst()) Title.read(c) else null }
+    }
+
+    fun rawProgress(url: String): Pair<Long, Long>? = readableDatabase.rawQuery(
+        "SELECT position_ms, duration_ms FROM activity WHERE url=?",
+        arrayOf(XtreamUrl.redact(url))
+    ).use { c ->
+        if (!c.moveToFirst()) return@use null
+        val pos = c.getLong(0)
+        val dur = c.getLong(1)
+        if (dur > 0L) pos to dur else null
+    }
+
+    fun saveEpisodeProgress(
+        seriesUrl: String,
+        episodeUrl: String,
+        episodeTitle: String,
+        season: Long,
+        episodeNum: Int,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        if (durationMs <= 0L) return
+        val watched = positionMs >= durationMs * 0.92
+        if (!watched && positionMs < 10_000L) return
+        val sKey = XtreamUrl.redact(seriesUrl)
+        val eKey = XtreamUrl.redact(episodeUrl)
+        transaction { db ->
+            db.compileStatement(
+                """INSERT OR REPLACE INTO episode_progress
+                   (series_url, episode_url, episode_title, season, episode_num, position_ms, duration_ms, watched, updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)"""
+            ).use { stmt ->
+                stmt.bindString(1, sKey)
+                stmt.bindString(2, eKey)
+                stmt.bindString(3, episodeTitle)
+                stmt.bindLong(4, season)
+                stmt.bindLong(5, episodeNum.toLong())
+                stmt.bindLong(6, if (watched) 0L else positionMs)
+                stmt.bindLong(7, durationMs)
+                stmt.bindLong(8, if (watched) 1L else 0L)
+                stmt.bindLong(9, System.currentTimeMillis())
+                stmt.executeInsert()
+            }
+        }
+    }
+
+    fun episodeProgressForSeries(seriesUrl: String): Map<String, EpisodeProgress> =
+        readableDatabase.rawQuery(
+            """SELECT series_url, episode_url, episode_title, season, episode_num, position_ms, duration_ms, watched
+               FROM episode_progress WHERE series_url=?""",
+            arrayOf(XtreamUrl.redact(seriesUrl))
+        ).use { c ->
+            val out = mutableMapOf<String, EpisodeProgress>()
+            while (c.moveToNext()) {
+                val ep = EpisodeProgress(
+                    seriesUrl = c.getString(0),
+                    episodeUrl = c.getString(1),
+                    episodeTitle = c.getString(2),
+                    season = c.getLong(3),
+                    episodeNum = c.getInt(4),
+                    positionMs = c.getLong(5),
+                    durationMs = c.getLong(6),
+                    watched = c.getInt(7) != 0
+                )
+                out[ep.episodeUrl] = ep
+            }
+            out
+        }
+
+    fun lastEpisodeForSeries(seriesUrl: String): EpisodeProgress? =
+        readableDatabase.rawQuery(
+            """SELECT series_url, episode_url, episode_title, season, episode_num, position_ms, duration_ms, watched
+               FROM episode_progress WHERE series_url=? ORDER BY updated_at DESC LIMIT 1""",
+            arrayOf(XtreamUrl.redact(seriesUrl))
+        ).use { c ->
+            if (!c.moveToFirst()) return@use null
+            EpisodeProgress(
+                seriesUrl = c.getString(0),
+                episodeUrl = c.getString(1),
+                episodeTitle = c.getString(2),
+                season = c.getLong(3),
+                episodeNum = c.getInt(4),
+                positionMs = c.getLong(5),
+                durationMs = c.getLong(6),
+                watched = c.getInt(7) != 0
+            )
+        }
+
+    fun saveSeriesTracks(seriesUrl: String, audioLang: String?, subtitleLang: String?) {
+        if (seriesUrl.isBlank()) return
+        val key = XtreamUrl.redact(seriesUrl)
+        transaction { db ->
+            val current = seriesTracks(key)
+            val audio = audioLang ?: current?.audioLang
+            val sub = subtitleLang ?: current?.subtitleLang
+            db.compileStatement(
+                "INSERT OR REPLACE INTO series_tracks(series_url, audio_lang, subtitle_lang) VALUES(?,?,?)"
+            ).use { stmt ->
+                stmt.bindString(1, key)
+                if (audio == null) stmt.bindNull(2) else stmt.bindString(2, audio)
+                if (sub == null) stmt.bindNull(3) else stmt.bindString(3, sub)
+                stmt.executeInsert()
+            }
+        }
+    }
+
+    fun seriesTracks(seriesUrl: String): SeriesTrackPrefs? =
+        readableDatabase.rawQuery(
+            "SELECT audio_lang, subtitle_lang FROM series_tracks WHERE series_url=?",
+            arrayOf(XtreamUrl.redact(seriesUrl))
+        ).use { c ->
+            if (!c.moveToFirst()) return@use null
+            SeriesTrackPrefs(
+                audioLang = if (c.isNull(0)) null else c.getString(0),
+                subtitleLang = if (c.isNull(1)) null else c.getString(1)
+            )
+        }
+
+    fun sourceLoginForUrl(url: String): String? {
+        if (!scopeLoginsLoaded) refreshScopeLogins()
+        XtreamUrl.scopeKey(url)?.let { scope ->
+            scopeLogins[scope]?.let { return it }
+        }
+        val key = XtreamUrl.redact(url)
+        return readableDatabase.rawQuery(
+            "SELECT s.uri FROM film f JOIN source s ON s.id=f.source WHERE f.url=? AND s.kind='xtream' LIMIT 1",
+            arrayOf(key)
+        ).use { c ->
+            if (c.moveToFirst()) Vault.unprotectLocal(c.getString(0)) else null
+        }
+    }
+
+    fun resolveUrl(url: String): String =
+        if (!XtreamUrl.isLogical(url)) url else XtreamUrl.resolve(url, sourceLoginForUrl(url))
+
     fun groups(sourceId: Long?, category: Category): List<String> {
         val filter = buildString {
             if (sourceId != null) append(" AND source=?")
@@ -507,12 +1097,32 @@ internal class Library private constructor(private val app: Context) :
     }
 
     fun sources(): List<Source> = readableDatabase.rawQuery(
-        "SELECT uri,name,kind,id FROM source WHERE kind<>'edition' ORDER BY id DESC", null
+        "SELECT uri,name,kind,id,etag,last_modified,synced_at FROM source WHERE kind<>'edition' ORDER BY id DESC", null
     ).use { c -> buildList {
         while (c.moveToNext()) {
-            add(Source(Uri.parse(Vault.unprotectLocal(c.getString(0))), c.getString(1), c.getString(2), c.getLong(3)))
+            add(
+                Source(
+                    Uri.parse(Vault.unprotectLocal(c.getString(0))),
+                    c.getString(1),
+                    c.getString(2),
+                    c.getLong(3),
+                    if (c.isNull(4)) null else c.getString(4),
+                    if (c.isNull(5)) null else c.getString(5),
+                    c.getLong(6)
+                )
+            )
         }
     } }
+
+    fun staleSources(maxAgeMs: Long = 24L * 3600L * 1000L): List<Source> {
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        return sources().filter { it.refreshable && it.syncedAt > 0L && it.syncedAt < cutoff }
+    }
+
+    fun pruneStaleCaches(maxAgeMs: Long = 30L * 24L * 3600L * 1000L) = transaction { db ->
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        db.execSQL("DELETE FROM title_info WHERE updated_at > 0 AND updated_at < ?", arrayOf<Any>(cutoff))
+    }
 
     fun remove(source: Source) = transaction { db ->
         if (source.id > 0) {
@@ -522,12 +1132,16 @@ internal class Library private constructor(private val app: Context) :
                 db.delete("source", "id=? AND kind<>'edition'", arrayOf(sid.toString()))
             }
         }
+        recomputePrimaryFlags(db)
         db.execSQL("DELETE FROM activity WHERE NOT EXISTS (SELECT 1 FROM film WHERE film.url=activity.url)")
+        catalogVersion.incrementAndGet()
+        refreshScopeLogins(db)
     }
 
     fun toggle(url: String) = transaction { db ->
-        db.execSQL("INSERT OR IGNORE INTO activity(url) SELECT url FROM film WHERE url=? LIMIT 1", arrayOf(url))
-        db.execSQL("UPDATE activity SET favorite=1-favorite WHERE url=?", arrayOf(url))
+        val key = XtreamUrl.redact(url)
+        db.execSQL("INSERT OR IGNORE INTO activity(url) SELECT url FROM film WHERE url=? LIMIT 1", arrayOf(key))
+        db.execSQL("UPDATE activity SET favorite=1-favorite WHERE url=?", arrayOf(key))
     }
 
     fun clearHistory() = transaction { db ->
@@ -536,18 +1150,19 @@ internal class Library private constructor(private val app: Context) :
     }
 
     fun resetProgress(url: String) = transaction { db ->
-        db.execSQL("UPDATE activity SET position_ms=0, duration_ms=0 WHERE url=?", arrayOf(url))
+        db.execSQL("UPDATE activity SET position_ms=0, duration_ms=0 WHERE url=?", arrayOf(XtreamUrl.redact(url)))
     }
 
     fun played(url: String) = transaction { db ->
-        db.execSQL("INSERT OR IGNORE INTO activity(url) SELECT url FROM film WHERE url=? LIMIT 1", arrayOf(url))
-        db.execSQL("UPDATE activity SET played=? WHERE url=?", arrayOf<Any>(System.currentTimeMillis(), url))
+        val key = XtreamUrl.redact(url)
+        db.execSQL("INSERT OR IGNORE INTO activity(url) SELECT url FROM film WHERE url=? LIMIT 1", arrayOf(key))
+        db.execSQL("UPDATE activity SET played=? WHERE url=?", arrayOf<Any>(System.currentTimeMillis(), key))
         db.execSQL("""UPDATE activity SET played=0 WHERE played>0 AND url NOT IN
             (SELECT url FROM activity ORDER BY played DESC LIMIT 40)""")
     }
 
     fun savedPosition(url: String): Int = readableDatabase.rawQuery(
-        "SELECT position_ms, duration_ms FROM activity WHERE url=?", arrayOf(url)
+        "SELECT position_ms, duration_ms FROM activity WHERE url=?", arrayOf(XtreamUrl.redact(url))
     ).use { c ->
         if (!c.moveToFirst()) return@use 0
         val pos = c.getLong(0)
@@ -557,13 +1172,14 @@ internal class Library private constructor(private val app: Context) :
 
     fun saveProgress(url: String, positionMs: Int, durationMs: Int) {
         if (durationMs <= 0) return
+        val key = XtreamUrl.redact(url)
         transaction { db ->
-            db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(url))
+            db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(key))
             if (positionMs >= durationMs * 0.92) {
-                db.execSQL("UPDATE activity SET position_ms=0, duration_ms=0 WHERE url=?", arrayOf(url))
+                db.execSQL("UPDATE activity SET position_ms=0, duration_ms=0 WHERE url=?", arrayOf(key))
             } else if (positionMs >= 10_000) {
                 db.execSQL("UPDATE activity SET position_ms=?, duration_ms=? WHERE url=?",
-                    arrayOf<Any>(positionMs.toLong(), durationMs.toLong(), url))
+                    arrayOf<Any>(positionMs.toLong(), durationMs.toLong(), key))
             }
         }
     }
@@ -582,25 +1198,97 @@ internal class Library private constructor(private val app: Context) :
         val progList = db.rawQuery("SELECT url, position_ms, duration_ms FROM activity WHERE position_ms>=10000 AND duration_ms>0", null).use { c ->
             buildList { while (c.moveToNext()) add(BackupProgress(c.getString(0), c.getLong(1), c.getLong(2))) }
         }
-        return Vault.encryptBackup(BackupPayload(sourceList, favList, recList, progList, preferences), passphrase)
+        val epList = db.rawQuery(
+            "SELECT series_url, episode_url, episode_title, season, episode_num, position_ms, duration_ms, watched FROM episode_progress",
+            null
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(
+                        BackupEpisodeProgress(
+                            seriesUrl = c.getString(0),
+                            episodeUrl = c.getString(1),
+                            episodeTitle = c.getString(2),
+                            season = c.getLong(3),
+                            episodeNum = c.getInt(4),
+                            positionMs = c.getLong(5),
+                            durationMs = c.getLong(6),
+                            watched = c.getInt(7) != 0
+                        )
+                    )
+                }
+            }
+        }
+        val trackList = db.rawQuery("SELECT series_url, audio_lang, subtitle_lang FROM series_tracks", null).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(
+                        BackupSeriesTrack(
+                            seriesUrl = c.getString(0),
+                            audioLang = if (c.isNull(1)) null else c.getString(1),
+                            subtitleLang = if (c.isNull(2)) null else c.getString(2)
+                        )
+                    )
+                }
+            }
+        }
+        return Vault.encryptBackup(
+            BackupPayload(sourceList, favList, recList, progList, preferences, epList, trackList),
+            passphrase
+        )
     }
 
     fun restoreActivityFromBackup(payload: BackupPayload) = transaction { db ->
         for (url in payload.favorites) {
-            db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(url))
-            db.execSQL("UPDATE activity SET favorite=1 WHERE url=?", arrayOf(url))
+            val key = XtreamUrl.redact(url)
+            db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(key))
+            db.execSQL("UPDATE activity SET favorite=1 WHERE url=?", arrayOf(key))
         }
         val now = System.currentTimeMillis()
         payload.recent.forEachIndexed { index, url ->
-            db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(url))
+            val key = XtreamUrl.redact(url)
+            db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(key))
             db.execSQL("UPDATE activity SET played=max(played, ?) WHERE url=?",
-                arrayOf<Any>(now - index * 1000L, url))
+                arrayOf<Any>(now - index * 1000L, key))
         }
         for (p in payload.progress) {
             if (p.durationMs > 0 && p.positionMs >= 10_000 && p.positionMs < p.durationMs * 0.92) {
-                db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(p.url))
+                val key = XtreamUrl.redact(p.url)
+                db.execSQL("INSERT OR IGNORE INTO activity(url) VALUES(?)", arrayOf(key))
                 db.execSQL("UPDATE activity SET position_ms=?, duration_ms=? WHERE url=?",
-                    arrayOf<Any>(p.positionMs, p.durationMs, p.url))
+                    arrayOf<Any>(p.positionMs, p.durationMs, key))
+            }
+        }
+        if (payload.episodeProgress.isNotEmpty()) {
+            db.compileStatement(
+                """INSERT OR REPLACE INTO episode_progress
+                   (series_url, episode_url, episode_title, season, episode_num, position_ms, duration_ms, watched, updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)"""
+            ).use { stmt ->
+                for (ep in payload.episodeProgress) {
+                    stmt.bindString(1, XtreamUrl.redact(ep.seriesUrl))
+                    stmt.bindString(2, XtreamUrl.redact(ep.episodeUrl))
+                    stmt.bindString(3, ep.episodeTitle)
+                    stmt.bindLong(4, ep.season)
+                    stmt.bindLong(5, ep.episodeNum.toLong())
+                    stmt.bindLong(6, ep.positionMs)
+                    stmt.bindLong(7, ep.durationMs)
+                    stmt.bindLong(8, if (ep.watched) 1L else 0L)
+                    stmt.bindLong(9, now)
+                    stmt.executeInsert()
+                }
+            }
+        }
+        if (payload.seriesTracks.isNotEmpty()) {
+            db.compileStatement(
+                "INSERT OR REPLACE INTO series_tracks(series_url, audio_lang, subtitle_lang) VALUES(?,?,?)"
+            ).use { stmt ->
+                for (st in payload.seriesTracks) {
+                    stmt.bindString(1, XtreamUrl.redact(st.seriesUrl))
+                    if (st.audioLang == null) stmt.bindNull(2) else stmt.bindString(2, st.audioLang)
+                    if (st.subtitleLang == null) stmt.bindNull(3) else stmt.bindString(3, st.subtitleLang)
+                    stmt.executeInsert()
+                }
             }
         }
     }

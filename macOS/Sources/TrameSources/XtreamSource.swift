@@ -7,7 +7,26 @@ public struct Episode: Identifiable, Decodable, Sendable {
   public var id: URL { url }
   public let name: String
   public let season: UInt
+  public let number: UInt64?
   public let url: URL
+  public let plot: String?
+  public let duration: String?
+
+  public init(
+    name: String,
+    season: UInt,
+    number: UInt64? = nil,
+    url: URL,
+    plot: String? = nil,
+    duration: String? = nil
+  ) {
+    self.name = name
+    self.season = season
+    self.number = number
+    self.url = url
+    self.plot = plot
+    self.duration = duration
+  }
 }
 
 public struct XtreamSource: Sendable {

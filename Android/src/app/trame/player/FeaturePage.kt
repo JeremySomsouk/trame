@@ -17,6 +17,7 @@ internal class FeaturePage(
     private val cancelPoster: (ImageView) -> Unit,
     private val onAddSource: () -> Unit = {},
     private val onLongPress: (Title) -> Unit = {},
+    private val onLoadDetails: (Title, (TitleDetails) -> Unit) -> Unit = { _, _ -> },
     private val explore: (String) -> Unit = {}
 ) : ScrollView(context) {
     private val sections = context.column()
@@ -24,6 +25,7 @@ internal class FeaturePage(
     private var shown: HomeFeed? = null
     private var heroPlayButton: View? = null
     private var heroHeartButton: View? = null
+    private var heroPlotToken = 0
 
     init {
         isFillViewport = true
@@ -50,6 +52,7 @@ internal class FeaturePage(
     }
 
     fun clear() {
+        heroPlotToken++
         images.forEach(cancelPoster)
         images.clear()
         sections.removeAllViews()
@@ -61,6 +64,7 @@ internal class FeaturePage(
     fun render(feed: HomeFeed?) {
         if (feed != null && feed == shown) return
         val heartWasFocused = heroHeartButton?.hasFocus() == true
+        val prevScrollY = scrollY
         clear()
         shown = feed
         val latest = feed?.recent?.firstOrNull()
@@ -113,13 +117,21 @@ internal class FeaturePage(
             demo -> tr("Éditions Trame").uppercase(InterfaceLanguage.locale)
             else -> tr("À découvrir").uppercase(InterfaceLanguage.locale)
         }))
+        val continueList = feed.continueWatching.filter { it.url != lead.url }
+        rail(tr("Reprendre la lecture"), continueList)
         discoverRail(feed.discover)
-        rail(tr("Autres lectures récentes"), feed.recent.drop(1))
+        rail(tr("Films ajoutés récemment"), feed.recentMovies)
+        rail(tr("Séries ajoutées récemment"), feed.recentSeries)
+        rail(tr("Favoris"), feed.favorites)
+        rail(tr("Autres lectures récentes"), feed.recent.drop(1).filter { r -> continueList.none { it.url == r.url } })
         rail(if (demo) tr("Les études de mouvement") else tr("Recommandations"),
             if (latest == null) feed.recommendations.drop(1) else feed.recommendations)
         if (context.isTv() && !hasFocus()) {
             val restore = if (heartWasFocused) heroHeartButton else heroPlayButton
             restore?.post { if (isShown && !hasFocus()) restore.requestFocus() }
+        }
+        if (prevScrollY > 0) {
+            post { if (isShown) scrollTo(0, prevScrollY) }
         }
     }
 
@@ -205,8 +217,42 @@ internal class FeaturePage(
         caption.addView(context.label(item.subtitle, 14f).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, 0, context.dp(if (item.progress > 0f) 10 else 12))
+            setPadding(0, 0, 0, context.dp(6))
         })
+        val heroMeta = context.label("", 12.5f, 0xE0FFB199.toInt(), bold = true).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, context.dp(6))
+            visibility = View.GONE
+        }
+        caption.addView(heroMeta, LinearLayout.LayoutParams(-1, -2))
+        val heroPlot = context.label(item.plot.orEmpty(), 13.5f, 0xDCF6F3F0.toInt()).apply {
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(context.dp(2).toFloat(), 1f)
+            setPadding(0, 0, 0, context.dp(if (item.progress > 0f) 10 else 12))
+            visibility = if (item.plot.isNullOrBlank()) View.GONE else View.VISIBLE
+        }
+        caption.addView(heroPlot, LinearLayout.LayoutParams(-1, -2))
+        val token = ++heroPlotToken
+        onLoadDetails(item) { details ->
+            if (token != heroPlotToken) return@onLoadDetails
+            val metaParts = buildList {
+                details.year?.let { add(it) }
+                details.rating?.let { add("★ $it") }
+                details.duration?.let { add(it) }
+                details.genres?.let { add(it) }
+            }
+            if (metaParts.isNotEmpty()) {
+                heroMeta.text = metaParts.joinToString(" · ")
+                heroMeta.visibility = View.VISIBLE
+            }
+            val plot = details.plot ?: item.plot
+            if (!plot.isNullOrBlank()) {
+                heroPlot.text = plot
+                heroPlot.visibility = View.VISIBLE
+            }
+        }
         if (item.progress > 0f) {
             val progressRow = context.row().apply {
                 val track = context.row().apply {
@@ -295,8 +341,40 @@ internal class FeaturePage(
         infoCol.addView(context.label(item.subtitle, 13.5f, muted).apply {
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, 0, context.dp(if (item.progress > 0f) 10 else 14))
+            setPadding(0, 0, 0, context.dp(6))
         })
+        val heroMeta = context.label("", 12.5f, 0xE0FFB199.toInt(), bold = true).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, context.dp(6))
+            visibility = View.GONE
+        }
+        infoCol.addView(heroMeta, LinearLayout.LayoutParams(-1, -2))
+        val heroPlot = context.label(item.plot.orEmpty(), 13.5f, 0xDCF6F3F0.toInt()).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(context.dp(2).toFloat(), 1f)
+            setPadding(0, 0, 0, context.dp(if (item.progress > 0f) 10 else 14))
+            visibility = if (item.plot.isNullOrBlank()) View.GONE else View.VISIBLE
+        }
+        infoCol.addView(heroPlot, LinearLayout.LayoutParams(-1, -2))
+        onLoadDetails(item) { details ->
+            val metaParts = buildList {
+                details.year?.let { add(it) }
+                details.rating?.let { add("★ $it") }
+                details.duration?.let { add(it) }
+                details.genres?.let { add(it) }
+            }
+            if (metaParts.isNotEmpty()) {
+                heroMeta.text = metaParts.joinToString(" · ")
+                heroMeta.visibility = View.VISIBLE
+            }
+            val plot = details.plot ?: item.plot
+            if (!plot.isNullOrBlank()) {
+                heroPlot.text = plot
+                heroPlot.visibility = View.VISIBLE
+            }
+        }
         if (item.progress > 0f) {
             val progressRow = context.row().apply {
                 val track = context.row().apply {
@@ -457,7 +535,12 @@ internal class FeaturePage(
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(context.dp(2), context.dp(7), context.dp(2), 0)
             })
-            val meta = item.remainingLabel.ifEmpty { item.subtitle }
+            val meta = item.remainingLabel.ifEmpty {
+                buildList {
+                    if (item.year > 0) add(item.year.toString())
+                    if (item.rating > 0f) add("★ ${String.format(java.util.Locale.US, "%.1f", item.rating)}")
+                }.joinToString(" · ").ifEmpty { item.subtitle }
+            }
             card.addView(context.label(meta, 12f, if (item.remainingLabel.isNotEmpty()) coral else muted).apply {
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END

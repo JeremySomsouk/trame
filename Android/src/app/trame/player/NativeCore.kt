@@ -2,7 +2,49 @@ package app.trame.player
 
 internal interface MediaSink {
     fun reset()
-    fun item(url: String, title: String, group: String, category: Int, opensEpisodes: Boolean, poster: String?, facets: String)
+    fun item(
+        url: String,
+        title: String,
+        group: String,
+        category: Int,
+        opensEpisodes: Boolean,
+        poster: String?,
+        facets: String,
+        plot: String? = null,
+        added: Long = 0L,
+        rating: Float = 0f,
+        year: Int = 0
+    )
+    fun batch(
+        urls: Array<String>,
+        titles: Array<String>,
+        groups: Array<String>,
+        posters: Array<String?>,
+        facets: Array<String>,
+        plots: Array<String?>,
+        catFlags: IntArray,
+        years: IntArray,
+        added: LongArray,
+        ratings: FloatArray,
+        count: Int
+    ) {
+        for (i in 0 until count) {
+            val cf = catFlags[i]
+            item(
+                urls[i],
+                titles[i],
+                groups[i],
+                cf and 0xFF,
+                (cf and 0x100) != 0,
+                posters[i],
+                facets[i],
+                plots[i],
+                added[i],
+                ratings[i],
+                years[i]
+            )
+        }
+    }
 }
 
 internal object NativeCore {

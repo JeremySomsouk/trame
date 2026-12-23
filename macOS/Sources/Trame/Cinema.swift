@@ -1,6 +1,7 @@
-import TrameMedia
 import AVKit
 import SwiftUI
+import TrameMedia
+import TrameSources
 
 private struct Screen: NSViewRepresentable {
   let player: AVPlayer
@@ -62,6 +63,12 @@ struct Cinema: View {
   var onProgress: @MainActor (Double, Double) -> Void = { _, _ in }
   @ObservedObject var windowState: PlaybackWindowState
   var nextEpisode: (@MainActor () -> Void)? = nil
+  var liveChannels: [Film] = []
+  var liveChannelIndex: Int? = nil
+  var library: Library? = nil
+  var preferredAudioOverride: String? = nil
+  var preferredSubtitleOverride: String? = nil
+  var onTrackPreferenceChanged: (@MainActor (String?, String?) -> Void)? = nil
   let ready: @MainActor () -> Void
   let close: @MainActor () -> Void
   private struct Handoff {
@@ -73,6 +80,9 @@ struct Cinema: View {
   }
 
   @ViewState private var fallback: Handoff?
+  @ViewState private var activeFilm: Film?
+  @ViewState private var activeChannelIndex: Int?
+  @ViewState private var liveEpg: EpgNowNext?
   @ViewState private var recorded = false
   @ViewState private var choosingTracks = false
   @ViewState private var appleControls = false
@@ -80,15 +90,46 @@ struct Cinema: View {
   @ViewState private var chromePulse = 0
   @StateObject private var transport = Transport()
 
+  private var currentFilm: Film { activeFilm ?? film }
+  private var isLive: Bool { currentFilm.kind == .live }
+
   private var headerBar: some View {
     HStack(spacing: 12) {
       Image(systemName: transport.audioOnly ? "waveform" : "play.rectangle")
         .foregroundStyle(coral).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 3) {
-        Text(film.title).font(.headline).lineLimit(1)
-        Text(InterfaceLanguage.sourceName(film.source)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(currentFilm.title).font(.headline).lineLimit(1)
+        if let now = liveEpg?.now {
+          Text(
+            tr("En ce moment") + " : " + now.title
+              + (liveEpg?.next.map { " · " + tr("À suivre") + " : " + $0.title } ?? "")
+          )
+          .font(.caption).foregroundStyle(coral.opacity(0.9)).lineLimit(1)
+        } else {
+          Text(InterfaceLanguage.sourceName(currentFilm.source))
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
       }
       Spacer()
+      if liveChannels.count > 1 {
+        Menu {
+          ForEach(Array(liveChannels.enumerated()), id: \.element.id) { idx, ch in
+            Button {
+              zapToChannel(idx)
+            } label: {
+              if idx == (activeChannelIndex ?? liveChannelIndex ?? -1) {
+                Label(ch.title, systemImage: "checkmark")
+              } else {
+                Text(ch.title)
+              }
+            }
+          }
+        } label: {
+          Label(tr("Chaînes"), systemImage: "list.bullet")
+        }
+        .fixedSize()
+        .help(tr("Chaînes"))
+      }
       if let nextEpisode {
         Button(tr("Épisode suivant"), action: nextEpisode)
       }
@@ -107,15 +148,32 @@ struct Cinema: View {
       .background(windowState.isFullScreen ? panel.opacity(0.92) : panel)
   }
 
+  private func zapToChannel(_ index: Int) {
+    guard liveChannels.indices.contains(index) else { return }
+    let target = liveChannels[index]
+    activeFilm = target
+    activeChannelIndex = index
+    liveEpg = nil
+    recorded = false
+    library?.played(target)
+    if fallback == nil {
+      transport.start(target.url, offset: 0, ready: recordPlayback)
+    }
+  }
+
   var body: some View {
     Group {
       if windowState.isFullScreen {
         ZStack(alignment: .top) {
           if let fallback {
             CompatibilityPlayer(
-              url: film.url, offset: fallback.offset, volume: fallback.volume, muted: fallback.muted,
+              url: currentFilm.url, offset: fallback.offset, volume: fallback.volume, muted: fallback.muted,
               speed: fallback.speed, autoplay: fallback.autoplay,
               isFullScreen: true, controlsVisible: chromeVisible,
+              isLive: isLive,
+              preferredAudioOverride: preferredAudioOverride,
+              preferredSubtitleOverride: preferredSubtitleOverride,
+              onTrackPreferenceChanged: onTrackPreferenceChanged,
               toggleFullScreen: windowState.toggleFullScreen,
               onProgress: onProgress, ready: recordPlayback)
           } else {
@@ -147,9 +205,13 @@ struct Cinema: View {
           Divider()
           if let fallback {
             CompatibilityPlayer(
-              url: film.url, offset: fallback.offset, volume: fallback.volume, muted: fallback.muted,
+              url: currentFilm.url, offset: fallback.offset, volume: fallback.volume, muted: fallback.muted,
               speed: fallback.speed, autoplay: fallback.autoplay,
               isFullScreen: false, controlsVisible: true,
+              isLive: isLive,
+              preferredAudioOverride: preferredAudioOverride,
+              preferredSubtitleOverride: preferredSubtitleOverride,
+              onTrackPreferenceChanged: onTrackPreferenceChanged,
               toggleFullScreen: windowState.toggleFullScreen,
               onProgress: onProgress, ready: recordPlayback)
           } else {
@@ -174,6 +236,21 @@ struct Cinema: View {
       Button("") {
         if windowState.isFullScreen { windowState.exitFullScreen() } else { close() }
       }.keyboardShortcut(.cancelAction).hidden()
+      if liveChannels.count > 1 {
+        Button("") {
+          let cur = activeChannelIndex ?? liveChannelIndex ?? 0
+          zapToChannel((cur - 1 + liveChannels.count) % liveChannels.count)
+        }.keyboardShortcut(.upArrow, modifiers: .option).hidden()
+        Button("") {
+          let cur = activeChannelIndex ?? liveChannelIndex ?? 0
+          zapToChannel((cur + 1) % liveChannels.count)
+        }.keyboardShortcut(.downArrow, modifiers: .option).hidden()
+      }
+    }
+    .task(id: currentFilm.url) {
+      guard isLive, let library else { liveEpg = nil; return }
+      let loaded = await library.shortEpg(for: currentFilm)
+      if !Task.isCancelled { liveEpg = loaded }
     }
     .onContinuousHover { phase in
       if case .active = phase, windowState.isFullScreen {
@@ -192,7 +269,10 @@ struct Cinema: View {
       try? await Task.sleep(for: .seconds(2.5))
       if !Task.isCancelled && windowState.isFullScreen { chromeVisible = false }
     }
-    .onAppear { transport.start(film.url, offset: resumePosition, ready: recordPlayback) }
+    .onAppear {
+      if activeChannelIndex == nil { activeChannelIndex = liveChannelIndex }
+      transport.start(currentFilm.url, offset: resumePosition, ready: recordPlayback)
+    }
     .onChange(of: transport.phase) {
       if case .failed = transport.phase { switchToVLC() }
     }
@@ -257,8 +337,8 @@ struct Cinema: View {
   }
 
   private var canUseVLC: Bool {
-    if film.url.isFileURL { return true }
-    guard ["http", "https"].contains(film.url.scheme?.lowercased()) else { return false }
+    if currentFilm.url.isFileURL { return true }
+    guard ["http", "https"].contains(currentFilm.url.scheme?.lowercased()) else { return false }
     // The optional host-restricted build relies on ATS, including on redirects.
     let ats = Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any]
     return ats?["NSExceptionDomains"] == nil

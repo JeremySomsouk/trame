@@ -77,9 +77,11 @@ class PlayerActivity : Activity() {
     private lateinit var topOverlay: LinearLayout
     private lateinit var bar: LinearLayout
     private lateinit var titleLabel: TextView
+    private lateinit var epgLabel: TextView
     private lateinit var switchPlayer: Button
     private lateinit var castButton: Button
     private lateinit var nextEpisodeButton: Button
+    private lateinit var channelsButton: Button
     private lateinit var lockButton: ImageButton
     private lateinit var unlockButton: Button
     private lateinit var hudLabel: TextView
@@ -104,6 +106,8 @@ class PlayerActivity : Activity() {
     private lateinit var fullscreenButton: ImageButton
     private var fullscreenBack: OnBackInvokedCallback? = null
     private var tvOverlayBack: OnBackInvokedCallback? = null
+    private var backDownHandled = false
+    private var lastBackHandledMs = 0L
     private lateinit var mediaSession: MediaSession
     private val mainHandler = Handler(Looper.getMainLooper())
     private val progressTick = object : Runnable {
@@ -119,9 +123,32 @@ class PlayerActivity : Activity() {
         hudLabel.animate().cancel()
         hudLabel.visibility = View.GONE
     }
+    private var liveReconnectAttempts = 0
+    private val resetReconnectCounter = Runnable { liveReconnectAttempts = 0 }
+    private val reconnectRunnable = Runnable {
+        if (isFinishing || isDestroyed || !active) return@Runnable
+        val resolved = resolvePlaybackUri(uri)
+        playbackUri = resolved
+        ready = false
+        val vlc = compatibility
+        if (useVLC && vlc != null) {
+            vlc.switchMedia(resolved, 0, seriesTrackPrefs?.audioLang, seriesTrackPrefs?.subtitleLang) {
+                failed(retryXtream = false)
+            }
+        } else {
+            open()
+        }
+    }
     private var episodeUrls = ArrayList<String>()
     private var episodeTitles = ArrayList<String>()
+    private var episodeSeasons = LongArray(0)
+    private var episodeNumbers = IntArray(0)
     private var episodeIndex = -1
+    private var channelUrls = ArrayList<String>()
+    private var channelTitles = ArrayList<String>()
+    private var channelIndex = -1
+    private var isLiveStream = false
+    private var seriesTrackPrefs: SeriesTrackPrefs? = null
     private var resumeLookupDone = false
     private val resumeReads = Executors.newSingleThreadExecutor()
     private var pipReceiverRegistered = false
@@ -175,8 +202,20 @@ class PlayerActivity : Activity() {
             ?: intent.getStringArrayListExtra("episodeUrls") ?: ArrayList()
         episodeTitles = state?.getStringArrayList("episodeTitles")
             ?: intent.getStringArrayListExtra("episodeTitles") ?: ArrayList()
+        episodeSeasons = state?.getLongArray("episodeSeasons")
+            ?: intent.getLongArrayExtra("episodeSeasons") ?: LongArray(0)
+        episodeNumbers = state?.getIntArray("episodeNumbers")
+            ?: intent.getIntArrayExtra("episodeNumbers") ?: IntArray(0)
         episodeIndex = state?.getInt("episodeIndex", -1)
             ?: intent.getIntExtra("episodeIndex", -1)
+        channelUrls = state?.getStringArrayList("channelUrls")
+            ?: intent.getStringArrayListExtra("channelUrls") ?: ArrayList()
+        channelTitles = state?.getStringArrayList("channelTitles")
+            ?: intent.getStringArrayListExtra("channelTitles") ?: ArrayList()
+        channelIndex = state?.getInt("channelIndex", -1)
+            ?: intent.getIntExtra("channelIndex", -1)
+        isLiveStream = state?.getBoolean("isLive", false)
+            ?: intent.getBooleanExtra("isLive", false)
         resumeLookupDone = state != null || position > 0
         volumeControlStream = AudioManager.STREAM_MUSIC
         mediaSession = MediaSession(this, "Trame").apply {
@@ -231,6 +270,11 @@ class PlayerActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(10) })
         val details = column().apply { pad(4, 0) }
         titleLabel = label(intent.getStringExtra("title").orEmpty(), 16f, bold = true)
+        epgLabel = label("", 12.5f, coral, bold = true).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            visibility = View.GONE
+        }
         val source = label(InterfaceLanguage.sourceName(intent.getStringExtra("source").orEmpty()), 12f, muted)
         for (line in listOf(titleLabel, source)) {
             if (line.text.isEmpty()) continue
@@ -238,6 +282,7 @@ class PlayerActivity : Activity() {
             line.ellipsize = TextUtils.TruncateAt.END
             details.addView(line)
         }
+        details.addView(epgLabel)
         bar.addView(details, weight())
         castButton = pillAction(R.drawable.ic_cast, "") { showCastDialog() }.apply {
             contentDescription = tr("Diffuser")
@@ -276,6 +321,9 @@ class PlayerActivity : Activity() {
         }
         nextEpisodeButton = pillAction(R.drawable.ic_skip_next, tr("Épisode suivant")) { playNextEpisode() }.apply {
             visibility = if (hasNextEpisode()) View.VISIBLE else View.GONE
+        }
+        channelsButton = pillAction(R.drawable.ic_live, tr("Chaînes")) { showChannelSwitcher() }.apply {
+            visibility = if (channelUrls.size > 1) View.VISIBLE else View.GONE
         }
         switchPlayer = action("") {
             if (ready) {
@@ -362,7 +410,7 @@ class PlayerActivity : Activity() {
             syncTvOverlayBack()
         }
         controls.setSpeed(playbackSpeed)
-        controls.setBottomActions(listOf(trackButton, framingButton, nextEpisodeButton, switchPlayer), fullscreenButton)
+        controls.setBottomActions(listOf(trackButton, framingButton, nextEpisodeButton, channelsButton, switchPlayer), fullscreenButton)
         screen.addView(View(this).apply {
             contentDescription = tr("Afficher ou masquer les commandes de lecture")
             isFocusable = !isTv()
@@ -840,13 +888,7 @@ class PlayerActivity : Activity() {
             (::upNextCard.isInitialized && upNextCard.visibility == View.VISIBLE)
         if (overlayVisible && tvOverlayBack == null) {
             tvOverlayBack = OnBackInvokedCallback {
-                if (controls.isShowing()) {
-                    controls.hide()
-                } else if (upNextCard.visibility == View.VISIBLE) {
-                    upNextDismissedFor = episodeIndex
-                    upNextCard.visibility = View.GONE
-                    syncTvOverlayBack()
-                }
+                handlePlayerBack()
             }.also {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
             }
@@ -854,6 +896,31 @@ class PlayerActivity : Activity() {
             tvOverlayBack?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
             tvOverlayBack = null
         }
+    }
+
+    private fun handlePlayerBack() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastBackHandledMs < 120L) return
+        lastBackHandledMs = now
+        val tv = isTv()
+        if (locked) {
+            if (tv) setLocked(false)
+            else unlockButton.visibility = View.VISIBLE
+            return
+        }
+        if (tv && upNextCard.visibility == View.VISIBLE && !controls.isShowing()) {
+            upNextDismissedFor = episodeIndex
+            upNextCard.visibility = View.GONE
+            syncTvOverlayBack()
+            return
+        }
+        if (tv && ready && controls.isShowing()) {
+            controls.hide()
+            return
+        }
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.removeCallbacks(resetReconnectCounter)
+        finish()
     }
 
     private fun changePlayer() {
@@ -901,7 +968,164 @@ class PlayerActivity : Activity() {
     private fun saveProgressValue(posMs: Int, durMs: Int) {
         if (durMs <= 0) return
         val key = progressKey()
-        Library.writes.execute { Library.open(applicationContext).saveProgress(key, posMs, durMs) }
+        val seriesKey = historyKey()
+        val epIdx = episodeIndex
+        val epTitle = episodeTitles.getOrNull(epIdx) ?: titleLabel.text.toString()
+        val epSeason = episodeSeasons.getOrNull(epIdx) ?: 0L
+        val epNum = episodeNumbers.getOrNull(epIdx) ?: (epIdx + 1)
+        Library.writes.execute {
+            val lib = Library.open(applicationContext)
+            lib.saveProgress(key, posMs, durMs)
+            if (epIdx >= 0 && epIdx < episodeUrls.size) {
+                lib.saveProgress(seriesKey, posMs, durMs)
+                lib.saveEpisodeProgress(seriesKey, key, epTitle, epSeason, epNum, posMs.toLong(), durMs.toLong())
+            }
+        }
+    }
+
+    private fun refreshLiveEpg() {
+        if (!isLiveStream || !intent.getBooleanExtra("xtream", false)) {
+            epgLabel.visibility = View.GONE
+            return
+        }
+        val currentUrl = uri.toString()
+        resumeReads.execute {
+            val epg = runCatching {
+                val login = Library.open(applicationContext).sourceLoginForUrl(currentUrl)
+                val epgUrl = login?.let { TitleInfo.shortEpgUrl(it, currentUrl) }
+                epgUrl?.let { Catalog.fetchShortEpg(applicationContext, Uri.parse(it)) }
+            }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed || uri.toString() != currentUrl) return@runOnUiThread
+                val nowTitle = epg?.now?.title
+                if (!nowTitle.isNullOrBlank()) {
+                    val nextTitle = epg.next?.title
+                    epgLabel.text = if (!nextTitle.isNullOrBlank()) {
+                        "${tr("En ce moment")} : $nowTitle · ${tr("À suivre")} : $nextTitle"
+                    } else {
+                        "${tr("En ce moment")} : $nowTitle"
+                    }
+                    epgLabel.visibility = View.VISIBLE
+                } else {
+                    epgLabel.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun resolvePlaybackUri(logical: Uri): Uri =
+        Uri.parse(Library.open(applicationContext).resolveUrl(logical.toString()))
+
+    private fun switchChannel(delta: Int) {
+        if (channelUrls.size <= 1 || channelIndex < 0) return
+        val nextIdx = (channelIndex + delta + channelUrls.size) % channelUrls.size
+        switchToChannel(nextIdx)
+    }
+
+    private fun switchToChannel(targetIndex: Int) {
+        if (targetIndex !in channelUrls.indices) return
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.removeCallbacks(resetReconnectCounter)
+        liveReconnectAttempts = 0
+        channelIndex = targetIndex
+        uri = Uri.parse(channelUrls[targetIndex])
+        playbackUri = resolvePlaybackUri(uri)
+        fallbackTried = false
+        recorded = false
+        position = 0
+        val name = channelTitles.getOrNull(targetIndex).orEmpty()
+        titleLabel.text = name
+        intent.putExtra("uri", uri.toString())
+        intent.putExtra("title", name)
+        intent.putExtra("history", uri.toString())
+        showHud("${tr("Chaîne")} · $name")
+        refreshLiveEpg()
+        updateMediaSessionMetadata()
+        val vlc = compatibility
+        if (useVLC && vlc != null) {
+            ready = false
+            progress.message = tr("Ouverture…")
+            progress.visibility = View.VISIBLE
+            trackButton.isEnabled = false
+            vlc.switchMedia(playbackUri, 0, null, null) { failed(retryXtream = false) }
+        } else {
+            releasePlayer()
+            open()
+        }
+    }
+
+    private fun showChannelSwitcher() {
+        if (channelUrls.size <= 1) return
+        trameDialog(tr("Chaînes"), maxWidthDp = if (isTv()) 520 else 380, fixedHeightRatio = 0.78f) { dialog ->
+            val holder = column().apply {
+                setPadding(dp(16), dp(10), dp(16), dp(18))
+                clipChildren = false
+                clipToPadding = false
+            }
+            val listView = ListView(this@PlayerActivity).apply {
+                divider = android.graphics.drawable.ColorDrawable(0x14FFFFFF)
+                dividerHeight = dp(1).coerceAtLeast(1)
+                selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+                itemsCanFocus = true
+                isVerticalScrollBarEnabled = false
+                background = GradientDrawable().apply {
+                    setColor(0xFF111217.toInt())
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(1).coerceAtLeast(1), 0x1AFFFFFF)
+                }
+                clipToOutline = true
+            }
+            class ChannelHolder(val root: LinearLayout, val nameView: TextView, val dot: View)
+            listView.adapter = object : BaseAdapter() {
+                override fun getCount(): Int = channelTitles.size
+                override fun getItem(position: Int): String = channelTitles[position]
+                override fun getItemId(position: Int): Long = position.toLong()
+                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View {
+                    val h = (convertView?.tag as? ChannelHolder) ?: run {
+                        val nameView = label("", 14f, paper).apply {
+                            isSingleLine = true
+                            ellipsize = TextUtils.TruncateAt.END
+                        }
+                        val dot = View(this@PlayerActivity).apply {
+                            background = shape(coral, 4)
+                        }
+                        val rowView = row().apply {
+                            minimumHeight = dp(48)
+                            pad(16, 10)
+                            isClickable = true
+                            background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, shape(paper, 0))
+                            tvFocusRing(10, 1.01f)
+                            addView(nameView, weight())
+                            addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(10) })
+                        }
+                        ChannelHolder(rowView, nameView, dot).also { rowView.tag = it }
+                    }
+                    val selected = position == channelIndex
+                    h.nameView.text = channelTitles[position]
+                    h.nameView.setTextColor(if (selected) coral else paper)
+                    h.nameView.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                    h.dot.visibility = if (selected) View.VISIBLE else View.GONE
+                    h.root.setOnClickListener {
+                        dialog.dismiss()
+                        if (position != channelIndex) switchToChannel(position)
+                    }
+                    return h.root
+                }
+            }
+            val scrollIdx = (channelIndex - 2).coerceAtLeast(0)
+            listView.setSelection(scrollIdx)
+            holder.addView(listView, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
+            if (isTv() && channelIndex in channelTitles.indices) {
+                dialog.setOnShowListener {
+                    listView.post {
+                        val visibleIdx = (channelIndex - listView.firstVisiblePosition)
+                            .coerceIn(0, (listView.childCount - 1).coerceAtLeast(0))
+                        listView.getChildAt(visibleIdx)?.requestFocus()
+                    }
+                }
+            }
+        }.show()
     }
 
     private fun scheduleProgressUpdates() {
@@ -945,6 +1169,39 @@ class PlayerActivity : Activity() {
 
     private fun hasNextEpisode(): Boolean = episodeIndex >= 0 && episodeIndex + 1 < episodeUrls.size
 
+    private fun playEpisodeAt(targetIndex: Int) {
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.removeCallbacks(resetReconnectCounter)
+        liveReconnectAttempts = 0
+        upNextCard.visibility = View.GONE
+        upNextDismissedFor = -1
+        episodeIndex = targetIndex
+        uri = Uri.parse(episodeUrls[episodeIndex])
+        playbackUri = resolvePlaybackUri(uri)
+        val epTitle = episodeTitles.getOrNull(episodeIndex).orEmpty()
+        titleLabel.text = epTitle
+        intent.putExtra("title", epTitle)
+        nextEpisodeButton.visibility = if (hasNextEpisode()) View.VISIBLE else View.GONE
+        position = 0
+        playing = true
+        fallbackTried = false
+        vlcChoices = Bundle()
+        val vlc = compatibility
+        if (useVLC && vlc != null) {
+            ready = false
+            progress.message = tr("Ouverture…")
+            progress.visibility = View.VISIBLE
+            trackButton.isEnabled = false
+            vlc.switchMedia(playbackUri, 0, seriesTrackPrefs?.audioLang, seriesTrackPrefs?.subtitleLang) {
+                failed(retryXtream = false)
+            }
+        } else {
+            releasePlayer()
+            open()
+        }
+        updateMediaSessionMetadata()
+    }
+
     private fun playPreviousEpisode() {
         val player: MediaController.MediaPlayerControl = compatibility ?: video
         if (ready && player.currentPosition > 5_000) {
@@ -957,44 +1214,14 @@ class PlayerActivity : Activity() {
             return
         }
         saveCurrentProgress()
-        upNextCard.visibility = View.GONE
-        upNextDismissedFor = -1
-        episodeIndex--
-        uri = Uri.parse(episodeUrls[episodeIndex])
-        playbackUri = uri
-        val prevTitle = episodeTitles.getOrNull(episodeIndex).orEmpty()
-        titleLabel.text = prevTitle
-        intent.putExtra("title", prevTitle)
-        nextEpisodeButton.visibility = if (hasNextEpisode()) View.VISIBLE else View.GONE
-        position = 0
-        playing = true
-        fallbackTried = false
-        vlcChoices = Bundle()
-        releasePlayer()
-        open()
-        updateMediaSessionMetadata()
+        playEpisodeAt(episodeIndex - 1)
     }
 
     private fun playNextEpisode() {
         if (!hasNextEpisode()) return
         val player: MediaController.MediaPlayerControl = compatibility ?: video
         if (ready && player.duration > 0) saveProgressValue(player.duration, player.duration)
-        upNextCard.visibility = View.GONE
-        upNextDismissedFor = -1
-        episodeIndex++
-        uri = Uri.parse(episodeUrls[episodeIndex])
-        playbackUri = uri
-        val nextTitle = episodeTitles.getOrNull(episodeIndex).orEmpty()
-        titleLabel.text = nextTitle
-        intent.putExtra("title", nextTitle)
-        nextEpisodeButton.visibility = if (hasNextEpisode()) View.VISIBLE else View.GONE
-        position = 0
-        playing = true
-        fallbackTried = false
-        vlcChoices = Bundle()
-        releasePlayer()
-        open()
-        updateMediaSessionMetadata()
+        playEpisodeAt(episodeIndex + 1)
     }
 
     private fun applySpeed() {
@@ -1259,12 +1486,21 @@ class PlayerActivity : Activity() {
         picture.keepScreenOn = true
         framing = VideoFraming()
         applyFraming()
+        playbackUri = resolvePlaybackUri(playbackUri)
         progress.message = tr("Ouverture…")
         progress.visibility = View.VISIBLE
         switchPlayer.text = if (useVLC) tr("Système") else "VLC"
         switchPlayer.contentDescription = if (useVLC) tr("Passer au lecteur Android") else tr("Passer au lecteur VLC")
         castButton.visibility = if (useVLC) View.VISIBLE else View.GONE
         video.visibility = if (useVLC) View.GONE else View.VISIBLE
+        refreshLiveEpg()
+        if (episodeIndex >= 0 && seriesTrackPrefs == null) {
+            val seriesKey = historyKey()
+            resumeReads.execute {
+                val loaded = runCatching { Library.open(applicationContext).seriesTracks(seriesKey) }.getOrNull()
+                if (loaded != null) seriesTrackPrefs = loaded
+            }
+        }
         trackButton.isEnabled = false
         if (!useVLC) {
             video.setVideoURI(playbackUri)
@@ -1273,7 +1509,29 @@ class PlayerActivity : Activity() {
         }
         progress.message = tr("Chargement avec VLC…")
         try {
-            val next = CompatibilityPlayer(this, picture, controls, vlcChoices) { updateCastButton() }
+            val seriesKey = if (episodeIndex >= 0) historyKey() else null
+            val next = CompatibilityPlayer(
+                this,
+                picture,
+                controls,
+                vlcChoices,
+                onCastChanged = { updateCastButton() },
+                seriesAudioPref = seriesTrackPrefs?.audioLang,
+                seriesSubPref = seriesTrackPrefs?.subtitleLang,
+                onTrackChosen = if (seriesKey != null) { audio, choice ->
+                    seriesTrackPrefs = SeriesTrackPrefs(
+                        audioLang = if (audio) choice else seriesTrackPrefs?.audioLang,
+                        subtitleLang = if (!audio) choice else seriesTrackPrefs?.subtitleLang
+                    )
+                    Library.writes.execute {
+                        Library.open(applicationContext).saveSeriesTracks(
+                            seriesKey,
+                            audioLang = if (audio) choice else null,
+                            subtitleLang = if (!audio) choice else null
+                        )
+                    }
+                } else null
+            )
             compatibility = next
             updateCastButton()
             next.setDisplayMode(activeDisplayMode())
@@ -1287,6 +1545,9 @@ class PlayerActivity : Activity() {
                         ready = true
                         picture.keepScreenOn = true
                         applySpeed()
+                        mainHandler.removeCallbacks(reconnectRunnable)
+                        mainHandler.removeCallbacks(resetReconnectCounter)
+                        mainHandler.postDelayed(resetReconnectCounter, 4000L)
                         if (first && (!active || !playing)) {
                             picture.keepScreenOn = false
                             next.pause()
@@ -1306,6 +1567,7 @@ class PlayerActivity : Activity() {
                         if (first) mainHandler.post { if (compatibility === next) next.ensureCastDiscovery() }
                     }
                     Event.Paused, Event.Stopped -> {
+                        mainHandler.removeCallbacks(resetReconnectCounter)
                         picture.keepScreenOn = false
                         saveCurrentProgress()
                         controls.playbackChanged()
@@ -1319,7 +1581,9 @@ class PlayerActivity : Activity() {
                         progress.visibility = if (event.buffering < 100) View.VISIBLE else View.GONE
                     }
                     Event.EndReached -> {
+                        mainHandler.removeCallbacks(resetReconnectCounter)
                         picture.keepScreenOn = false
+                        if (isLiveStream && active && attemptLiveReconnect()) return@eventListener
                         position = 0
                         saveProgressValue(next.duration, next.duration)
                         progress.visibility = View.GONE
@@ -1328,7 +1592,9 @@ class PlayerActivity : Activity() {
                         updatePipParams()
                     }
                     Event.EncounteredError -> {
+                        mainHandler.removeCallbacks(resetReconnectCounter)
                         updatePipParams()
+                        if (isLiveStream && active && attemptLiveReconnect()) return@eventListener
                         failed(retryXtream = true)
                     }
                 }
@@ -1337,6 +1603,18 @@ class PlayerActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isBackKey(event.keyCode)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) backDownHandled = true
+                return true
+            } else if (event.action == KeyEvent.ACTION_UP) {
+                if (backDownHandled && !event.isCanceled) {
+                    backDownHandled = false
+                    handlePlayerBack()
+                }
+                return true
+            }
+        }
         if (ready && event.keyCode in mediaKeys) {
             val player: MediaController.MediaPlayerControl = compatibility ?: video
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -1366,10 +1644,37 @@ class PlayerActivity : Activity() {
                         return true
                     }
                 }
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
+                    if (channelUrls.size > 1) {
+                        switchChannel(-1)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (channelUrls.size > 1) {
+                        switchChannel(1)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
                     if (!controls.isShowing()) {
-                        controls.show()
-                        controls.focusPlay()
+                        if (tv && isLiveStream && channelUrls.size > 1) {
+                            switchChannel(-1)
+                        } else {
+                            controls.show()
+                            controls.focusPlay()
+                        }
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (!controls.isShowing()) {
+                        if (tv && isLiveStream && channelUrls.size > 1) {
+                            switchChannel(1)
+                        } else {
+                            controls.show()
+                            controls.focusPlay()
+                        }
                         return true
                     }
                 }
@@ -1386,18 +1691,6 @@ class PlayerActivity : Activity() {
                     if (shouldSkip) {
                         controls.skipBy(10_000)
                         controls.show()
-                        return true
-                    }
-                }
-                KeyEvent.KEYCODE_BACK -> {
-                    if (tv && upNextCard.visibility == View.VISIBLE && !controls.isShowing()) {
-                        upNextDismissedFor = episodeIndex
-                        upNextCard.visibility = View.GONE
-                        syncTvOverlayBack()
-                        return true
-                    }
-                    if (controls.isShowing() && tv) {
-                        controls.hide()
                         return true
                     }
                 }
@@ -1554,7 +1847,34 @@ class PlayerActivity : Activity() {
         video.pause()
         updateMediaSession()
     }
+    private fun attemptLiveReconnect(): Boolean {
+        if (!ready && liveReconnectAttempts == 0 && intent.getBooleanExtra("xtream", false)) {
+            xtreamPlaybackFallback(playbackUri)?.let { trimmed ->
+                liveReconnectAttempts = 1
+                playbackUri = trimmed
+                compatibility?.switchMedia(trimmed, 0, null, null) { failed(retryXtream = false) }
+                return true
+            }
+        }
+        if (liveReconnectAttempts >= 3) return false
+        liveReconnectAttempts++
+        val delayMs = when (liveReconnectAttempts) {
+            1 -> 600L
+            2 -> 1500L
+            else -> 3000L
+        }
+        val msg = "${tr("Reconnexion au direct…")} ($liveReconnectAttempts/3)"
+        progress.message = msg
+        progress.visibility = View.VISIBLE
+        showHud(msg)
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.postDelayed(reconnectRunnable, delayMs)
+        return true
+    }
+
     override fun onStop() {
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.removeCallbacks(resetReconnectCounter)
         if (pipReceiverRegistered) {
             unregisterReceiver(pipReceiver)
             pipReceiverRegistered = false
@@ -1564,11 +1884,14 @@ class PlayerActivity : Activity() {
         errorDialog = null
         releasePlayer()
         needsOpen = true
+        if (isTv()) TvWatchNext.syncAsync(applicationContext)
         super.onStop()
     }
     override fun onDestroy() {
         mainHandler.removeCallbacks(progressTick)
         mainHandler.removeCallbacks(hideHud)
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.removeCallbacks(resetReconnectCounter)
         resumeReads.shutdownNow()
         if (::mediaSession.isInitialized) mediaSession.release()
         super.onDestroy()
@@ -1581,7 +1904,13 @@ class PlayerActivity : Activity() {
         state.putFloat("playbackSpeed", playbackSpeed)
         state.putStringArrayList("episodeUrls", episodeUrls)
         state.putStringArrayList("episodeTitles", episodeTitles)
+        state.putLongArray("episodeSeasons", episodeSeasons)
+        state.putIntArray("episodeNumbers", episodeNumbers)
         state.putInt("episodeIndex", episodeIndex)
+        state.putStringArrayList("channelUrls", channelUrls)
+        state.putStringArrayList("channelTitles", channelTitles)
+        state.putInt("channelIndex", channelIndex)
+        state.putBoolean("isLive", isLiveStream)
         state.putFloat("pictureScale", framing.scale)
         state.putFloat("pictureX", framing.offsetX)
         state.putFloat("pictureY", framing.offsetY)

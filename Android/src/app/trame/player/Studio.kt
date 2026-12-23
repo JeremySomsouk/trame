@@ -54,14 +54,14 @@ internal enum class Category(val code: Int, private val key: String, val icon: I
     val label get() = tr(key)
 }
 
-internal data class Edition(val key: String, val title: String, val poster: Int) {
+internal data class Edition(val key: String, val title: String, val poster: Int, val plot: String) {
     val url get() = "android.resource://app.trame.player/raw/$key"
 }
 
 internal val editions = listOf(
-    Edition("corail", "Interférences", R.drawable.corail),
-    Edition("maree", "Marée bleue", R.drawable.maree),
-    Edition("orbite", "Orbite solaire", R.drawable.orbite)
+    Edition("corail", "Interférences", R.drawable.corail, "Étude de mouvement sur les ondes et reflets coralliens, pensée pour tester la fluidité et les couleurs de votre écran."),
+    Edition("maree", "Marée bleue", R.drawable.maree, "Variation lumineuse inspirée du flux des marées, conçue comme court-métrage de démonstration Trame."),
+    Edition("orbite", "Orbite solaire", R.drawable.orbite, "Courte séquence cinétique aux contrastes profonds pour évaluer le rendu vidéo sur grand écran.")
 )
 
 internal object Spacing {
@@ -77,6 +77,34 @@ internal val panel = Color.rgb(26, 27, 31)
 internal val coral = Color.rgb(255, 150, 122)
 internal val muted = Color.rgb(184, 183, 190)
 internal val paper = Color.rgb(246, 243, 240)
+
+internal fun isBackKey(keyCode: Int): Boolean =
+    keyCode == KeyEvent.KEYCODE_BACK ||
+        keyCode == KeyEvent.KEYCODE_ESCAPE ||
+        keyCode == KeyEvent.KEYCODE_BUTTON_B
+
+internal fun Dialog.enableTvBackDismiss(cancelable: Boolean = true, onCancel: (() -> Unit)? = null) {
+    if (!cancelable) return
+    var downSeen = false
+    setOnKeyListener { _, keyCode, event ->
+        if (!isBackKey(keyCode)) return@setOnKeyListener false
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount == 0) downSeen = true
+                true
+            }
+            KeyEvent.ACTION_UP -> {
+                if (downSeen && !event.isCanceled) {
+                    downSeen = false
+                    onCancel?.invoke()
+                    dismiss()
+                }
+                true
+            }
+            else -> true
+        }
+    }
+}
 
 internal fun Context.dp(n: Int) = (resources.displayMetrics.density * n).roundToInt()
 
@@ -456,6 +484,7 @@ internal fun Context.trameDialog(
     dialog.setCancelable(cancelable)
     dialog.setCanceledOnTouchOutside(cancelable)
     if (onCancel != null) dialog.setOnCancelListener { onCancel() }
+    dialog.enableTvBackDismiss(cancelable, onCancel)
 
     val card = column().apply {
         background = GradientDrawable(

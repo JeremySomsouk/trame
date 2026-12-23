@@ -19,18 +19,22 @@ final class Library: ObservableObject {
   private let store: LibraryStore
   private var index = LibraryIndex.editions
   private var activity = LibraryActivity()
+  private var detailsCache: [String: TitleDetails] = [:]
+  private var epgCache: [URL: (date: Date, epg: EpgNowNext)] = [:]
   private var importTask: Task<Void, Never>?
   private var refreshTask: Task<Void, Never>?
 
   init(directory: URL = URL.applicationSupportDirectory.appending(path: "Trame")) {
     store = LibraryStore(directory: directory)
-    store.load { [weak self] index, activity, warning in
+    store.load { [weak self] index, activity, details, warning in
       guard let self else { return }
       self.index = index
       self.activity = activity
+      self.detailsCache = details
       catalogRevision += 1
       ready = true
       notice = warning
+      refreshStaleSourcesIfNeeded()
     }
   }
 
@@ -99,6 +103,226 @@ final class Library: ObservableObject {
     updateProgress(forKey: Film.mediaKey(for: url.absoluteString), position: position, duration: duration)
   }
 
+  func episodeProgressMap(for series: Film) -> [String: EpisodeWatchProgress] {
+    activity.episodeProgress[series.libraryKey] ?? [:]
+  }
+
+  func recordEpisodeProgress(
+    series: Film,
+    episodeURL: URL,
+    title: String,
+    season: Int,
+    number: Int,
+    position: Double,
+    duration: Double
+  ) {
+    guard ready, duration.isFinite, duration > 0, position.isFinite, position >= 0 else { return }
+    let seriesKey = series.libraryKey
+    let epKey = XtreamURL.redact(episodeURL.absoluteString)
+    let watched = position / duration >= 0.90
+    if !watched && position < 5 { return }
+    var map = activity.episodeProgress[seriesKey] ?? [:]
+    if let existing = map[epKey],
+      existing.watched == watched,
+      abs(existing.position - position) < 2,
+      abs(existing.duration - duration) < 2
+    {
+      return
+    }
+    map[epKey] = EpisodeWatchProgress(
+      episodeURL: epKey,
+      title: title,
+      season: season,
+      number: number,
+      position: watched ? duration : position,
+      duration: duration,
+      watched: watched,
+      updatedAt: Date().timeIntervalSince1970)
+    activity.episodeProgress[seriesKey] = map
+    progressRevision += 1
+    saveActivity()
+  }
+
+  func resumeEpisode(for series: Film, in episodes: [Episode]) -> (index: Int, progress: EpisodeWatchProgress)? {
+    let map = episodeProgressMap(for: series)
+    guard !map.isEmpty else { return nil }
+    // Prefer the most recently updated in-progress episode, else the episode after the latest watched.
+    let entries = episodes.enumerated().compactMap { idx, ep -> (Int, EpisodeWatchProgress)? in
+      let key = XtreamURL.redact(ep.url.absoluteString)
+      guard let prog = map[key] else { return nil }
+      return (idx, prog)
+    }
+    if let inProgress = entries.filter({ !$0.1.watched && $0.1.position >= 5 })
+      .max(by: { $0.1.updatedAt < $1.1.updatedAt })
+    {
+      return inProgress
+    }
+    if let lastWatched = entries.filter({ $0.1.watched })
+      .max(by: { $0.1.updatedAt < $1.1.updatedAt })
+    {
+      let nextIdx = lastWatched.0 + 1
+      if nextIdx < episodes.count {
+        let nextEp = episodes[nextIdx]
+        let placeholder = EpisodeWatchProgress(
+          episodeURL: XtreamURL.redact(nextEp.url.absoluteString),
+          title: nextEp.name,
+          season: Int(nextEp.season),
+          number: Int(nextEp.number ?? UInt64(nextIdx + 1)),
+          position: 0,
+          duration: 0,
+          watched: false,
+          updatedAt: lastWatched.1.updatedAt)
+        return (nextIdx, placeholder)
+      }
+    }
+    return nil
+  }
+
+  func seriesTrackPreference(for series: Film) -> SeriesTrackPreference? {
+    activity.seriesTracks[series.libraryKey]
+  }
+
+  func setSeriesTrackPreference(for series: Film, audio: String?, subtitle: String?) {
+    guard ready else { return }
+    let key = series.libraryKey
+    var pref = activity.seriesTracks[key] ?? SeriesTrackPreference()
+    if let audio { pref.audio = audio }
+    if let subtitle { pref.subtitle = subtitle }
+    if pref != activity.seriesTracks[key] {
+      activity.seriesTracks[key] = pref
+      saveActivity()
+    }
+  }
+
+  func xtreamLoginURL(for film: Film) -> URL? {
+    guard let scope = XtreamURL.scopeKey(for: film.url) else { return nil }
+    return index.sources.first { info in
+      info.id.lastPathComponent.lowercased() == "player_api.php"
+        && XtreamURL.scopeKey(for: info.id) == scope
+    }?.id
+  }
+
+  func localDetails(for film: Film) -> TitleDetails {
+    let facets = (film.facets ?? []).map { InterfaceLanguage.path($0) }
+    let genres = facets.isEmpty ? nil : facets.prefix(3).joined(separator: " · ")
+    let fallback = TitleDetails(
+      plot: film.plot,
+      genres: genres,
+      year: film.year,
+      rating: film.rating,
+      remoteLoaded: false)
+    return TitleDetails.merge(primary: detailsCache[film.libraryKey], fallback: fallback)
+  }
+
+  func cacheDetails(_ details: TitleDetails, for film: Film) {
+    let merged = TitleDetails.merge(primary: details, fallback: localDetails(for: film))
+    detailsCache[film.libraryKey] = merged
+    store.saveDetail(merged, forKey: film.libraryKey)
+  }
+
+  func details(for film: Film, allowNetwork: Bool = true) async -> TitleDetails {
+    let current = localDetails(for: film)
+    guard allowNetwork, !current.remoteLoaded else { return current }
+    if film.opensEpisodes == true, film.url.lastPathComponent.lowercased() == "player_api.php" {
+      if let remote = await CatalogLoader.seriesInfo(at: film.url) {
+        let merged = TitleDetails.merge(primary: remote, fallback: current)
+        detailsCache[film.libraryKey] = merged
+        store.saveDetail(merged, forKey: film.libraryKey)
+        return merged
+      }
+      var marked = current
+      marked.remoteLoaded = true
+      detailsCache[film.libraryKey] = marked
+      return marked
+    }
+    if film.kind == .movies, let login = xtreamLoginURL(for: film) {
+      if let remote = await CatalogLoader.vodInfo(loginURL: login, streamURL: film.url) {
+        let merged = TitleDetails.merge(primary: remote, fallback: current)
+        detailsCache[film.libraryKey] = merged
+        store.saveDetail(merged, forKey: film.libraryKey)
+        return merged
+      }
+      var marked = current
+      marked.remoteLoaded = true
+      detailsCache[film.libraryKey] = marked
+      return marked
+    }
+    return current
+  }
+
+  func shortEpg(for film: Film) async -> EpgNowNext? {
+    guard film.kind == .live, let login = xtreamLoginURL(for: film) else { return nil }
+    if let cached = epgCache[film.url], Date().timeIntervalSince(cached.date) < 120 {
+      return cached.epg
+    }
+    guard let epg = await CatalogLoader.shortEpg(loginURL: login, streamURL: film.url) else {
+      return nil
+    }
+    epgCache[film.url] = (.now, epg)
+    return epg
+  }
+
+  func similarFilms(to film: Film, limit: Int = 8) async -> [Film] {
+    let snapshot = index.all
+    let targetKind = film.kind
+    let targetGroup = film.group
+    let targetFacets = Set(film.facets ?? [])
+    let targetURL = film.url
+    let targetYear = film.year
+    return await Task.detached(priority: .userInitiated) {
+      var scored: [(score: Int, film: Film)] = []
+      scored.reserveCapacity(32)
+      for candidate in snapshot where candidate.url != targetURL {
+        if let targetKind, candidate.kind != targetKind { continue }
+        var score = 0
+        if !targetGroup.isEmpty && candidate.group == targetGroup { score += 5 }
+        if !targetFacets.isEmpty, let cFacets = candidate.facets {
+          score += targetFacets.intersection(cFacets).count * 3
+        }
+        guard score > 0 else { continue }
+        if let r = candidate.rating, r >= 7 { score += 2 }
+        if let ty = targetYear, let cy = candidate.year, abs(ty - cy) <= 3 { score += 1 }
+        scored.append((score, candidate))
+      }
+      scored.sort {
+        if $0.score != $1.score { return $0.score > $1.score }
+        return ($0.film.rating ?? 0) > ($1.film.rating ?? 0)
+      }
+      return scored.prefix(limit).map(\.film)
+    }.value
+  }
+
+  func liveChannels(around film: Film, limit: Int = 120) -> [Film] {
+    guard film.kind == .live else { return [] }
+    let sameGroup = index.all.filter {
+      $0.kind == .live && !film.group.isEmpty && $0.group == film.group
+    }
+    let pool = sameGroup.count > 1
+      ? sameGroup
+      : index.all.filter { $0.kind == .live && $0.source == film.source }
+    guard pool.count > 1, let idx = pool.firstIndex(where: { $0.url == film.url }) else {
+      return pool
+    }
+    if pool.count <= limit { return pool }
+    let half = limit / 2
+    let start = max(0, min(idx - half, pool.count - limit))
+    return Array(pool[start..<(start + limit)])
+  }
+
+  private func refreshStaleSourcesIfNeeded() {
+    guard !index.sources.isEmpty else { return }
+    let cutoff = Date().addingTimeInterval(-24 * 3600)
+    let stale = index.sources.filter { info in
+      !info.id.isFileURL && (info.updatedAt == nil || (info.updatedAt ?? .distantPast) < cutoff)
+    }
+    guard !stale.isEmpty else { return }
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(4))
+      guard let self, self.ready, !self.importing, !self.syncing else { return }
+      self.refresh(stale, postersOnly: false)
+    }
+  }
+
   private func updateProgress(forKey key: String, position: Double, duration: Double) {
     guard duration.isFinite, duration > 0, position.isFinite, position >= 0 else { return }
     if position / duration >= 0.92 {
@@ -123,32 +347,56 @@ final class Library: ObservableObject {
   func exportBackup(
     passphrase: String, preferences: BackupPreferences
   ) throws -> Data {
+    func portableKey(_ key: String) -> String {
+      if let offset = index.byKey[key] { return index.all[offset].redactedKey }
+      return XtreamURL.redact(key)
+    }
+    var exportedEpisodes: [BackupEpisodeProgress] = []
+    for (seriesKey, epMap) in activity.episodeProgress {
+      let portableSeries = portableKey(seriesKey)
+      for (_, ep) in epMap {
+        exportedEpisodes.append(
+          BackupEpisodeProgress(
+            seriesUrl: portableSeries,
+            episodeUrl: XtreamURL.redact(ep.episodeURL),
+            episodeTitle: ep.title,
+            season: Int64(ep.season),
+            episodeNum: ep.number,
+            positionMs: Int64((ep.position * 1000).rounded()),
+            durationMs: Int64((ep.duration * 1000).rounded()),
+            watched: ep.watched))
+      }
+    }
+    let exportedTracks = activity.seriesTracks.map { seriesKey, pref in
+      BackupSeriesTrack(
+        seriesUrl: portableKey(seriesKey),
+        audioLang: pref.audio,
+        subtitleLang: pref.subtitle)
+    }
     let payload = BackupPayload(
+      v: 2,
       sources: index.sources.map { info in
         let kind = info.id.lastPathComponent.lowercased() == "player_api.php"
           ? "xtream" : "playlist"
         return BackupSource(uri: info.id.absoluteString, name: info.name, kind: kind)
       },
-      favorites: Array(activity.favorites),
-      recent: activity.recent,
+      favorites: activity.favorites.map(portableKey),
+      recent: activity.recent.map(portableKey),
       progress: activity.progress.map { key, value in
         BackupProgress(
-          url: key,
+          url: portableKey(key),
           positionMs: Int64((value.position * 1000).rounded()),
           durationMs: Int64((value.duration * 1000).rounded()))
       },
-      preferences: preferences
+      preferences: preferences,
+      episodeProgress: exportedEpisodes,
+      seriesTracks: exportedTracks
     )
     return try Vault.encryptBackup(payload, passphrase: passphrase)
   }
 
-  func importBackup(
-    _ data: Data, passphrase: String, applyPreferences: @MainActor (BackupPreferences) -> Void
-  ) throws {
-    let payload = try Vault.decryptBackup(data, passphrase: passphrase)
-    applyPreferences(payload.preferences)
-
-    var merged = activity
+  private func mergeBackup(_ payload: BackupPayload, into base: LibraryActivity) -> LibraryActivity {
+    var merged = base
     merged.favorites.formUnion(payload.favorites)
     for key in payload.recent.reversed() where !merged.recent.contains(key) {
       merged.recent.insert(key, at: 0)
@@ -164,7 +412,38 @@ final class Library: ObservableObject {
         merged.progress[entry.url] = wp
       }
     }
-    activity = index.migrateActivity(merged)
+    if let eps = payload.episodeProgress {
+      for ep in eps {
+        let epKey = XtreamURL.redact(ep.episodeUrl)
+        var map = merged.episodeProgress[ep.seriesUrl] ?? [:]
+        map[epKey] = EpisodeWatchProgress(
+          episodeURL: epKey,
+          title: ep.episodeTitle,
+          season: Int(ep.season),
+          number: ep.episodeNum,
+          position: Double(ep.positionMs) / 1000.0,
+          duration: Double(ep.durationMs) / 1000.0,
+          watched: ep.watched,
+          updatedAt: Date().timeIntervalSince1970)
+        merged.episodeProgress[ep.seriesUrl] = map
+      }
+    }
+    if let tracks = payload.seriesTracks {
+      for track in tracks {
+        merged.seriesTracks[track.seriesUrl] = SeriesTrackPreference(
+          audio: track.audioLang, subtitle: track.subtitleLang)
+      }
+    }
+    return index.migrateActivity(merged)
+  }
+
+  func importBackup(
+    _ data: Data, passphrase: String, applyPreferences: @MainActor (BackupPreferences) -> Void
+  ) throws {
+    let payload = try Vault.decryptBackup(data, passphrase: passphrase)
+    applyPreferences(payload.preferences)
+
+    activity = mergeBackup(payload, into: activity)
     favoritesRevision += 1
     recentRevision += 1
     progressRevision += 1
@@ -175,24 +454,9 @@ final class Library: ObservableObject {
       .filter { !$0.isFileURL && !existing.contains($0) }
     if !newURLs.isEmpty {
       // Merge remaining remote sources in the background and re-apply imported activity once loaded.
-      let importedFavorites = Set(payload.favorites)
-      let importedRecent = payload.recent
-      let importedProgress = payload.progress
       add(newURLs, playlist: true) { [weak self] in
         guard let self else { return }
-        var updated = self.activity
-        updated.favorites.formUnion(importedFavorites)
-        for key in importedRecent.reversed() where !updated.recent.contains(key) {
-          updated.recent.insert(key, at: 0)
-        }
-        updated.recent = Array(updated.recent.prefix(40))
-        for entry in importedProgress where entry.durationMs > 0 && entry.positionMs >= 10_000 {
-          let wp = WatchProgress(
-            position: Double(entry.positionMs) / 1000.0,
-            duration: Double(entry.durationMs) / 1000.0)
-          if wp.resumePosition > 0 { updated.progress[entry.url] = wp }
-        }
-        self.activity = self.index.migrateActivity(updated)
+        self.activity = self.mergeBackup(payload, into: self.activity)
         self.favoritesRevision += 1
         self.recentRevision += 1
         self.progressRevision += 1

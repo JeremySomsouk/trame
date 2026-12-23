@@ -45,6 +45,21 @@ struct BrowserCollection: Sendable {
 
   static func fold(_ text: String) -> String {
     guard !text.isEmpty else { return "" }
+    // Avoid Foundation transliteration and substring arrays for ASCII provider labels.
+    if text.utf8.allSatisfy({ $0 < 128 }) {
+      var bytes: [UInt8] = []
+      bytes.reserveCapacity(text.utf8.count)
+      var gap = false
+      for byte in text.utf8 {
+        switch byte {
+        case 43, 48...57, 65...90, 97...122:
+          if gap { bytes.append(32); gap = false }
+          bytes.append((65...90).contains(byte) ? byte + 32 : byte)
+        default: gap = !bytes.isEmpty
+        }
+      }
+      return String(decoding: bytes, as: UTF8.self)
+    }
     let expanded = text
       .replacingOccurrences(of: "œ", with: "oe")
       .replacingOccurrences(of: "Œ", with: "oe")
@@ -226,10 +241,19 @@ struct BrowserCollection: Sendable {
     return result
   }
 
-  func matches(text: String, group: String, sort: BrowserSortOrder = .defaultOrder) async throws -> [Film] {
+  func matches(text: String, group: String, sort: BrowserSortOrder = .defaultOrder,
+               groupEditions: Bool = false) async throws -> [Film] {
     let terms = Self.tokens(text)
     if terms.isEmpty && group.isEmpty {
-      return Self.sortFilms(films, by: sort)
+      guard groupEditions else { return Self.sortFilms(films, by: sort) }
+      var seen = Set<String>()
+      var grouped: [Film] = []
+      for (offset, film) in films.enumerated() {
+        if offset.isMultiple(of: 256) { try Task.checkCancellation() }
+        if let year = film.year, year > 0, !seen.insert("\(year) " + film.editionTitle).inserted { continue }
+        grouped.append(film)
+      }
+      return Self.sortFilms(grouped, by: sort)
     }
 
     // Pre-index folded text for unique groups and sources once per query.
@@ -263,7 +287,7 @@ struct BrowserCollection: Sendable {
     }
 
     let joinedQuery = terms.joined(separator: " ")
-    var scored: [(tier: Int, offset: Int, film: Film)] = []
+    var tiers = [[Film]](repeating: [], count: 4)
     for (offset, film) in films.enumerated() {
       if offset.isMultiple(of: 128) { try Task.checkCancellation() }
       if !group.isEmpty
@@ -298,13 +322,9 @@ struct BrowserCollection: Sendable {
       } else {
         tier = 3
       }
-      scored.append((tier, offset, film))
+      tiers[tier].append(film)
     }
-    scored.sort { lhs, rhs in
-      if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
-      return Self.compare(lhs.film, rhs.film, by: sort, fallbackLeft: lhs.offset, fallbackRight: rhs.offset)
-    }
-    return scored.map(\.film)
+    return tiers.flatMap { Self.sortFilms($0, by: sort) }
   }
 
   private static func sortFilms(_ input: [Film], by sort: BrowserSortOrder) -> [Film] {

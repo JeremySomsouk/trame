@@ -93,6 +93,36 @@ struct Cinema: View {
   private var currentFilm: Film { activeFilm ?? film }
   private var isLive: Bool { currentFilm.kind == .live }
 
+  @ViewState private var sleepDeadline: Date?
+  @ViewState private var sleepAtEnd = false
+
+  private var sleepMenu: some View {
+    Menu {
+      if let sleepDeadline {
+        Text(sleepDeadline, style: .time)
+      }
+      Button(tr("Désactivé")) {
+        sleepDeadline = nil
+        sleepAtEnd = false
+      }
+      ForEach([15, 30, 60], id: \.self) { minutes in
+        Button("\(minutes) min") {
+          sleepAtEnd = false
+          sleepDeadline = Date().addingTimeInterval(Double(minutes * 60))
+        }
+      }
+      if !isLive {
+        Button(tr("Fin du titre")) {
+          sleepDeadline = nil
+          sleepAtEnd = true
+        }
+      }
+    } label: {
+      Image(systemName: sleepDeadline != nil || sleepAtEnd ? "moon.fill" : "moon")
+    }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel(tr("Minuterie"))
+      .help(tr("Minuterie"))
+  }
+
   private var headerBar: some View {
     HStack(spacing: 12) {
       Image(systemName: transport.audioOnly ? "waveform" : "play.rectangle")
@@ -130,6 +160,17 @@ struct Cinema: View {
         .fixedSize()
         .help(tr("Chaînes"))
       }
+      if let liveEpg {
+        Menu {
+          ForEach(Array(liveEpg.schedule.enumerated()), id: \.offset) { _, program in
+            let time = program.start?.formatted(date: .abbreviated, time: .shortened) ?? ""
+            Text(time + "   " + program.title)
+          }
+        } label: {
+          Image(systemName: "calendar.badge.clock")
+        }.fixedSize().accessibilityLabel(tr("Guide TV")).help(tr("Guide TV"))
+      }
+      sleepMenu
       if let nextEpisode {
         Button(tr("Épisode suivant"), action: nextEpisode)
       }
@@ -175,7 +216,7 @@ struct Cinema: View {
               preferredSubtitleOverride: preferredSubtitleOverride,
               onTrackPreferenceChanged: onTrackPreferenceChanged,
               toggleFullScreen: windowState.toggleFullScreen,
-              onProgress: onProgress, ready: recordPlayback)
+              onEnd: { if sleepAtEnd { close() } }, onProgress: onProgress, ready: recordPlayback)
           } else {
             ZStack(alignment: .bottom) {
               nativeScreen
@@ -213,7 +254,7 @@ struct Cinema: View {
               preferredSubtitleOverride: preferredSubtitleOverride,
               onTrackPreferenceChanged: onTrackPreferenceChanged,
               toggleFullScreen: windowState.toggleFullScreen,
-              onProgress: onProgress, ready: recordPlayback)
+              onEnd: { if sleepAtEnd { close() } }, onProgress: onProgress, ready: recordPlayback)
           } else {
             nativeScreen
             if !appleControls {
@@ -249,7 +290,8 @@ struct Cinema: View {
     }
     .task(id: currentFilm.url) {
       guard isLive, let library else { liveEpg = nil; return }
-      let loaded = await library.shortEpg(for: currentFilm)
+      guard let login = library.xtreamLoginURL(for: currentFilm) else { return }
+      let loaded = await CatalogLoader.shortEpg(loginURL: login, streamURL: currentFilm.url, limit: 48)
       if !Task.isCancelled { liveEpg = loaded }
     }
     .onContinuousHover { phase in
@@ -273,11 +315,21 @@ struct Cinema: View {
       if activeChannelIndex == nil { activeChannelIndex = liveChannelIndex }
       transport.start(currentFilm.url, offset: resumePosition, ready: recordPlayback)
     }
+    .task(id: sleepDeadline) {
+      guard let sleepDeadline else { return }
+      do {
+        try await Task.sleep(for: .seconds(max(0, sleepDeadline.timeIntervalSinceNow)))
+        if !Task.isCancelled { close() }
+      } catch {}
+    }
+    .onChange(of: transport.reachedEnd) {
+      if transport.reachedEnd && sleepAtEnd { close() }
+    }
     .onChange(of: transport.phase) {
       if case .failed = transport.phase { switchToVLC() }
     }
     .task(id: transport.playing) {
-      guard fallback == nil, transport.playing else { return }
+      guard !isLive, fallback == nil, transport.playing else { return }
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(5))
         guard !Task.isCancelled, fallback == nil else { break }
@@ -287,7 +339,7 @@ struct Cinema: View {
       }
     }
     .onDisappear {
-      if fallback == nil, let duration = transport.timeline.duration, duration > 0 {
+      if !isLive, fallback == nil, let duration = transport.timeline.duration, duration > 0 {
         onProgress(transport.timeline.elapsed, duration)
       }
       transport.stop()

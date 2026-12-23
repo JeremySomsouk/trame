@@ -22,6 +22,7 @@ struct SeriesEpisodes: View {
   @ViewState private var error: String?
   @ViewState private var attempt = 0
   @ViewState private var selected: Episode?
+  @ViewState private var markedRevision = 0
 
   private var seasonKeys: [UInt] {
     guard let episodes else { return [] }
@@ -97,6 +98,7 @@ struct SeriesEpisodes: View {
       )
       .id(selected.id)
     } else {
+      let _ = markedRevision
       let epProgressMap = library?.episodeProgressMap(for: series) ?? [:]
       let metaParts = [
         details?.yearLabel ?? series.yearLabel,
@@ -292,6 +294,18 @@ struct SeriesEpisodes: View {
                     .contentShape(Rectangle())
                   }
                   .buttonStyle(.plain)
+                  .contextMenu {
+                    if let library {
+                      Button(tr(watched ? "Marquer comme non vu" : "Marquer comme vu")) {
+                        library.mark([ep], series: series, watched: !watched)
+                        markedRevision += 1
+                      }
+                      Button(tr("Saison vue")) {
+                        library.mark(visibleEpisodes.map(\.episode), series: series, watched: true)
+                        markedRevision += 1
+                      }
+                    }
+                  }
                   Divider().padding(.leading, 58)
                 }
 

@@ -86,6 +86,7 @@ import Testing
   }
   """.utf8)
   let epg = try #require(XtreamURL.parseShortEpg(data: epgJSON))
+  #expect(epg.schedule.map(\.title) == ["Journal du soir", "Film de 21h"])
   #expect(epg.now?.title == "Journal du soir")
   #expect(epg.now?.summary == "Actualités internationales")
   #expect(epg.next?.title == "Film de 21h")

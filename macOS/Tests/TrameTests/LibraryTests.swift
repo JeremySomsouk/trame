@@ -23,6 +23,42 @@ struct LibraryTests {
     try content.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
   }
 
+  @Test func switchingViewerKeepsActivityAndListsSeparate() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let library = Library(directory: directory)
+    try await waitFor { library.ready && !library.filtering }
+    let film = try #require(library.all.first)
+    library.toggle(film)
+    library.played(film)
+    library.recordProgress(film, position: 30, duration: 100)
+    library.changeList("Watchlist", film: film)
+    library.switchViewer("Second")
+    #expect(!library.favorite(film))
+    #expect(library.recent.isEmpty)
+    #expect(library.resumePosition(for: film) == 0)
+    #expect(library.listFilms("Watchlist").isEmpty)
+    library.switchViewer("Default")
+    #expect(library.favorite(film))
+    #expect(library.recent == [film])
+    #expect(library.resumePosition(for: film) == 30)
+    #expect(library.listFilms("Watchlist") == [film])
+    library.switchViewer("Second")
+    let file = directory.appending(path: "activity.json")
+    try await waitFor {
+      guard let data = try? Data(contentsOf: file),
+        let saved = try? JSONDecoder().decode(LibraryActivity.self, from: data) else { return false }
+      return saved.viewer == "Second" && saved.parked["Default"]?.favorites.contains(film.libraryKey) == true
+    }
+    let restored = Library(directory: directory)
+    try await waitFor { restored.ready && !restored.filtering }
+    #expect(restored.viewer == "Second")
+    restored.switchViewer("Default")
+    #expect(restored.favorite(film))
+    #expect(restored.listFilms("Watchlist") == [film])
+  }
+
   @Test func homeUsesImportsAndUpdatesAfterFavoritesPlaybackAndRemoval() async throws {
     let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

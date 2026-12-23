@@ -105,8 +105,22 @@ public enum CatalogLoader {
     return XtreamURL.parseVodInfo(data: data)
   }
 
-  public static func shortEpg(loginURL: URL, streamURL: URL) async -> EpgNowNext? {
-    guard let epgURL = XtreamURL.shortEpgURL(loginURL: loginURL, streamURL: streamURL),
+  public static func guide(loginURL: URL, streamURL: URL) async -> [EpgProgram] {
+    guard let url = XtreamURL.shortEpgURL(loginURL: loginURL, streamURL: streamURL),
+      var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return [] }
+    let fields = parts.queryItems ?? []
+    parts.queryItems = fields.filter { $0.name != "action" && $0.name != "limit" }
+      + [URLQueryItem(name: "action", value: "get_simple_data_table")]
+    if let endpoint = parts.url, webAddress(endpoint),
+      let body = try? await fetch(endpoint, validator: nil, session: session, limit: 4194304),
+      let data = body.data, let listings = XtreamURL.parseShortEpg(data: data, includeArchive: true),
+      !listings.schedule.isEmpty { return listings.schedule }
+    guard !Task.isCancelled else { return [] }
+    return await shortEpg(loginURL: loginURL, streamURL: streamURL, limit: 48)?.schedule ?? []
+  }
+
+  public static func shortEpg(loginURL: URL, streamURL: URL, limit: Int = 4) async -> EpgNowNext? {
+    guard let epgURL = XtreamURL.shortEpgURL(loginURL: loginURL, streamURL: streamURL, limit: limit),
       webAddress(epgURL),
       let body = try? await fetch(epgURL, validator: nil, session: session, limit: 2 * 1024 * 1024),
       let data = body.data

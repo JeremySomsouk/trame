@@ -112,7 +112,7 @@ class MainActivity : Activity() {
     private var backCallback: OnBackInvokedCallback? = null
     private var backDownHandled = false
     private var lastBackHandledMs = 0L
-    private var generation = 0
+    @Volatile private var generation = 0
     private var fadeInList = false
     private val quickFilterCache = java.util.concurrent.ConcurrentHashMap<String, List<QuickFilter>>()
     private val available get() = !isFinishing && !isDestroyed
@@ -1423,8 +1423,9 @@ class MainActivity : Activity() {
     }
 
     private fun openLiveChannel(item: Title) {
+        val favoritesOnly = page == Page.FAVORITES
         dbReads.execute {
-            val channels = runCatching { db.liveChannelsFor(item, limit = 120) }.getOrDefault(emptyList())
+            val channels = runCatching { db.liveChannelsFor(item, limit = 120, favoritesOnly = favoritesOnly) }.getOrDefault(emptyList())
             val idx = channels.indexOfFirst { it.url == item.url }
             runOnUiThread {
                 if (!available) return@runOnUiThread
@@ -1457,7 +1458,10 @@ class MainActivity : Activity() {
         val genre = if (library) group else ""
         handler.removeCallbacks(showLoader)
         handler.postDelayed(showLoader, 120)
+        val order = sortOrder
         dbReads.execute {
+            if (generation != token) return@execute
+            val start = android.os.SystemClock.elapsedRealtime()
             if (section == Page.HOME) {
                 var homeError: String? = null
                 val feed = try {
@@ -1465,6 +1469,9 @@ class MainActivity : Activity() {
                 } catch (e: Exception) {
                     homeError = e.javaClass.simpleName
                     null
+                }
+                if (android.util.Log.isLoggable("TrameTiming", android.util.Log.DEBUG)) {
+                    android.util.Log.d("TrameTiming", "Home ${android.os.SystemClock.elapsedRealtime() - start}ms")
                 }
                 if (tvMode && feed != null) {
                     TvWatchNext.syncAsync(applicationContext)
@@ -1480,13 +1487,17 @@ class MainActivity : Activity() {
             }
             var listError: String? = null
             val cursor = try {
-                db.list(section, term, id, type, genre, sortOrder).also { c ->
+                db.list(section, term, id, type, genre, order).also { c ->
                     try { c.count } catch (e: Exception) { c.close(); throw e }
                 }
             } catch (e: Exception) {
                 listError = e.javaClass.simpleName
                 null
             }
+            if (android.util.Log.isLoggable("TrameTiming", android.util.Log.DEBUG)) {
+                android.util.Log.d("TrameTiming", "List ${cursor?.count} rows ${android.os.SystemClock.elapsedRealtime() - start}ms")
+            }
+            if (generation != token) { cursor?.close(); return@execute }
             val chips = if (library && cursor != null) {
                 val cacheKey = "${id ?: -1}:${type.code}:$genre"
                 quickFilterCache[cacheKey] ?: runCatching { db.quickFilters(id, type, genre, limit = 10) }
@@ -2318,6 +2329,139 @@ class MainActivity : Activity() {
         }.show()
     }
 
+    private fun discoverEpisodes() {
+        val cancel = CancelToken()
+        val wait = loadingSheet(tr("Nouveaux épisodes"), tr("À voir")) { cancel.cancel() }
+        netReads.execute {
+            var failures = 0
+            val series = runCatching { db.members("Watchlist").filter { it.episodes } }.getOrElse {
+                failures++
+                emptyList()
+            }
+            val fresh = series.filter { item ->
+                if (cancel.cancelled) return@execute
+                runCatching {
+                    val episodes = Catalog.seriesBundle(applicationContext, Uri.parse(db.resolveUrl(item.url)), cancel).episodes
+                    val progress = db.episodeProgressForSeries(item.url)
+                    episodes.indexOfLast { XtreamUrl.redact(it.url) in progress } < episodes.lastIndex
+                }.getOrElse { failures++; false }
+            }
+            runOnUiThread {
+                if (!available || !wait.isShowing) return@runOnUiThread
+                wait.dismiss()
+                val status = if (failures > 0) tr("Connexion impossible") + " · $failures" else tr("Nouveaux épisodes")
+                if (fresh.isEmpty()) messageSheet(tr("Nouveaux épisodes"), if (failures > 0) status else tr("Aucun résultat"))
+                else showOptionSheet(status, fresh.map { it.name }) { chooseEpisode(fresh[it]) }
+            }
+        }
+    }
+
+    private fun guide() {
+        showGuide(db, netReads, {
+            safeStartPicker(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 15)
+        }) { channel, replay ->
+            if (replay == null) openLiveChannel(channel)
+            else play(replay, channel.name, channel.url, false, channel.source, replay = true)
+        }
+    }
+
+    private fun promptValue(title: String, pin: Boolean = false, accept: (String) -> Unit) {
+        val input = EditText(this).apply {
+            isSingleLine = true
+            filters = arrayOf(android.text.InputFilter.LengthFilter(if (pin) 8 else 48))
+            if (pin) {
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+        }
+        AlertDialog.Builder(this).setTitle(title).setView(input)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val value = input.text.toString().trim()
+                if (pin && !value.matches(Regex("[0-9]{4,8}"))) showError(tr("PIN incorrect"))
+                else if (value.isNotEmpty() && !value.startsWith("#")) accept(value)
+            }.show()
+    }
+
+    private fun <T> readFamily(read: () -> T, show: (T) -> Unit) {
+        dbReads.execute {
+            val result = runCatching(read)
+            runOnUiThread {
+                if (available) result.fold(show) { showError(tr("Impossible de lire la bibliothèque.")) }
+            }
+        }
+    }
+
+    private fun changeViewer(action: () -> Unit) {
+        if (PlaybackSessions.visible > 0) {
+            showError(tr("Fermez le lecteur avant de changer de profil ou de restrictions."))
+            return
+        }
+        generation++
+        mutate(sourceChange = true, done = {
+            TvWatchNext.syncAsync(applicationContext)
+            recreate()
+        }, action = action)
+    }
+
+    private fun profiles() = readFamily({ db.viewers() }) { names ->
+        showOptionSheet(tr("Profils"), names + tr("Nouveau profil"), 0) { i ->
+            if (i == names.size) promptValue(tr("Nouveau profil")) { name ->
+                changeViewer { db.switchViewer(name) }
+            } else if (i != 0) changeViewer { db.switchViewer(names[i]) }
+        }
+    }
+
+    private fun restriction(group: String?, hide: Boolean) = readFamily({ db.familyPin() != null }) { exists ->
+        promptValue(if (exists) "PIN" else tr("Créer un PIN (4–8 chiffres)"), true) { pin ->
+            changeViewer { db.setRestriction(group, hide, pin) }
+        }
+    }
+
+    private fun parentalControls() = readFamily({ db.hidesAdult() to db.hidden(true) }) { (adult, groups) ->
+        val labels = listOf((if (adult) "✓ " else "") + tr("Masquer le contenu adulte")) +
+            groups.map { tr("Déverrouiller") + " · " + it }
+        showOptionSheet(tr("Contrôle parental"), labels) { i ->
+            if (i == 0) restriction(null, !adult) else restriction(groups[i - 1], false)
+        }
+    }
+
+    private fun collections(item: Title? = null) = readFamily({ db.lists() }) { names ->
+        val labels = names.map { if (it == "Watchlist") tr("À voir") else it }.toMutableList()
+        if (item != null) labels.add(tr("Nouvelle collection"))
+        showOptionSheet(tr("Collections"), labels) { i ->
+            if (item == null) openCollection(names[i])
+            else if (i == names.size) promptValue(tr("Nouvelle collection")) { name ->
+                mutate { db.changeList(name, item.url) }
+            } else mutate { db.changeList(names[i], item.url) }
+        }
+    }
+
+    private fun openCollection(name: String): Unit = readFamily({ db.members(name) }) { titles ->
+        if (titles.isEmpty()) messageSheet(tr("Collections"), tr("Aucun titre"))
+        else showOptionSheet(if (name == "Watchlist") tr("À voir") else name, titles.map { it.name }) { index ->
+            val item = titles[index]
+            showOptionSheet(item.name, listOf(tr("Regarder"), tr("Placer en tête"), tr("Retirer"))) { action ->
+                if (action == 0) {
+                    when {
+                        item.episodes -> chooseEpisode(item)
+                        item.category == Category.LIVE -> {
+                            val channels = titles.filter { it.category == Category.LIVE }
+                            val start = (channels.indexOf(item) - 60).coerceAtLeast(0)
+                            val pool = channels.drop(start).take(120)
+                            play(item.url, item.name, item.url, item.xtream, item.source,
+                                channelUrls = ArrayList(pool.map { it.url }), channelTitles = ArrayList(pool.map { it.name }),
+                                channelIndex = pool.indexOf(item), isLive = true)
+                        }
+                        else -> play(item.url, item.name, item.url, item.xtream, item.source)
+                    }
+                } else mutate(sourceChange = true, done = { openCollection(name) }) {
+                    db.changeList(name, item.url, moveFirst = action == 1)
+                }
+            }
+        }
+    }
+
     private fun exploreTitle(item: Title) {
         dbReads.execute {
             val facets = runCatching { db.facetsForTitle(item.url, if (page == Page.LIBRARY) sourceId else null) }
@@ -2329,14 +2473,40 @@ class MainActivity : Activity() {
                 labels.add(if (item.episodes) tr("Voir les épisodes") else tr("Regarder"))
                 handlers.add {
                     if (item.episodes) chooseEpisode(item)
+                    else if (item.category == Category.LIVE) openLiveChannel(item)
                     else play(item.url, item.name, item.url, item.xtream, item.source)
                 }
                 if (!item.episodes && item.category == Category.MOVIES) {
                     labels.add(tr("Voir la fiche"))
                     handlers.add { showMovieDetail(item) }
+                    labels.add(tr("Autres versions"))
+                    handlers.add {
+                        readFamily({ db.editionsFor(item) }) { versions ->
+                            if (versions.isEmpty()) messageSheet(tr("Autres versions"), tr("Aucun résultat"))
+                            else showOptionSheet(tr("Autres versions"), versions.map { it.name + " · " + it.subtitle }) {
+                                showMovieDetail(versions[it])
+                            }
+                        }
+                    }
                 }
                 labels.add(if (item.favorite) tr("Retirer des favoris") else tr("Ajouter aux favoris"))
                 handlers.add { mutate { db.toggle(item.url) } }
+                if (item.category == Category.LIVE) {
+                    labels.add(tr("Guide TV"))
+                    handlers.add { guide() }
+                }
+                if (item.favorite) {
+                    labels.add(tr("Placer en tête") + " · " + tr("Favoris"))
+                    handlers.add { mutate { db.changeList("#pins", item.url, moveFirst = true) } }
+                }
+                labels.add(tr("Collections"))
+                handlers.add { collections(item) }
+                if (item.group.isNotBlank()) {
+                    labels.add(tr("Masquer la catégorie") + " · " + item.group)
+                    handlers.add { changeViewer { db.setRestriction(item.group, true, null) } }
+                    labels.add(tr("Verrouiller la catégorie") + " · " + item.group)
+                    handlers.add { restriction(item.group, true) }
+                }
                 if (item.progress > 0f) {
                     labels.add(tr("Réinitialiser la progression"))
                     handlers.add { mutate { db.resetProgress(item.url) } }
@@ -2387,12 +2557,13 @@ class MainActivity : Activity() {
         channelUrls: ArrayList<String>? = null,
         channelTitles: ArrayList<String>? = null,
         channelIndex: Int = -1,
-        isLive: Boolean = false
+        isLive: Boolean = false,
+        replay: Boolean = false
     ) {
         val intent = Intent(this, PlayerActivity::class.java)
             .putExtra("uri", url).putExtra("title", title).putExtra("source", source)
             .putExtra("history", history).putExtra("xtream", xtream)
-            .putExtra("isLive", isLive)
+            .putExtra("isLive", isLive).putExtra("replay", replay)
         if (episodeUrls != null && episodeTitles != null && episodeIndex >= 0) {
             intent.putStringArrayListExtra("episodeUrls", episodeUrls)
             intent.putStringArrayListExtra("episodeTitles", episodeTitles)
@@ -2431,7 +2602,11 @@ class MainActivity : Activity() {
                 }
             } else local
             val epProgress = runCatching { db.episodeProgressForSeries(logicalSeriesUrl) }.getOrDefault(emptyMap())
-            val lastEp = runCatching { db.lastEpisodeForSeries(logicalSeriesUrl) }.getOrNull()
+            val keys = bundle?.episodes.orEmpty().map { XtreamUrl.redact(it.url) }
+            val indices = keys.withIndex().associate { it.value to it.index }
+            // Progress is returned in unfinished-first, most recent order.
+            val latest = epProgress.keys.firstNotNullOfOrNull { indices[it] } ?: -1
+            val resumeIdx = resumeEpisodeIndex(keys.size, latest) { epProgress[keys[it]]?.watched == true }
             val similar = runCatching { db.similarTitles(item, limit = 6) }.getOrDefault(emptyList())
             runOnUiThread {
                 if (cancelToken.cancelled || !available || !loading.isShowing) return@runOnUiThread
@@ -2450,17 +2625,10 @@ class MainActivity : Activity() {
                 val seasons = indexed.groupBy { it.second.season }
                 val seasonKeys = seasons.keys.sorted()
                 val epSeasonsArr = episodes.map { it.season }.toLongArray()
-                val epNumbersArr = IntArray(episodes.size) { idx ->
-                    val s = episodes[idx].season
-                    seasons[s].orEmpty().indexOfFirst { it.first == idx } + 1
+                val epNumbersArr = IntArray(episodes.size)
+                for (season in seasons.values) {
+                    season.forEachIndexed { number, entry -> epNumbersArr[entry.first] = number + 1 }
                 }
-                val resumeIdx = lastEp?.let { lp ->
-                    val redactedLpUrl = XtreamUrl.redact(lp.episodeUrl)
-                    val found = episodes.indexOfFirst { it.url == redactedLpUrl || it.url == lp.episodeUrl }
-                    if (found >= 0) {
-                        if (lp.watched && found + 1 < episodes.size) found + 1 else found
-                    } else -1
-                } ?: -1
                 var activeSeason = if (resumeIdx >= 0) episodes[resumeIdx].season else seasonKeys.first()
 
                 val subtitleParts = buildList {
@@ -2635,7 +2803,7 @@ class MainActivity : Activity() {
                                 it.root.tag = it
                             }
                             val (globalIndex, ep) = currentSeasonItems[position]
-                            val prog = epProgress[ep.url]
+                            val prog = epProgress[keys[globalIndex]]
                             val watched = prog?.watched == true
                             holder.numBadge.text = if (watched) "✓" else "${position + 1}"
                             holder.numBadge.setTextColor(if (watched) 0xFF7BE495.toInt() else coral)
@@ -2670,6 +2838,19 @@ class MainActivity : Activity() {
                             holder.root.setOnClickListener {
                                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 launchEpisode(globalIndex)
+                            }
+                            holder.root.setOnLongClickListener {
+                                showOptionSheet(ep.title, listOf(
+                                    tr(if (watched) "Marquer comme non vu" else "Marquer comme vu"), tr("Saison vue")
+                                )) { action ->
+                                    val selected = if (action == 1) seasons[ep.season].orEmpty() else listOf(globalIndex to ep)
+                                    dialog.dismiss()
+                                    mutate(sourceChange = true, done = { chooseEpisode(item) }) {
+                                        db.markEpisodes(logicalSeriesUrl, selected.map { epNumbersArr[it.first] to it.second },
+                                            action == 1 || !watched)
+                                    }
+                                }
+                                true
                             }
                             return holder.root
                         }
@@ -3157,6 +3338,21 @@ class MainActivity : Activity() {
             safeStartPicker(picker, if (mediaOnly) 10 else 11)
         }
 
+        section(tr("Bibliothèque")) {
+            rowItem(tr("Nouveaux épisodes"), tr("À voir")) { discoverEpisodes() }
+            rowItem(tr("Guide TV")) { guide() }
+            rowItem(tr("Profils")) { profiles() }
+            rowItem(tr("Collections")) { collections() }
+            rowItem(tr("Contrôle parental")) { parentalControls() }
+            rowItem(tr("Catégories masquées")) {
+                readFamily({ db.hidden(false) }) { groups ->
+                    if (groups.isEmpty()) messageSheet(tr("Catégories masquées"), tr("Aucun résultat"))
+                    else showOptionSheet(tr("Catégories masquées"), groups) { i ->
+                        changeViewer { db.setRestriction(groups[i], false, null) }
+                    }
+                }
+            }
+        }
         section(tr("Ajouter une source")) {
             rowItem(tr("Configurer depuis un téléphone"), tr("Scanner un QR code pour saisir Xtream ou M3U")) {
                 showPhoneSetup()
@@ -3563,6 +3759,11 @@ class MainActivity : Activity() {
         }
         val uri = data?.data ?: return
         when (request) {
+            15 -> mutate(sourceChange = true, done = { guide() }) {
+                try { db.importGuide(uri) } catch (e: Exception) {
+                    throw SourceError("XMLTV · " + tr("Fichier inaccessible."))
+                }
+            }
             10, 11 -> importSources {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -3668,8 +3869,8 @@ class MainActivity : Activity() {
 
     private fun manage() {
         dbReads.execute {
-            val loaded = try {
-                db.sources()
+            val (loaded, counts) = try {
+                db.sources() to db.sourceCounts()
             } catch (e: Exception) {
                 val detail = e.javaClass.simpleName
                 runOnUiThread {
@@ -3715,8 +3916,20 @@ class MainActivity : Activity() {
                                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     dialog.dismiss()
                                     val actions = if (source.kind == "media") listOf(tr("Retirer")) else listOf(tr("Actualiser"), tr("Retirer"))
-                                    showOptionSheet(InterfaceLanguage.sourceName(source.name), actions) { j ->
-                                        if (actions[j] == tr("Actualiser")) syncSource(source) else {
+                                    showOptionSheet(InterfaceLanguage.sourceName(source.name), actions + tr("Tester la connexion")) { j ->
+                                        if (j == actions.size) {
+                                            val wait = loadingSheet(tr("Tester la connexion"), source.name) {}
+                                            netReads.execute {
+                                                val result = runCatching { Catalog.diagnose(applicationContext, source) }
+                                                    .getOrElse { (it as? SourceError)?.message ?: tr("Connexion impossible") }
+                                                runOnUiThread {
+                                                    if (available && wait.isShowing) {
+                                                        wait.dismiss()
+                                                        messageSheet(source.name, result)
+                                                    }
+                                                }
+                                            }
+                                        } else if (actions[j] == tr("Actualiser")) syncSource(source) else {
                                             confirmSheet(
                                                 InterfaceLanguage.sourceName(source.name),
                                                 tr("Retirer « {0} » de la bibliothèque ?", source.name),
@@ -3731,10 +3944,21 @@ class MainActivity : Activity() {
                                         }
                                     }
                                 }
-                                addView(label(InterfaceLanguage.sourceName(source.name), 14.5f, paper, bold = true).apply {
+                                val details = column()
+                                details.addView(label(InterfaceLanguage.sourceName(source.name), 14.5f, paper, bold = true).apply {
                                     isSingleLine = true
                                     ellipsize = TextUtils.TruncateAt.END
-                                }, weight())
+                                })
+                                val count = counts[source.id] ?: 0L
+                                details.addView(label("$count " + tr(if (count == 1L) "titre" else "titres"), 13f, muted))
+                                if (source.refreshable) {
+                                    val date = if (source.syncedAt > 0) {
+                                        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                                            java.text.DateFormat.SHORT).format(java.util.Date(source.syncedAt))
+                                    } else "—"
+                                    details.addView(label(tr("Dernière actualisation") + " · " + date, 13f, muted))
+                                }
+                                addView(details, weight())
                                 addView(ImageView(this@MainActivity).apply {
                                     setImageResource(R.drawable.ic_chevron)
                                     imageTintList = ColorStateList.valueOf(0x66F6F3F0)

@@ -183,10 +183,140 @@ struct Studio: View {
   @AppStorage("sortOrder") private var sortOrderRaw = BrowserSortOrder.defaultOrder.rawValue
   @AppStorage("browserGridMode") private var browserGridMode = false
   @ObservedObject var library: Library
-  let playerWindow: PlaybackWindow
+  @ObservedObject var playerWindow: PlaybackWindow
   @ObservedObject var updater: AppUpdater
   @ViewState private var page = Page.home
   @ViewState private var adding = false
+  @ViewState private var guideChannels: [Film]?
+  @ViewState private var selectedList: String?
+  @ViewState private var results: [Film] = []
+  @ViewState private var checkingSeries = false
+  @ViewState private var failedSeries = 0
+
+  private func discoverEpisodes() {
+    selectedList = "#episodes"
+    results = []
+    failedSeries = 0
+    checkingSeries = true
+  }
+
+  private func checkEpisodes() async {
+    defer { checkingSeries = false }
+    for film in library.listFilms("Watchlist") where film.opensEpisodes == true {
+      if Task.isCancelled { return }
+      let progress = library.episodeProgressMap(for: film)
+      do {
+        let episodes = try await CatalogLoader.episodes(at: film.url)
+        guard !Task.isCancelled else { return }
+        let last = episodes.lastIndex { progress[XtreamURL.redact($0.url.absoluteString)] != nil }
+        if !episodes.isEmpty && (last ?? -1) < episodes.count - 1 { results.append(film) }
+      } catch { failedSeries += 1 }
+    }
+  }
+
+  private func editions(_ film: Film) {
+    let films = library.all
+    let revision = library.catalogRevision
+    Task {
+      let matches = await Task.detached {
+        let key = film.editionTitle
+        return films.filter { other in
+          other.kind == .movies && (film.year == nil || other.year == nil || film.year == other.year)
+            && other.editionTitle == key
+        }
+      }.value
+      guard revision == library.catalogRevision else { return }
+      results = matches
+      selectedList = "#editions"
+    }
+  }
+  @ViewState private var familyTask: FamilyAction?
+  @ViewState private var familyText = ""
+
+  private enum FamilyAction {
+    case profile, collection(Film), lock(String), unlock(String), adult
+    var pin: Bool {
+      switch self {
+      case .profile, .collection: false
+      default: true
+      }
+    }
+  }
+
+  private func changeFamily(_ action: FamilyAction, text: String) {
+    let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty, !name.hasPrefix("#") else { return }
+    if action.pin {
+      guard (4...8).contains(name.count), name.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+        library.notice = tr("PIN incorrect")
+        return
+      }
+      if library.hasPIN {
+        guard Vault.loadSecret(forKey: "family") == name else {
+          library.notice = tr("PIN incorrect")
+          return
+        }
+      } else {
+        guard Vault.saveSecret(name, forKey: "family") else {
+          library.notice = tr("Échec de l’enregistrement.")
+          return
+        }
+        UserDefaults.standard.set(true, forKey: "familyPIN")
+      }
+    }
+    switch action {
+    case .profile: switchViewer(name)
+    case .collection(let film): library.changeList(name, film: film)
+    case .lock(let group): library.setGroup(group, locked: true, hide: true)
+    case .unlock(let group): library.setGroup(group, locked: true, hide: false)
+    case .adult: library.toggleAdultFilter()
+    }
+  }
+
+  private func switchViewer(_ name: String) {
+    selectedList = nil
+    search = ""
+    group = ""
+    page = .home
+    library.switchViewer(name)
+  }
+
+  private var familyMenu: some View {
+    Group {
+      Menu(tr("Profils") + " · " + library.viewer) {
+        ForEach(library.profiles, id: \.self) { name in
+          Button(name) { switchViewer(name) }.disabled(name == library.viewer)
+        }
+        Button(tr("Nouveau profil")) { familyTask = .profile }
+      }
+      Menu(tr("Collections")) {
+        Button(tr("Nouveaux épisodes")) { discoverEpisodes() }
+        ForEach(library.lists, id: \.self) { name in
+          Button(name == "Watchlist" ? tr("À voir") : name) { selectedList = name }
+        }
+      }
+      Menu(tr("Contrôle parental")) {
+        Button((library.adultFilter ? "✓ " : "") + tr("Masquer le contenu adulte")) { familyTask = .adult }
+        ForEach(library.lockedGroups, id: \.self) { group in
+          Button(tr("Déverrouiller") + " · " + group) { familyTask = .unlock(group) }
+        }
+      }
+      if !library.hiddenCategories.isEmpty {
+        Menu(tr("Catégories masquées")) {
+          ForEach(library.hiddenCategories, id: \.self) { group in
+            Button(group) { library.setGroup(group, locked: false, hide: false) }
+          }
+        }
+      }
+    }.disabled(!library.ready || library.syncing || library.importing || playerWindow.window != nil)
+  }
+
+  private var familyPrompt: String {
+    if familyTask?.pin == true { return library.hasPIN ? "PIN" : tr("Créer un PIN (4–8 chiffres)") }
+    if case .profile = familyTask { return tr("Nouveau profil") }
+    return tr("Nouvelle collection")
+  }
+
   @ViewState private var detailFilm: Film?
   @ViewState private var backupAction: BackupAction?
   @ViewState private var backupPassphrase = ""
@@ -260,10 +390,62 @@ struct Studio: View {
         if library.hasRefreshableSources {
           syncControls
         }
+        if library.ready {
+          Button {
+            let films = library.all
+            let revision = library.catalogRevision
+            Task {
+              let channels = await Task.detached { films.filter { $0.kind == .live } }.value
+              if library.catalogRevision == revision { guideChannels = channels }
+            }
+          } label: { Image(systemName: "calendar.badge.clock") }
+            .help(tr("Guide TV")).accessibilityLabel(tr("Guide TV"))
+            .sheet(isPresented: Binding(get: { guideChannels != nil }, set: { if !$0 { guideChannels = nil } })) {
+              GuideView(channels: guideChannels ?? [], library: library, play: play)
+            }
+        }
         settingsMenu
+          .alert(familyPrompt, isPresented: Binding(get: { familyTask != nil }, set: {
+            if !$0 { familyTask = nil; familyText = "" }
+          }), presenting: familyTask) { action in
+            if action.pin { SecureField("PIN", text: $familyText) }
+            else { TextField(familyPrompt, text: $familyText) }
+            Button(tr("Annuler"), role: .cancel) {}
+            Button(tr("Enregistrer")) { changeFamily(action, text: familyText) }
+          }
+          .sheet(isPresented: Binding(get: { selectedList != nil }, set: { if !$0 { selectedList = nil } })) {
+            if let name = selectedList {
+              let dynamic = name.hasPrefix("#")
+              let films = dynamic ? results : library.listFilms(name)
+              VStack {
+                HStack {
+                  Text(dynamic ? tr(name == "#episodes" ? "Nouveaux épisodes" : "Autres versions")
+                    : (name == "Watchlist" ? tr("À voir") : name)).font(.headline)
+                  if name == "#episodes" && checkingSeries { ProgressView().controlSize(.small) }
+                  Spacer()
+                  Button(tr("Fermer")) { selectedList = nil }
+                }
+                if name == "#episodes" && failedSeries > 0 { Text(tr("Connexion impossible") + " · \(failedSeries)") }
+                if films.isEmpty && !checkingSeries { Text(tr("Aucun résultat")) }
+                List(films, id: \.libraryKey) { film in
+                  HStack {
+                    Button(film.title) {
+                      selectedList = nil
+                      play(film, lineup: films.filter { $0.kind == .live })
+                    }
+                    Spacer()
+                    if !dynamic {
+                      Button(tr("Placer en tête")) { library.changeList(name, film: film, moveFirst: true) }
+                      Button(tr("Retirer")) { library.changeList(name, film: film) }
+                    } else { Text(film.source + " · " + film.group).font(.caption) }
+                  }
+                }.task { if name == "#episodes" { await checkEpisodes() } }
+              }.padding().frame(width: 520, height: 420)
+            }
+          }
       }.padding(.horizontal, 32).frame(height: 84)
       Divider()
-      if !library.ready {
+      if !library.ready || library.filtering {
         ProgressView(tr("Ouverture de la bibliothèque…")).frame(
           maxWidth: .infinity, maxHeight: .infinity)
       } else if page == .home {
@@ -425,6 +607,7 @@ struct Studio: View {
 
   private var settingsMenu: some View {
     Menu {
+      familyMenu
       Section(tr("Sources")) {
         Button {
           library.notice = nil
@@ -440,6 +623,20 @@ struct Studio: View {
           }.disabled(library.importing || library.syncing)
         }
         if !library.sources.isEmpty {
+          Menu(tr("Mes sources")) {
+            ForEach(library.sources) { source in
+              Menu(InterfaceLanguage.sourceName(source.name)) {
+                Button(tr("Tester la connexion")) {
+                  Task {
+                    library.notice = await SourceCheck.inspect(source.id)
+                  }
+                }
+                Text(String(source.count) + " " + tr(source.count == 1 ? "titre" : "titres"))
+                Text(tr("Dernière actualisation") + " · " +
+                  (source.updatedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—"))
+              }
+            }
+          }
           Menu(tr("Retirer une source")) {
             ForEach(library.sources) { source in
               Button(InterfaceLanguage.sourceName(source.name) + " · " + String(source.count)) {
@@ -565,9 +762,13 @@ struct Studio: View {
     }
   }
 
-  private func play(_ film: Film) {
+  private func play(_ film: Film) { play(film, lineup: []) }
+
+  private func play(_ film: Film, lineup: [Film]) {
     let resume = library.resumePosition(for: film)
-    let liveChannels = film.kind == .live ? library.liveChannels(around: film, limit: 120) : []
+    let liveChannels = film.kind == .live
+      ? (lineup.isEmpty ? library.liveChannels(around: film, limit: 120, favoritesOnly: page == .favorites) : lineup)
+      : []
     let liveIndex = liveChannels.firstIndex(where: { $0.url == film.url })
     playerWindow.open(
       film, resumePosition: resume,
@@ -661,7 +862,9 @@ struct Studio: View {
         group = ""
         return
       }
-      let result = try await snapshot.matches(text: input.text, group: input.group, sort: input.sort)
+      let result = try await snapshot.matches(
+        text: input.text, group: input.group, sort: input.sort,
+        groupEditions: input.key.page == .library && input.key.kind == .movies)
       try Task.checkCancellation()
       guard query == input else { return }
       matches = result
@@ -895,9 +1098,26 @@ struct Studio: View {
     }
     if film.kind == .movies && film.opensEpisodes != true {
       Button(tr("Voir la fiche")) { detailFilm = film }
+      Button(tr("Autres versions")) { editions(film) }
     }
     Button(library.favorite(film) ? tr("Retirer des favoris") : tr("Ajouter aux favoris")) {
       library.toggle(film)
+    }
+    if library.favorite(film) {
+      Button(tr("Placer en tête") + " · " + tr("Favoris")) { library.pin(film) }
+    }
+    Menu(tr("Collections")) {
+      ForEach(library.lists, id: \.self) { name in
+        Button((library.listed(film, in: name) ? "✓ " : "") + (name == "Watchlist" ? tr("À voir") : name)) {
+          library.changeList(name, film: film)
+        }
+      }
+      Button(tr("Nouvelle collection")) { familyTask = .collection(film) }
+    }
+    if !film.group.isEmpty && playerWindow.window == nil {
+      Button(tr("Masquer la catégorie")) { library.setGroup(film.group, locked: false, hide: true) }
+      Button(tr("Verrouiller la catégorie")) { familyTask = .lock(film.group) }
+        .disabled(playerWindow.window != nil)
     }
     let facets = ([film.group].filter { !$0.isEmpty } + (film.facets ?? [])).reduce(into: [String]()) { acc, item in
       if !acc.contains(item) { acc.append(item) }

@@ -213,7 +213,9 @@ impl Server {
                 next = ancestor.as_ref();
             }
             names.reverse();
-            groups.insert(id, crate::catalog_groups::organize(&names.join(" › ")));
+            let path = crate::catalog_groups::organize(&names.join(" › "));
+            let formats = crate::catalog_groups::formats(&path);
+            groups.insert(id, (path, formats));
         }
         let mut seen = HashSet::new();
         let count = visit_rows(streams, |program: Program| {
@@ -243,14 +245,13 @@ impl Server {
                     endpoint
                 }
             };
-            let group = program
+            let (group, mut facets) = program
                 .category_id
                 .and_then(|id| groups.get(&id.key()))
                 .cloned()
                 .unwrap_or_default();
-            let mut facets = crate::catalog_groups::formats(&group);
             for id in program.category_ids.unwrap_or_default() {
-                if let Some(path) = groups.get(&id.key())
+                if let Some((path, _)) = groups.get(&id.key())
                     && !path.is_empty()
                     && path != &group
                     && !facets.contains(path)
@@ -314,7 +315,12 @@ impl Server {
                 .rating
                 .as_ref()
                 .and_then(Rating::score10)
-                .or_else(|| program.rating_5based.as_ref().and_then(Rating::score5_to_10));
+                .or_else(|| {
+                    program
+                        .rating_5based
+                        .as_ref()
+                        .and_then(Rating::score5_to_10)
+                });
             emit(MediaItem {
                 name: if name.is_empty() {
                     format!("Chaîne {id}")
@@ -541,7 +547,12 @@ impl Rating {
     fn value(&self) -> Option<f64> {
         match self {
             Self::Number(v) if v.is_finite() => Some(*v),
-            Self::Text(s) => s.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()),
+            Self::Text(s) => s
+                .trim()
+                .replace(',', ".")
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite()),
             _ => None,
         }
     }
@@ -805,7 +816,10 @@ mod tests {
                 b"[]",
             )
             .unwrap();
-        assert_eq!(result.items[0].plot.as_deref(), Some("Un thriller captivant."));
+        assert_eq!(
+            result.items[0].plot.as_deref(),
+            Some("Un thriller captivant.")
+        );
         assert_eq!(result.items[1].plot.as_deref(), Some("Note courte"));
         assert!(result.items[2].plot.is_none());
     }

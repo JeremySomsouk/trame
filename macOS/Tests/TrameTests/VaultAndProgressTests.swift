@@ -129,3 +129,9 @@ import TrameSources
   #expect(home.recentSeries.map(\.title) == ["Horizon"])
   #expect(home.favorites.map(\.title) == ["Zeta"])
 }
+
+@Test func nextUnwatchedSkipsCompletedEpisodesAndFillsGaps() {
+  #expect(Library.nextUnwatched(count: 4, after: 1, watched: [0, 1, 2]) == 3)
+  #expect(Library.nextUnwatched(count: 4, after: 3, watched: [0, 2, 3]) == 1)
+  #expect(Library.nextUnwatched(count: 4, after: 3, watched: [0, 1, 2, 3]) == nil)
+}

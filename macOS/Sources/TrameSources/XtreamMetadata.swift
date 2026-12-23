@@ -83,6 +83,7 @@ public struct EpgProgram: Equatable, Sendable {
   public let summary: String?
   public let start: Date?
   public let end: Date?
+  public var archive = false
 
   public init(title: String, summary: String? = nil, start: Date? = nil, end: Date? = nil) {
     self.title = title
@@ -103,7 +104,10 @@ public struct EpgNowNext: Equatable, Sendable {
   public let now: EpgProgram?
   public let next: EpgProgram?
 
-  public init(now: EpgProgram?, next: EpgProgram?) {
+  public let schedule: [EpgProgram]
+
+  public init(now: EpgProgram?, next: EpgProgram?, schedule: [EpgProgram] = []) {
+    self.schedule = schedule
     self.now = now
     self.next = next
   }
@@ -391,7 +395,7 @@ public enum XtreamURL {
     )
   }
 
-  public static func parseShortEpg(data: Data) -> EpgNowNext? {
+  public static func parseShortEpg(data: Data, includeArchive: Bool = false) -> EpgNowNext? {
     guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let listings = root["epg_listings"] as? [[String: Any]], !listings.isEmpty
     else { return nil }
@@ -404,24 +408,24 @@ public enum XtreamURL {
       let summary = (entry["description"] as? String).flatMap(decodeEpgText)
       let startTs = parseTimestamp(entry["start_timestamp"]) ?? parseEpgDate(entry["start"])
       let stopTs = parseTimestamp(entry["stop_timestamp"]) ?? parseEpgDate(entry["end"])
-      return EpgProgram(
+      var item = EpgProgram(
         title: title,
         summary: summary,
         start: startTs.map(Date.init(timeIntervalSince1970:)),
         end: stopTs.map(Date.init(timeIntervalSince1970:))
       )
+      item.archive = (entry["has_archive"] as? NSNumber)?.boolValue == true || entry["has_archive"] as? String == "1"
+      return item
     }
-    guard !parsed.isEmpty else { return nil }
-    if let currentIndex = parsed.firstIndex(where: { prog in
-      if let s = prog.start?.timeIntervalSince1970, let e = prog.end?.timeIntervalSince1970 {
-        return s <= nowSec && nowSec < e
-      }
-      return false
-    }) {
-      let next = currentIndex + 1 < parsed.count ? parsed[currentIndex + 1] : nil
-      return EpgNowNext(now: parsed[currentIndex], next: next)
+    if includeArchive {
+      return EpgNowNext(now: nil, next: nil, schedule: parsed.sorted { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) })
     }
-    return EpgNowNext(now: parsed.first, next: parsed.count > 1 ? parsed[1] : nil)
+    let schedule = parsed.filter { ($0.end?.timeIntervalSince1970 ?? .infinity) > nowSec }
+      .sorted { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
+    guard let first = schedule.first else { return nil }
+    let now = (first.start?.timeIntervalSince1970 ?? 0) <= nowSec ? first : nil
+    let next = now == nil ? first : schedule.dropFirst().first
+    return EpgNowNext(now: now, next: next, schedule: Array(schedule.prefix(48)))
   }
 
   private static func decodeEpgText(_ raw: String) -> String? {

@@ -17,7 +17,108 @@ final class Library: ObservableObject {
   @Published private(set) var recentRevision = 0
   @Published private(set) var progressRevision = 0
   private let store: LibraryStore
+  private var catalog = LibraryIndex.editions
   private var index = LibraryIndex.editions
+  @Published private(set) var filtering = false
+  private var filterTask: Task<Void, Never>?
+  private var hiddenGroups: Set<String> {
+    Set(UserDefaults.standard.stringArray(forKey: "lockedGroups") ?? [])
+  }
+  var lockedGroups: [String] { hiddenGroups.sorted() }
+  var hiddenCategories: [String] { activity.hidden.sorted() }
+  var viewer: String { activity.viewer }
+  var profiles: [String] { ([viewer] + Array(activity.parked.keys)).sorted() }
+  var lists: [String] { Array(Set(activity.lists.keys).union(["Watchlist"]).subtracting(["#pins"])).sorted() }
+  var adultFilter: Bool { UserDefaults.standard.bool(forKey: "adultFilter") }
+  var hasPIN: Bool { UserDefaults.standard.bool(forKey: "familyPIN") }
+
+  func switchViewer(_ name: String) {
+    guard !name.isEmpty, name != viewer, ready else { return }
+    var others = activity.parked
+    var next = others.removeValue(forKey: name) ?? LibraryActivity()
+    activity.parked = [:]
+    others[viewer] = activity
+    next.viewer = name
+    next.parked = others
+    activity = next
+    favoritesRevision += 1
+    recentRevision += 1
+    progressRevision += 1
+    saveActivity()
+    rebuildVisibility()
+  }
+
+  func setGroup(_ group: String, locked: Bool, hide: Bool) {
+    var groups = locked ? hiddenGroups : activity.hidden
+    if hide { groups.insert(group) } else { groups.remove(group) }
+    if locked { UserDefaults.standard.set(Array(groups), forKey: "lockedGroups") }
+    else { activity.hidden = groups; saveActivity() }
+    rebuildVisibility()
+  }
+
+  func toggleAdultFilter() {
+    UserDefaults.standard.set(!adultFilter, forKey: "adultFilter")
+    rebuildVisibility()
+  }
+
+  private func rebuildVisibility() {
+    filterTask?.cancel()
+    let blocked = hiddenGroups.union(activity.hidden)
+    let adult = adultFilter
+    catalogRevision += 1
+    if blocked.isEmpty && !adult {
+      index = catalog
+      filtering = false
+      return
+    }
+    filtering = true
+    index = LibraryIndex(sources: catalog.sources)
+    let original = catalog
+    filterTask = Task {
+      let visible = await Task.detached {
+        original.filtered(groups: blocked, adult: adult)
+      }.value
+      guard !Task.isCancelled else { return }
+      index = visible
+      filtering = false
+      catalogRevision += 1
+    }
+  }
+
+  func listFilms(_ name: String) -> [Film] {
+    (activity.lists[name] ?? []).compactMap { index.byKey[$0].map { index.all[$0] } }
+  }
+
+  func listed(_ film: Film, in name: String) -> Bool {
+    activity.lists[name]?.contains(film.libraryKey) == true
+  }
+
+  func changeList(_ name: String, film: Film, moveFirst: Bool = false) {
+    guard !name.isEmpty else { return }
+    var keys = activity.lists[name] ?? []
+    if let i = keys.firstIndex(of: film.libraryKey) {
+      keys.remove(at: i)
+      if moveFirst { keys.insert(film.libraryKey, at: 0) }
+    } else { keys.append(film.libraryKey) }
+    activity.lists[name] = keys
+    catalogRevision += 1
+    saveActivity()
+  }
+
+  func mark(_ episodes: [Episode], series: Film, watched: Bool) {
+    var map = episodeProgressMap(for: series)
+    for episode in episodes {
+      let key = XtreamURL.redact(episode.url.absoluteString)
+      activity.progress.removeValue(forKey: Film.mediaKey(for: episode.url.absoluteString))
+      map[key] = watched ? EpisodeWatchProgress(episodeURL: key, title: episode.name,
+        season: Int(episode.season), number: Int(episode.number ?? 0), position: 0,
+        duration: map[key]?.duration ?? 0, watched: true, updatedAt: Date().timeIntervalSince1970) : nil
+    }
+    activity.episodeProgress[series.libraryKey] = map
+    progressRevision += 1
+    saveActivity()
+  }
+
   private var activity = LibraryActivity()
   private var detailsCache: [String: TitleDetails] = [:]
   private var epgCache: [URL: (date: Date, epg: EpgNowNext)] = [:]
@@ -28,8 +129,9 @@ final class Library: ObservableObject {
     store = LibraryStore(directory: directory)
     store.load { [weak self] index, activity, details, warning in
       guard let self else { return }
-      self.index = index
+      self.catalog = index
       self.activity = activity
+      rebuildVisibility()
       self.detailsCache = details
       catalogRevision += 1
       ready = true
@@ -44,7 +146,19 @@ final class Library: ObservableObject {
   }
 
   func favoriteFilms() async throws -> [Film] {
-    try await index.favorites(for: activity.favorites)
+    let pins = listFilms("#pins").filter { favorite($0) }
+    let rest = activity.favorites.subtracting(activity.lists["#pins"] ?? [])
+    return try await pins + index.favorites(for: rest)
+  }
+
+  func pin(_ film: Film) {
+    guard favorite(film) else { return }
+    var pins = activity.lists["#pins"] ?? []
+    pins.removeAll { $0 == film.libraryKey }
+    pins.insert(film.libraryKey, at: 0)
+    activity.lists["#pins"] = pins
+    favoritesRevision += 1
+    saveActivity()
   }
 
   var recent: [Film] { activity.recent.compactMap { index.byKey[$0].map { index.all[$0] } } }
@@ -58,6 +172,7 @@ final class Library: ObservableObject {
     guard ready, index.byKey[key] != nil else { return }
     if !activity.favorites.insert(key).inserted {
       activity.favorites.remove(key)
+      activity.lists["#pins"]?.removeAll { $0 == key }
     }
     favoritesRevision += 1
     saveActivity()
@@ -160,8 +275,8 @@ final class Library: ObservableObject {
     if let lastWatched = entries.filter({ $0.1.watched })
       .max(by: { $0.1.updatedAt < $1.1.updatedAt })
     {
-      let nextIdx = lastWatched.0 + 1
-      if nextIdx < episodes.count {
+      let watched = Set(entries.compactMap { $0.1.watched ? $0.0 : nil })
+      if let nextIdx = Self.nextUnwatched(count: episodes.count, after: lastWatched.0, watched: watched) {
         let nextEp = episodes[nextIdx]
         let placeholder = EpisodeWatchProgress(
           episodeURL: XtreamURL.redact(nextEp.url.absoluteString),
@@ -176,6 +291,12 @@ final class Library: ObservableObject {
       }
     }
     return nil
+  }
+
+  nonisolated static func nextUnwatched(count: Int, after index: Int, watched: Set<Int>) -> Int? {
+    guard (0..<count).contains(index) else { return nil }
+    return ((index + 1)..<count).first { !watched.contains($0) }
+      ?? (0..<index).first { !watched.contains($0) }
   }
 
   func seriesTrackPreference(for series: Film) -> SeriesTrackPreference? {
@@ -292,14 +413,22 @@ final class Library: ObservableObject {
     }.value
   }
 
-  func liveChannels(around film: Film, limit: Int = 120) -> [Film] {
+  func liveChannels(around film: Film, limit: Int = 120, favoritesOnly: Bool = false) -> [Film] {
     guard film.kind == .live else { return [] }
-    let sameGroup = index.all.filter {
-      $0.kind == .live && !film.group.isEmpty && $0.group == film.group
+    let pool: [Film]
+    if favoritesOnly {
+      let pins = activity.lists["#pins"] ?? []
+      let rest = activity.favorites.subtracting(pins).compactMap { index.byKey[$0] }.sorted()
+      pool = (pins.compactMap { index.byKey[$0] } + rest)
+        .map { index.all[$0] }.filter { $0.kind == .live }
+    } else {
+      let sameGroup = index.all.filter {
+        $0.kind == .live && !film.group.isEmpty && $0.group == film.group
+      }
+      pool = sameGroup.count > 1
+        ? sameGroup
+        : index.all.filter { $0.kind == .live && $0.source == film.source }
     }
-    let pool = sameGroup.count > 1
-      ? sameGroup
-      : index.all.filter { $0.kind == .live && $0.source == film.source }
     guard pool.count > 1, let idx = pool.firstIndex(where: { $0.url == film.url }) else {
       return pool
     }
@@ -471,8 +600,8 @@ final class Library: ObservableObject {
 
   private func apply(_ change: CatalogChange) {
     if let index = change.index {
-      self.index = index
-      catalogRevision += 1
+      self.catalog = index
+      rebuildVisibility()
       let favoriteCount = activity.favorites.count
       let recentCount = activity.recent.count
       activity.favorites = activity.favorites.filter { index.byKey[$0] != nil }

@@ -38,6 +38,9 @@ pub(crate) fn visit(
     let mut poster = None;
     let mut declared_kind = None;
     let mut bytes = Vec::new();
+    // Providers commonly emit thousands of consecutive entries in one group.
+    let mut last_group = String::new();
+    let mut normalized = String::new();
     loop {
         bytes.clear();
         if input
@@ -109,13 +112,17 @@ pub(crate) fn visit(
                             .unwrap_or("Chaîne"),
                     );
                 }
+                if last_group != group {
+                    normalized = crate::group_path(&group);
+                    last_group.clone_from(&group);
+                }
                 emit(
                     MediaItem {
                         kind: declared_kind.unwrap_or_else(|| kind_for_url(&url)),
                         opens_episodes: false,
                         facets: Vec::new(),
                         name: std::mem::take(&mut title),
-                        group: crate::group_path(&group),
+                        group: normalized.clone(),
                         url,
                         poster_url: poster.take(),
                         plot: None,

@@ -109,7 +109,13 @@ func playbackControlsPauseSeekAndResume(format: String) async throws {
     true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
   let playback = PlaybackWindow()
   var ready = false
-  playback.open(Film(url: url, title: "Test", group: "", source: "Test")) { ready = true }
+  let started = ContinuousClock.now
+  playback.open(Film(url: url, title: "Test", group: "", source: "Test")) {
+    if ProcessInfo.processInfo.environment["TRAME_TIMINGS"] != nil {
+      print("ready \(format) \(started.duration(to: .now))")
+    }
+    ready = true
+  }
   let window = try #require(playback.window)
   defer { window.close() }
   window.setContentSize(CGSize(width: 360, height: 260))
@@ -159,11 +165,15 @@ func playbackControlsPauseSeekAndResume(format: String) async throws {
   try await waitUntil { enabledControl("Lecture") != nil && enabledControl("Position de lecture") != nil }
 
   let position = try #require(enabledControl("Position de lecture"))
+  let seekStart = ContinuousClock.now
   position.setAccessibilityValue?(NSNumber(value: 6))
   func seconds() -> Double {
     (controls()["Position de lecture"]?.value(forKey: "accessibilityValue") as? NSNumber)?.doubleValue ?? -1
   }
   try await waitUntil { abs(seconds() - 6) < 0.3 }
+  if ProcessInfo.processInfo.environment["TRAME_TIMINGS"] != nil {
+    print("seek \(format) \(seekStart.duration(to: .now))")
+  }
   let time = controls()["Position de lecture"]?.value(forKey: "accessibilityValueDescription") as? String
   #expect(time == PlayerControls<EmptyView>.clock(6))
   try await waitUntil { enabledControl("Lecture")?.accessibilityPerformPress?() == true }

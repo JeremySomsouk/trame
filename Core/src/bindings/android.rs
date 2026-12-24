@@ -183,6 +183,7 @@ impl Batcher {
             let urls = env.new_object_array(n_i32, &string_cls, JObject::null())?;
             let titles = env.new_object_array(n_i32, &string_cls, JObject::null())?;
             let groups = env.new_object_array(n_i32, &string_cls, JObject::null())?;
+            let tvg_ids = env.new_object_array(n_i32, &string_cls, JObject::null())?;
             let posters = env.new_object_array(n_i32, &string_cls, JObject::null())?;
             let facets = env.new_object_array(n_i32, &string_cls, JObject::null())?;
             let plots = env.new_object_array(n_i32, &string_cls, JObject::null())?;
@@ -206,6 +207,11 @@ impl Batcher {
                 env.set_object_array_element(&groups, idx, &group)?;
                 env.delete_local_ref(group)?;
 
+                if let Some(id) = item.tvg_id {
+                    let value = env.new_string(id)?;
+                    env.set_object_array_element(&tvg_ids, idx, &value)?;
+                    env.delete_local_ref(value)?;
+                }
                 if let Some(p) = item.poster_url {
                     let poster = env.new_string(p.as_str())?;
                     env.set_object_array_element(&posters, idx, &poster)?;
@@ -240,7 +246,7 @@ impl Batcher {
             env.call_method(
                 sink,
                 "batch",
-                "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[I[I[J[FI)V",
+                "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[I[I[J[FI)V",
                 &[
                     (&urls).into(),
                     (&titles).into(),
@@ -248,6 +254,7 @@ impl Batcher {
                     (&posters).into(),
                     (&facets).into(),
                     (&plots).into(),
+                    (&tvg_ids).into(),
                     (&cat_arr).into(),
                     (&year_arr).into(),
                     (&added_arr).into(),

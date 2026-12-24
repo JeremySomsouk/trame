@@ -1,6 +1,26 @@
 package app.trame.player
 
 fun main() {
+    val aliases = GuideNames()
+    aliases.add("one", "Local")
+    aliases.add("two", " LOCAL ")
+    aliases.add("two", "local")
+    aliases.add("two", "Regional   TV+")
+    val keys = mutableMapOf<String, String?>()
+    aliases.forEachAlias { name, id -> keys[name] = id }
+    check(keys["local"] == null)
+    check(keys[guideName(" Regional TV+ ")] == "two")
+    check(keys["regional tv"] == null)
+
+    val news = EpgProgram("News", null, 100, 200)
+    val sport = EpgProgram("Sport", null, 200, 300)
+    val schedule = listOf(news, sport)
+    check(schedule.nowNext(99)?.now == null)
+    check(schedule.nowNext(100)?.now == news)
+    check(schedule.nowNext(150)?.next == sport)
+    check(schedule.nowNext(200)?.now == sport)
+    check(schedule.nowNext(300) == null)
+
     // 1. Clean text strips HTML, collapses whitespace, and filters placeholders
     check(TitleInfo.cleanText("  <p>Un <b>film</b>\n\td'action.</p>  ") == "Un film d'action.")
     check(TitleInfo.cleanText("N/A") == null)

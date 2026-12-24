@@ -110,6 +110,7 @@ private struct SourceRecord: Codable {
   var hasPosterMetadata: Bool?
   var hasCatalogFacets: Bool?
   var hasRichMetadata: Bool?
+  var hasGuideIDs: Bool?
   var updatedAt: Date?
 }
 
@@ -403,7 +404,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
             id: url, name: url.isFileURL ? url.lastPathComponent : Importer.sourceName(url),
             count: record.films.count,
             validators: record.hasMediaMetadata == true && record.hasPosterMetadata == true
-              && record.hasRichMetadata == true
+              && record.hasRichMetadata == true && record.hasGuideIDs == true
               && (section == nil || record.hasCatalogFacets == true)
               ? record.validators : nil,
             needsPosterMetadata: record.hasPosterMetadata != true && !record.films.isEmpty
@@ -485,7 +486,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
     catalog.sources.insert(
       SourceRecord(
         origin: origin, films: films, validators: validators, hasMediaMetadata: true,
-        hasPosterMetadata: true, hasCatalogFacets: true, hasRichMetadata: true, updatedAt: .now),
+        hasPosterMetadata: true, hasCatalogFacets: true, hasRichMetadata: true, hasGuideIDs: true, updatedAt: .now),
       at: 0)
     return true
   }
@@ -497,7 +498,8 @@ final class LibraryStore: NSObject, @unchecked Sendable {
     guard let films = update.films else { return headersChanged }
     let metadataChanged = record.hasMediaMetadata != true || record.hasPosterMetadata != true
     let facetsChanged = record.hasCatalogFacets != true
-    let richChanged = record.hasRichMetadata != true
+    let richChanged = record.hasRichMetadata != true || record.hasGuideIDs != true
+    record.hasGuideIDs = true
     record.hasCatalogFacets = true
     record.hasMediaMetadata = true
     record.hasPosterMetadata = true

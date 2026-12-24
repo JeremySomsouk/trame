@@ -57,8 +57,79 @@ struct Broadcast: Codable, Sendable, Hashable {
   }
 }
 
+struct GuideIndex: Codable, Sendable {
+  var rows: [String: [Broadcast]] = [:]
+  private var aliases: [String: String] = [:]
+
+  private static func key(_ name: String) -> String {
+    name.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+
+  mutating func add(_ name: String, for id: String) {
+    let key = Self.key(name)
+    guard !key.isEmpty, !id.isEmpty else { return }
+    // Empty marks a collision, including any further uses of this alias.
+    aliases[key] = aliases[key].map { $0 == id ? id : "" } ?? id
+  }
+
+  func programmes(id: String?, name: String) -> [Broadcast] {
+    if let id, let exact = rows[id] { return exact }
+    guard let key = aliases[Self.key(name)], !key.isEmpty else { return [] }
+    return rows[key] ?? []
+  }
+
+  func nowNext(for channel: Film, at date: Date = .now) -> EpgNowNext? {
+    let schedule = programmes(id: channel.tvgId, name: channel.title)
+      .lazy.filter { $0.end > date }.prefix(48)
+      .map { EpgProgram(title: $0.title, start: $0.start, end: $0.end) }
+    guard !schedule.isEmpty else { return nil }
+    return EpgNowNext(
+      now: schedule.first { ($0.start ?? .distantFuture) <= date },
+      next: schedule.first { ($0.start ?? .distantPast) > date }, schedule: Array(schedule))
+  }
+}
+
+// Decode once across channel switches. Only replace the cache after a successful import.
+actor GuideStore {
+  static let shared = GuideStore()
+  private var cached: GuideIndex?
+
+  func load() -> GuideIndex {
+    if let cached { return cached }
+    var index = GuideIndex()
+    if let data = try? Data(contentsOf: XMLGuide.file) {
+      let decoder = JSONDecoder()
+      if let saved = try? decoder.decode(GuideIndex.self, from: data) {
+        index = saved
+      } else if let legacy = try? decoder.decode([String: [Broadcast]].self, from: data) {
+        // Old keys were titles, never provider IDs.
+        for (name, entries) in legacy {
+          let key = "\0" + name
+          index.add(name, for: key)
+          index.rows[key] = entries
+        }
+      }
+    }
+    cached = index
+    return index
+  }
+
+  func nowNext(for channel: Film) -> EpgNowNext? {
+    load().nowNext(for: channel)
+  }
+
+  func replace(from url: URL) throws -> GuideIndex {
+    let result = try XMLGuide.read(url)
+    try FileManager.default.createDirectory(
+      at: XMLGuide.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try JSONEncoder().encode(result).write(to: XMLGuide.file, options: .atomic)
+    cached = result
+    return result
+  }
+}
+
 final class XMLGuide: NSObject, XMLParserDelegate {
-  private var names: [String: String] = [:]
+  private var index = GuideIndex()
   private var rows: [String: [Broadcast]] = [:]
   private var channel = ""
   private var title = ""
@@ -71,7 +142,7 @@ final class XMLGuide: NSObject, XMLParserDelegate {
   private let now = Date()
   static var file: URL { URL.applicationSupportDirectory.appending(path: "Trame/guide.json") }
 
-  static func read(_ url: URL) throws -> [String: [Broadcast]] {
+  static func read(_ url: URL) throws -> GuideIndex {
     let guide = XMLGuide()
     guide.formatter.locale = Locale(identifier: "en_US_POSIX")
     guide.formatter.dateFormat = "yyyyMMddHHmmss Z"
@@ -79,12 +150,9 @@ final class XMLGuide: NSObject, XMLParserDelegate {
     parser.shouldResolveExternalEntities = false
     parser.delegate = guide
     guard parser.parse(), !guide.rows.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
-    var result: [String: [Broadcast]] = [:]
-    for (id, programmes) in guide.rows {
-      let key = (guide.names[id] ?? id).lowercased()
-      result[key, default: []].append(contentsOf: programmes)
-    }
-    return result.mapValues { $0.sorted { $0.start < $1.start } }
+    for id in guide.rows.keys { guide.index.add(id, for: id) }
+    guide.index.rows = guide.rows.mapValues { $0.sorted { $0.start < $1.start } }
+    return guide.index
   }
 
   func parser(
@@ -92,9 +160,9 @@ final class XMLGuide: NSObject, XMLParserDelegate {
     qualifiedName: String?, attributes attr: [String: String]
   ) {
     switch name {
-    case "channel": channel = attr["id"] ?? ""
+    case "channel": channel = attr["id"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     case "programme":
-      channel = attr["channel"] ?? ""
+      channel = attr["channel"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       title = ""
       start = attr["start"].flatMap { formatter.date(from: $0.count == 14 ? $0 + " +0000" : $0) }
       end = attr["stop"].flatMap { formatter.date(from: $0.count == 14 ? $0 + " +0000" : $0) }
@@ -114,7 +182,7 @@ final class XMLGuide: NSObject, XMLParserDelegate {
   ) {
     if name == field {
       let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-      if name == "display-name", names[channel] == nil { names[channel] = text }
+      if name == "display-name" { index.add(text, for: channel) }
       if name == "title", title.isEmpty { title = text }
       field = ""
     }
@@ -140,7 +208,7 @@ struct GuideView: View {
   @ViewState private var anchor = Date(
     timeIntervalSince1970: floor(Date().timeIntervalSince1970 / 1800) * 1800)
   @ViewState private var schedules: [URL: [Broadcast]] = [:]
-  @ViewState private var xml: [String: [Broadcast]] = [:]
+  @ViewState private var xml = GuideIndex()
   @ViewState private var loading = false
   @ViewState private var error = false
   private var page: [Film] { Array(channels.dropFirst(offset).prefix(10)) }
@@ -191,10 +259,7 @@ struct GuideView: View {
       }
     }.padding().frame(width: 820, height: 580)
       .task {
-        xml = await Task.detached {
-          (try? JSONDecoder().decode(
-            [String: [Broadcast]].self, from: Data(contentsOf: XMLGuide.file))) ?? [:]
-        }.value
+        xml = await GuideStore.shared.load()
       }
       .task(id: offset) {
         for channel in page {
@@ -213,7 +278,7 @@ struct GuideView: View {
   }
 
   private func row(_ channel: Film) -> some View {
-    let entries = schedules[channel.url] ?? xml[channel.title.lowercased()] ?? []
+    let entries = schedules[channel.url] ?? xml.programmes(id: channel.tvgId, name: channel.title)
     let visible = entries.filter { $0.start < anchor.addingTimeInterval(7200) && $0.end > anchor }
     return ZStack(alignment: .leading) {
       if visible.isEmpty { Text("—").foregroundStyle(.secondary) }
@@ -252,13 +317,7 @@ struct GuideView: View {
     Task {
       defer { loading = false }
       do {
-        xml = try await Task.detached {
-          let result = try XMLGuide.read(url)
-          try FileManager.default.createDirectory(
-            at: XMLGuide.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-          try JSONEncoder().encode(result).write(to: XMLGuide.file, options: .atomic)
-          return result
-        }.value
+        xml = try await GuideStore.shared.replace(from: url)
       } catch { self.error = true }
     }
   }

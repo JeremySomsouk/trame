@@ -18,6 +18,7 @@ struct Film: Identifiable, Codable, Hashable, Sendable {
   var added: Int64?
   var rating: Float?
   var year: Int?
+  var tvgId: String?
   var id: URL { url }
 
   var symbol: String {

@@ -154,11 +154,18 @@ import Testing
   let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: url) }
   try """
-    <tv><channel id="station"><display-name>Local</display-name></channel>
+    <tv><channel id="station"><display-name>Local</display-name><display-name>Regional   TV</display-name></channel>
+    <channel id="other"><display-name>Local</display-name></channel>
+    <programme channel="other" start="\(formatter.string(from: start))" stop="\(formatter.string(from: end))">
+    <title>Other show</title></programme>
     <programme channel="station" start="\(formatter.string(from: start))" stop="\(formatter.string(from: end))">
     <title>News &amp; Sport</title></programme></tv>
     """.write(to: url, atomically: true, encoding: .utf8)
-  let program = try #require(XMLGuide.read(url)["local"]?.first)
+  let guide = try XMLGuide.read(url)
+  #expect(guide.programmes(id: nil, name: "local").isEmpty)
+  #expect(guide.programmes(id: "other", name: "Regional TV").first?.title == "Other show")
+  #expect(guide.programmes(id: "unknown", name: " regional tv ").first?.title == "News & Sport")
+  let program = try #require(guide.programmes(id: "station", name: "Renamed").first)
   #expect(program.title == "News & Sport")
   #expect(abs(program.start.timeIntervalSince(start)) < 1)
   #expect(program.end.timeIntervalSince(program.start) == 3600)
@@ -184,4 +191,23 @@ import Testing
   let shelf = try await BrowserCollection.build(films: films, kind: .movies)
   #expect(try await shelf.matches(text: "", group: "", groupEditions: true) == [films[0], films[2]])
   #expect(try await shelf.matches(text: "title", group: "", groupEditions: true) == films)
+}
+
+@Test func localGuideHandlesGapsAndProgrammeBoundaries() throws {
+  let channel = Film(
+    url: URL(filePath: "/test"), title: "Test", group: "", source: "Test", tvgId: "one")
+  let start = Date()
+  let middle = start.addingTimeInterval(60)
+  let end = middle.addingTimeInterval(60)
+  var guide = GuideIndex()
+  guide.rows["one"] = [
+    Broadcast(title: "News", start: start, end: middle),
+    Broadcast(title: "Sport", start: middle, end: end),
+  ]
+  let restored = try JSONDecoder().decode(GuideIndex.self, from: JSONEncoder().encode(guide))
+  #expect(restored.nowNext(for: channel, at: start.addingTimeInterval(-1))?.now == nil)
+  #expect(restored.nowNext(for: channel, at: start)?.now?.title == "News")
+  #expect(restored.nowNext(for: channel, at: start)?.next?.title == "Sport")
+  #expect(restored.nowNext(for: channel, at: middle)?.now?.title == "Sport")
+  #expect(restored.nowNext(for: channel, at: end) == nil)
 }

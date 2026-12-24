@@ -82,6 +82,7 @@ internal data class Episode(val url: String, val title: String, val season: Long
 KT
 run_jvm_test "TitleInfoTest" "app.trame.player.TitleInfoTestKt" \
   "$tmp/TitleInfoStubs.kt" \
+  Android/src/app/trame/player/LiveGuide.kt \
   Android/src/app/trame/player/TitleInfo.kt \
   Android/tests/TitleInfoTest.kt
 

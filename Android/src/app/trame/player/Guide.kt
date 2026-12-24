@@ -18,11 +18,12 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 
 internal object XmlGuide {
-    fun read(input: InputStream, emit: (String, EpgProgram) -> Unit) {
+    fun read(input: InputStream, emit: (String, EpgProgram) -> Unit): GuideNames {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
         parser.setInput(input, null)
-        val names = mutableMapOf<String, String>()
+        val names = GuideNames()
+        val ids = mutableSetOf<String>()
         val format = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US).apply { isLenient = false }
         fun time(key: String): Long {
             val raw = parser.getAttributeValue(null, key) ?: return 0
@@ -37,10 +38,10 @@ internal object XmlGuide {
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             when (parser.eventType) {
                 XmlPullParser.START_TAG -> when (parser.name) {
-                    "channel" -> channel = parser.getAttributeValue(null, "id").orEmpty()
-                    "display-name" -> names.putIfAbsent(channel, parser.nextText().trim().take(1024))
+                    "channel" -> channel = parser.getAttributeValue(null, "id").orEmpty().trim()
+                    "display-name" -> names.add(channel, parser.nextText().trim().take(1024))
                     "programme" -> {
-                        channel = parser.getAttributeValue(null, "channel").orEmpty()
+                        channel = parser.getAttributeValue(null, "channel").orEmpty().trim()
                         start = time("start")
                         end = time("stop")
                         title = ""
@@ -50,11 +51,13 @@ internal object XmlGuide {
                 XmlPullParser.END_TAG -> if (parser.name == "programme" && channel.isNotEmpty() &&
                     title.isNotEmpty() && start > 0 && end > start && end > now - 86400000L && start < now + 604800000L) {
                     require(++count <= 250000)
-                    emit((names[channel] ?: channel).lowercase(Locale.ROOT), EpgProgram(title, null, start, end))
+                    if (ids.add(channel)) names.add(channel, channel)
+                    emit(channel, EpgProgram(title, null, start, end))
                 }
             }
         }
         require(count > 0)
+        return names
     }
 }
 
@@ -190,7 +193,7 @@ internal fun Activity.showGuide(
                             val login = if (channel.xtream) library.sourceLoginForUrl(channel.url) else null
                             val url = login?.let { TitleInfo.shortEpgUrl(it, channel.url, 48) }
                             val remote = url?.let { runCatching { Catalog.guide(context, it) }.getOrNull() }
-                            remote?.takeIf { it.isNotEmpty() } ?: library.xmlPrograms(channel.name)
+                            remote?.takeIf { it.isNotEmpty() } ?: library.xmlPrograms(channel.url, channel.name)
                         }.getOrDefault(emptyList())
                         runOnUiThread {
                             if (generation == revision && dialog.isShowing) {

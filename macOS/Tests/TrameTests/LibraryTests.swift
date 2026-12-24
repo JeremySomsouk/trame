@@ -75,7 +75,7 @@ struct LibraryTests {
     #EXTM3U
     #EXTINF:-1 group-title="Sports",Arena
     https://stream.test/live/1
-    #EXTINF:-1 group-title="News",Local
+    #EXTINF:-1 group-title="News" tvg-id="local.uk",Local
     https://stream.test/live/2
     #EXTINF:-1 group-title="News",National
     https://stream.test/live/3
@@ -86,6 +86,7 @@ struct LibraryTests {
     #expect(home.recent.isEmpty)
     #expect(home.recommendations.map(\.title) == ["Arena", "Local", "National"])
     let local = try #require(home.recommendations.first { $0.title == "Local" })
+    #expect(local.tvgId == "local.uk")
     library.toggle(local)
     home = try await library.homeSelection()
     #expect(home.recommendations.map(\.title) == ["Local", "National", "Arena"])

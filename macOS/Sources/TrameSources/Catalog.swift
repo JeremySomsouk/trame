@@ -28,6 +28,7 @@ public struct Channel: Identifiable, Sendable {
   public let added: Int64?
   public let rating: Float?
   public let year: UInt16?
+  public let tvgId: String?
 
   public init(
     id: Int,
@@ -41,7 +42,8 @@ public struct Channel: Identifiable, Sendable {
     plot: String? = nil,
     added: Int64? = nil,
     rating: Float? = nil,
-    year: UInt16? = nil
+    year: UInt16? = nil,
+    tvgId: String? = nil
   ) {
     self.id = id
     self.facets = facets
@@ -55,6 +57,7 @@ public struct Channel: Identifiable, Sendable {
     self.added = added
     self.rating = rating
     self.year = year
+    self.tvgId = tvgId
   }
 }
 
@@ -71,6 +74,7 @@ public struct Catalog: Sendable, Decodable {
     let added: Int64?
     let rating: Float?
     let year: UInt16?
+    let tvgId: String?
   }
   private enum CodingKeys: String, CodingKey { case name, items }
 
@@ -93,7 +97,7 @@ public struct Catalog: Sendable, Decodable {
           id: result.count, facets: item.facets, posterUrl: item.posterUrl, kind: item.kind,
           opensEpisodes: item.opensEpisodes,
           name: item.name, group: item.group, url: item.url,
-          plot: item.plot, added: item.added, rating: item.rating, year: item.year))
+          plot: item.plot, added: item.added, rating: item.rating, year: item.year, tvgId: item.tvgId))
     }
     channels = result
   }

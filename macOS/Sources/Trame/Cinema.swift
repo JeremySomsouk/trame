@@ -82,6 +82,8 @@ struct Cinema: View {
   @ViewState private var fallback: Handoff?
   @ViewState private var activeFilm: Film?
   @ViewState private var activeChannelIndex: Int?
+  @ViewState private var previousChannelIndex: Int?
+  @ViewState private var showingProgramme = false
   @ViewState private var liveEpg: EpgNowNext?
   @ViewState private var recorded = false
   @ViewState private var choosingTracks = false
@@ -129,7 +131,7 @@ struct Cinema: View {
         .foregroundStyle(coral).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(currentFilm.title).font(.headline).lineLimit(1)
-        if let now = liveEpg?.now {
+        if !showingProgramme, let now = liveEpg?.now {
           Text(
             tr("En ce moment") + " : " + now.title
               + (liveEpg?.next.map { " · " + tr("À suivre") + " : " + $0.title } ?? "")
@@ -142,6 +144,16 @@ struct Cinema: View {
       }
       Spacer()
       if liveChannels.count > 1 {
+        if let previous = previousChannelIndex {
+          Button {
+            if let index = previousChannelIndex { zapToChannel(index) }
+          } label: {
+            Image(systemName: "arrow.uturn.backward")
+          }
+          .keyboardShortcut(.leftArrow, modifiers: .option)
+          .accessibilityLabel(tr("Chaîne précédente"))
+          .help(tr("Chaîne précédente") + " · " + liveChannels[previous].title + " (⌥←)")
+        }
         Menu {
           ForEach(Array(liveChannels.enumerated()), id: \.element.id) { idx, ch in
             Button {
@@ -192,14 +204,36 @@ struct Cinema: View {
   private func zapToChannel(_ index: Int) {
     guard liveChannels.indices.contains(index) else { return }
     let target = liveChannels[index]
+    guard target.url != currentFilm.url else { return }
+    previousChannelIndex = activeChannelIndex ?? liveChannelIndex
+    windowState.changedChannel(target)
+    showingProgramme = false
     activeFilm = target
     activeChannelIndex = index
     liveEpg = nil
     recorded = false
-    library?.played(target)
     if fallback == nil {
       transport.start(target.url, offset: 0, ready: recordPlayback)
     }
+  }
+
+  private var programmeBanner: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(currentFilm.title).font(.caption).foregroundStyle(.secondary)
+      if let now = liveEpg?.now {
+        Text(tr("En ce moment") + " · " + now.title).font(.headline)
+        if let progress = now.progress() {
+          ProgressView(value: progress).tint(coral).accessibilityLabel(now.title)
+        }
+      }
+      if let next = liveEpg?.next {
+        Text(tr("À suivre") + " · " + next.title).font(.callout).foregroundStyle(coral)
+      }
+    }
+    .lineLimit(1).frame(maxWidth: 360, alignment: .leading)
+    .padding(14).background(ink.opacity(0.94), in: RoundedRectangle(cornerRadius: 8))
+    .padding(.horizontal, 18).padding(.top, 76)
+    .allowsHitTesting(false)
   }
 
   var body: some View {
@@ -272,6 +306,9 @@ struct Cinema: View {
       }
     }
     .frame(minWidth: 360, idealWidth: 700, maxWidth: .infinity).background(panel)
+    .overlay(alignment: .topLeading) {
+      if showingProgramme { programmeBanner }
+    }
     .environment(\.locale, Locale(identifier: language))
     .background {
       Button("") {
@@ -289,10 +326,22 @@ struct Cinema: View {
       }
     }
     .task(id: currentFilm.url) {
-      guard isLive, let library else { liveEpg = nil; return }
-      guard let login = library.xtreamLoginURL(for: currentFilm) else { return }
-      let loaded = await CatalogLoader.shortEpg(loginURL: login, streamURL: currentFilm.url, limit: 48)
-      if !Task.isCancelled { liveEpg = loaded }
+      guard isLive else { return }
+      let channel = currentFilm
+      var loaded: EpgNowNext?
+      if let login = library?.xtreamLoginURL(for: channel) {
+        loaded = await CatalogLoader.shortEpg(loginURL: login, streamURL: channel.url, limit: 48)
+      }
+      guard !Task.isCancelled else { return }
+      if loaded == nil { loaded = await GuideStore.shared.nowNext(for: channel) }
+      guard !Task.isCancelled else { return }
+      liveEpg = loaded
+    }
+    .task(id: recorded && liveEpg != nil ? currentFilm.url : nil) {
+      guard recorded, liveEpg != nil else { return }
+      showingProgramme = true
+      try? await Task.sleep(for: .seconds(5))
+      if !Task.isCancelled { showingProgramme = false }
     }
     .onContinuousHover { phase in
       if case .active = phase, windowState.isFullScreen {
@@ -414,6 +463,6 @@ struct Cinema: View {
   private func recordPlayback() {
     guard !recorded else { return }
     recorded = true
-    ready()
+    if let activeFilm { library?.played(activeFilm) } else { ready() }
   }
 }

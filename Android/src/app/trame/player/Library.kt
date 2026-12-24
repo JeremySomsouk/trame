@@ -112,7 +112,7 @@ internal data class HomeFeed(
 )
 
 internal class Library private constructor(private val app: Context) :
-    SQLiteOpenHelper(app, "library.db", null, 12) {
+    SQLiteOpenHelper(app, "library.db", null, 13) {
     companion object {
         val writes = Executors.newSingleThreadExecutor()
         private var instance: Library? = null
@@ -233,6 +233,11 @@ internal class Library private constructor(private val app: Context) :
             recomputePrimaryFlags(db)
             createPrimaryIndexes(db)
         }
+        if (old < 13) {
+            addColumnIfMissing(db, "film", "tvg_id", "TEXT")
+            // Fetch IDs even if the provider would otherwise return HTTP 304.
+            db.execSQL("UPDATE source SET etag=NULL,last_modified=NULL WHERE kind IN ('playlist','xtream')")
+        }
     }
 
     private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
@@ -255,7 +260,7 @@ internal class Library private constructor(private val app: Context) :
             etag TEXT, last_modified TEXT, synced_at INTEGER NOT NULL DEFAULT 0)""")
         db.execSQL("""CREATE TABLE film (_id INTEGER PRIMARY KEY, source INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
             url TEXT NOT NULL, title TEXT NOT NULL, genre TEXT NOT NULL, episodes INTEGER NOT NULL DEFAULT 0,
-            category INTEGER NOT NULL DEFAULT 0, poster TEXT, plot TEXT,
+            category INTEGER NOT NULL DEFAULT 0, poster TEXT, plot TEXT, tvg_id TEXT,
             added INTEGER NOT NULL DEFAULT 0, rating REAL NOT NULL DEFAULT 0, year INTEGER NOT NULL DEFAULT 0,
             is_primary INTEGER NOT NULL DEFAULT 1,
             UNIQUE(source,url))""")
@@ -568,7 +573,7 @@ internal class Library private constructor(private val app: Context) :
         } else null
         val facetInsert = db.compileStatement("INSERT OR IGNORE INTO facet(film_id,path) VALUES(?,?)")
         try {
-            db.compileStatement("INSERT OR IGNORE INTO film(source,url,title,genre,episodes,category,poster,plot,added,rating,year,is_primary) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)").use { insert ->
+            db.compileStatement("INSERT OR IGNORE INTO film(source,url,title,genre,episodes,category,poster,plot,added,rating,year,tvg_id,is_primary) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1)").use { insert ->
                 insert.bindLong(1, id)
                 var any = false
                 val add = object : MediaSink {
@@ -581,7 +586,7 @@ internal class Library private constructor(private val app: Context) :
                     }
                     override fun item(
                         url: String, title: String, group: String, category: Int, opensEpisodes: Boolean,
-                        poster: String?, facets: String, plot: String?, added: Long, rating: Float, year: Int
+                        poster: String?, facets: String, plot: String?, added: Long, rating: Float, year: Int, tvgId: String?
                     ) {
                         val storedUrl = if (isXtream) XtreamUrl.redact(url) else url
                         insert.bindString(2, storedUrl)
@@ -594,6 +599,7 @@ internal class Library private constructor(private val app: Context) :
                         insert.bindLong(9, added)
                         insert.bindDouble(10, rating.toDouble())
                         insert.bindLong(11, year.toLong())
+                        if (tvgId == null) insert.bindNull(12) else insert.bindString(12, tvgId)
                         val filmId = insert.executeInsert()
                         if (filmId >= 0) {
                             if (facets.isNotEmpty()) {
@@ -685,7 +691,7 @@ internal class Library private constructor(private val app: Context) :
                     }
                     override fun item(
                         url: String, title: String, group: String, category: Int, opensEpisodes: Boolean,
-                        poster: String?, facets: String, plot: String?, added: Long, rating: Float, year: Int
+                        poster: String?, facets: String, plot: String?, added: Long, rating: Float, year: Int, tvgId: String?
                     ) {
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
                         if (poster == null) return
@@ -710,6 +716,7 @@ internal class Library private constructor(private val app: Context) :
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
         db.execSQL("CREATE TABLE IF NOT EXISTS programme(channel TEXT,start INTEGER,stop INTEGER,title TEXT)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS guide_alias(name TEXT PRIMARY KEY,channel TEXT)")
         db.execSQL("CREATE INDEX IF NOT EXISTS guide_index ON programme(channel,start)")
         db.execSQL("CREATE TABLE IF NOT EXISTS viewer(name TEXT PRIMARY KEY, active INTEGER NOT NULL)")
         db.execSQL("INSERT INTO viewer SELECT 'Default',1 WHERE NOT EXISTS (SELECT 1 FROM viewer)")
@@ -746,23 +753,38 @@ internal class Library private constructor(private val app: Context) :
 
     fun importGuide(uri: Uri) = transaction { db ->
         db.execSQL("DELETE FROM programme")
+        db.execSQL("DELETE FROM guide_alias")
         val input = app.contentResolver.openInputStream(uri) ?: throw SourceError("Fichier inaccessible.")
         input.use {
-            db.compileStatement("INSERT INTO programme VALUES(?,?,?,?)").use { insert ->
-                XmlGuide.read(input) { name, item ->
-                    insert.bindString(1, name)
+            val aliases = db.compileStatement("INSERT INTO programme VALUES(?,?,?,?)").use { insert ->
+                XmlGuide.read(input) { id, item ->
+                    insert.bindString(1, id)
                     insert.bindLong(2, item.startMs)
                     insert.bindLong(3, item.endMs)
                     insert.bindString(4, item.title)
                     insert.executeInsert()
                 }
             }
+            db.compileStatement("INSERT INTO guide_alias VALUES(?,?)").use { insert ->
+                aliases.forEachAlias { key, id ->
+                    insert.bindString(1, key)
+                    if (id == null) insert.bindNull(2) else insert.bindString(2, id)
+                    insert.executeInsert()
+                }
+            }
         }
     }
 
-    fun xmlPrograms(name: String) = readableDatabase.rawQuery(
-        "SELECT title,start,stop FROM programme WHERE channel=? ORDER BY start",
-        arrayOf(name.lowercase(java.util.Locale.ROOT))
+    fun xmlPrograms(url: String, name: String) = readableDatabase.rawQuery(
+        // Before v13 the programme key was the lowercased display name.
+        """SELECT title,start,stop FROM programme WHERE channel=CASE
+           WHEN NOT EXISTS (SELECT 1 FROM guide_alias) THEN ?
+           ELSE coalesce(
+             (SELECT channel FROM programme WHERE channel=(
+                SELECT tvg_id FROM film WHERE url=? AND is_primary=1 LIMIT 1) LIMIT 1),
+             (SELECT channel FROM guide_alias WHERE name=?))
+           END ORDER BY start""",
+        arrayOf(name.lowercase(java.util.Locale.ROOT), url, guideName(name))
     ).use { rows -> buildList {
         while (rows.moveToNext()) add(EpgProgram(rows.getString(0), null, rows.getLong(1), rows.getLong(2)))
     } }

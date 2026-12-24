@@ -46,6 +46,8 @@ pub struct MediaItem {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub facets: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tvg_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub poster_url: Option<Url>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plot: Option<String>,

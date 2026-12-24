@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor
 final class PlaybackWindowState: ObservableObject {
   @Published var isFullScreen = false
+  var changedChannel: (Film) -> Void = { _ in }
   var toggleFullScreen: () -> Void = {}
   var exitFullScreen: () -> Void = {}
 }
@@ -38,6 +39,10 @@ final class PlaybackWindow: NSObject, ObservableObject, NSWindowDelegate {
       playerWindow.center()
       window = playerWindow
       windowState.isFullScreen = playerWindow.styleMask.contains(.fullScreen)
+      windowState.changedChannel = { [weak self] channel in
+        self?.filmID = channel.id
+        self?.window?.title = channel.title
+      }
       windowState.toggleFullScreen = { [weak playerWindow] in
         playerWindow?.toggleFullScreen(nil)
       }

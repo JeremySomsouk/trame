@@ -156,6 +156,16 @@ class PlayerActivity : Activity() {
     private var channelUrls = ArrayList<String>()
     private var channelTitles = ArrayList<String>()
     private var channelIndex = -1
+    private var previousChannel = -1
+    private lateinit var previousButton: Button
+    private lateinit var liveBanner: LinearLayout
+    private lateinit var nowTitle: TextView
+    private lateinit var nextTitle: TextView
+    private lateinit var liveProgress: ProgressBar
+    private val hideBanner = Runnable {
+        liveBanner.visibility = View.GONE
+        if (epgLabel.text.isNotEmpty()) epgLabel.visibility = View.VISIBLE
+    }
     private var isLiveStream = false
     private var seriesTrackPrefs: SeriesTrackPrefs? = null
     private var resumeLookupDone = false
@@ -223,6 +233,12 @@ class PlayerActivity : Activity() {
             ?: intent.getStringArrayListExtra("channelTitles") ?: ArrayList()
         channelIndex = state?.getInt("channelIndex", -1)
             ?: intent.getIntExtra("channelIndex", -1)
+        previousChannel = state?.getInt("previousChannel", -1) ?: -1
+        if (channelIndex in channelUrls.indices) {
+            uri = Uri.parse(channelUrls[channelIndex])
+            intent.putExtra("history", uri.toString())
+            intent.putExtra("title", channelTitles.getOrNull(channelIndex))
+        }
         isLiveStream = state?.getBoolean("isLive", false)
             ?: intent.getBooleanExtra("isLive", false)
         resumeLookupDone = state != null || position > 0
@@ -315,6 +331,45 @@ class PlayerActivity : Activity() {
         setSleepTimer(state?.getLong("sleepDeadline") ?: 0L)
         bar.addView(lockButton, dp(44), dp(44))
         topOverlay.addView(bar)
+        fun programmeLine(size: Float, color: Int) = label("", size, color, bold = true).apply {
+            includeFontPadding = false
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            visibility = View.GONE
+        }
+        nowTitle = programmeLine(15f, paper)
+        nextTitle = programmeLine(13f, coral)
+        liveProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            progressTintList = ColorStateList.valueOf(coral)
+            visibility = View.GONE
+        }
+        liveBanner = column().apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            background = GradientDrawable().apply {
+                setColor(0xE6101113.toInt())
+                cornerRadius = dp(8).toFloat()
+            }
+            minimumHeight = dp(48)
+            gravity = Gravity.CENTER_VERTICAL
+            pad(12, if (isTv()) 8 else 4)
+            addView(nowTitle)
+            addView(liveProgress, LinearLayout.LayoutParams(-1, dp(8)))
+            addView(nextTitle)
+        }
+        topOverlay.addView(liveBanner, LinearLayout.LayoutParams(-1, -2).apply {
+            marginStart = dp(if (isTv()) 28 else 14)
+            marginEnd = marginStart
+        })
+        topOverlay.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            val params = liveBanner.layoutParams as LinearLayout.LayoutParams
+            val available = view.width - view.paddingLeft - view.paddingRight - params.marginStart - params.marginEnd
+            val width = available.coerceIn(0, dp(420))
+            if (width != params.width) {
+                params.width = width
+                liveBanner.layoutParams = params
+            }
+        }
 
         tracks = PlaybackTracks(this, state)
         trackButton = pillAction(R.drawable.ic_tracks, tr("Audio / ST")) {
@@ -335,6 +390,9 @@ class PlayerActivity : Activity() {
         nextEpisodeButton = pillAction(R.drawable.ic_skip_next, tr("Épisode suivant")) { playNextEpisode() }.apply {
             visibility = if (hasNextEpisode()) View.VISIBLE else View.GONE
         }
+        previousButton = pillAction(R.drawable.ic_back, tr("Chaîne précédente")) {
+            switchToChannel(previousChannel)
+        }.apply { visibility = if (previousChannel in channelUrls.indices) View.VISIBLE else View.GONE }
         channelsButton = pillAction(R.drawable.ic_live, tr("Chaînes")) { showChannelSwitcher() }.apply {
             visibility = if (channelUrls.size > 1) View.VISIBLE else View.GONE
         }
@@ -423,7 +481,10 @@ class PlayerActivity : Activity() {
             syncTvOverlayBack()
         }
         controls.setSpeed(playbackSpeed)
-        controls.setBottomActions(listOf(trackButton, framingButton, nextEpisodeButton, channelsButton, switchPlayer), fullscreenButton)
+        controls.setBottomActions(
+            listOf(previousButton, trackButton, framingButton, nextEpisodeButton, channelsButton, switchPlayer),
+            fullscreenButton
+        )
         screen.addView(View(this).apply {
             contentDescription = tr("Afficher ou masquer les commandes de lecture")
             isFocusable = !isTv()
@@ -1000,13 +1061,22 @@ class PlayerActivity : Activity() {
 
     @Volatile private var epgGeneration = 0
 
+    private var guideUrl: String? = null
+
     private fun refreshLiveEpg() {
         if (!isLiveStream) {
             epgLabel.visibility = View.GONE
             return
         }
-        epgLabel.visibility = View.GONE
         val currentUrl = uri.toString()
+        if (guideUrl == currentUrl) return
+        guideUrl = currentUrl
+        epgLabel.visibility = View.GONE
+        mainHandler.removeCallbacks(hideBanner)
+        liveBanner.visibility = View.GONE
+        epgLabel.text = ""
+        epgLabel.setOnClickListener(null)
+        val name = titleLabel.text.toString()
         val request = ++epgGeneration
         resumeReads.execute {
             if (request != epgGeneration) return@execute
@@ -1014,6 +1084,8 @@ class PlayerActivity : Activity() {
                 val login = Library.open(applicationContext).sourceLoginForUrl(currentUrl)
                 val epgUrl = login?.let { TitleInfo.shortEpgUrl(it, currentUrl, limit = 48) }
                 epgUrl?.let { Catalog.fetchShortEpg(applicationContext, Uri.parse(it)) }
+            }.getOrNull() ?: runCatching {
+                Library.open(applicationContext).xmlPrograms(currentUrl, name).nowNext()
             }.getOrNull()
             runOnUiThread {
                 if (isFinishing || isDestroyed || request != epgGeneration || uri.toString() != currentUrl) return@runOnUiThread
@@ -1039,7 +1111,21 @@ class PlayerActivity : Activity() {
                                 .setPositiveButton(android.R.string.ok, null).show()
                         }.show()
                 }
-                epgLabel.visibility = View.VISIBLE
+                nowTitle.text = epg.now?.let { tr("En ce moment") + " · " + it.title }
+                nextTitle.text = epg.next?.let { tr("À suivre") + " · " + it.title }
+                nowTitle.visibility = if (epg.now != null) View.VISIBLE else View.GONE
+                nextTitle.visibility = if (epg.next != null) View.VISIBLE else View.GONE
+                val current = epg.now
+                if (current != null && current.startMs > 0 && current.endMs > current.startMs) {
+                    liveProgress.progress = (current.progressAt() * 100).roundToInt()
+                    liveProgress.visibility = View.VISIBLE
+                } else liveProgress.visibility = View.GONE
+                if (ready && !locked && !isInPictureInPictureMode && active) controls.show()
+                liveBanner.visibility = View.VISIBLE
+                liveBanner.tooltipText = tr("Guide TV")
+                // Keep the full schedule accessible while the two-line banner is visible.
+                liveBanner.setOnClickListener { epgLabel.performClick() }
+                mainHandler.postDelayed(hideBanner, 5000)
             }
         }
     }
@@ -1054,7 +1140,11 @@ class PlayerActivity : Activity() {
     }
 
     private fun switchToChannel(targetIndex: Int) {
-        if (targetIndex !in channelUrls.indices) return
+        if (targetIndex !in channelUrls.indices || channelUrls[targetIndex] == uri.toString()) return
+        previousChannel = channelIndex
+        mainHandler.removeCallbacks(hideHud)
+        hideHud.run()
+        previousButton.visibility = View.VISIBLE
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(resetReconnectCounter)
         liveReconnectAttempts = 0
@@ -1069,7 +1159,6 @@ class PlayerActivity : Activity() {
         intent.putExtra("uri", uri.toString())
         intent.putExtra("title", name)
         intent.putExtra("history", uri.toString())
-        showHud("${tr("Chaîne")} · $name")
         refreshLiveEpg()
         updateMediaSessionMetadata()
         val vlc = compatibility
@@ -1721,6 +1810,11 @@ class PlayerActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isLiveStream && !locked && previousChannel in channelUrls.indices &&
+            (event.keyCode == KeyEvent.KEYCODE_LAST_CHANNEL || event.keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) switchToChannel(previousChannel)
+            return true
+        }
         if (isBackKey(event.keyCode)) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 if (event.repeatCount == 0) backDownHandled = true
@@ -2009,6 +2103,7 @@ class PlayerActivity : Activity() {
         super.onStop()
     }
     override fun onDestroy() {
+        mainHandler.removeCallbacks(hideBanner)
         mainHandler.removeCallbacks(sleepAction)
         mainHandler.removeCallbacks(progressTick)
         mainHandler.removeCallbacks(hideHud)
@@ -2033,6 +2128,7 @@ class PlayerActivity : Activity() {
         state.putStringArrayList("channelUrls", channelUrls)
         state.putStringArrayList("channelTitles", channelTitles)
         state.putInt("channelIndex", channelIndex)
+        state.putInt("previousChannel", previousChannel)
         state.putBoolean("isLive", isLiveStream)
         state.putFloat("pictureScale", framing.scale)
         state.putFloat("pictureX", framing.offsetX)

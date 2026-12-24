@@ -36,6 +36,7 @@ pub(crate) fn visit(
     let mut title = String::new();
     let mut group = String::new();
     let mut poster = None;
+    let mut tvg_id = None;
     let mut declared_kind = None;
     let mut bytes = Vec::new();
     // Providers commonly emit thousands of consecutive entries in one group.
@@ -80,6 +81,7 @@ pub(crate) fn visit(
                     group: String::new(),
                     url: origin,
                     poster_url: None,
+                    tvg_id: None,
                     plot: None,
                     added: None,
                     rating: None,
@@ -89,7 +91,8 @@ pub(crate) fn visit(
             );
         }
         if let Some(value) = line.strip_prefix("#EXTINF:") {
-            let (label, category, kind, logo) = metadata(value);
+            let (label, category, kind, logo, id) = metadata(value);
+            tvg_id = id.map(str::to_owned);
             poster = crate::poster_url(&origin, logo);
             title.clear();
             title.push_str(label);
@@ -125,6 +128,7 @@ pub(crate) fn visit(
                         group: normalized.clone(),
                         url,
                         poster_url: poster.take(),
+                        tvg_id: tvg_id.take(),
                         plot: None,
                         added: None,
                         rating: None,
@@ -138,6 +142,7 @@ pub(crate) fn visit(
             group.clear();
             declared_kind = None;
             poster = None;
+            tvg_id = None;
         }
     }
     if !header {
@@ -149,9 +154,10 @@ pub(crate) fn visit(
     Ok(())
 }
 
-fn metadata(value: &str) -> (&str, &str, Option<MediaKind>, Option<&str>) {
+fn metadata(value: &str) -> (&str, &str, Option<MediaKind>, Option<&str>, Option<&str>) {
     let mut group = "";
     let mut logo = None;
+    let mut id = None;
     let mut tvg_name = "";
     let mut kind = None;
     let mut title = "";
@@ -184,6 +190,8 @@ fn metadata(value: &str) -> (&str, &str, Option<MediaKind>, Option<&str>) {
         };
         if key.eq_ignore_ascii_case("group-title") {
             group = value.trim();
+        } else if key.eq_ignore_ascii_case("tvg-id") {
+            id = Some(value.trim()).filter(|s| !s.is_empty());
         } else if key.eq_ignore_ascii_case("tvg-logo") {
             logo = Some(value);
         } else if key.eq_ignore_ascii_case("tvg-name") {
@@ -203,6 +211,7 @@ fn metadata(value: &str) -> (&str, &str, Option<MediaKind>, Option<&str>) {
         group,
         kind,
         logo,
+        id,
     )
 }
 
@@ -280,7 +289,7 @@ mod tests {
     fn accepts_provider_logo_attributes_without_splitting_quoted_values() {
         let catalog = parse(
             br#"#EXTM3U
-#EXTINF:-1 GROUP-TITLE="L'info, monde" TVG-LOGO = '//cdn.test/a,b.jpg',Titre, suite
+#EXTINF:-1 TVG-ID=" News.FR " GROUP-TITLE="L'info, monde" TVG-LOGO = '//cdn.test/a,b.jpg',Titre, suite
 first
 #EXTINF:0 tvg-type=movie tvg-logo=images/movie.jpg?size=1 tvg-name="Film",
 second
@@ -292,6 +301,8 @@ third"#,
         .unwrap();
         let first = &catalog.items[0];
         assert_eq!(first.name, "Titre, suite");
+        assert_eq!(first.tvg_id.as_deref(), Some("News.FR"));
+        assert!(catalog.items[1].tvg_id.is_none());
         assert_eq!(first.group, "L'info, monde");
         assert_eq!(
             first.poster_url.as_ref().unwrap().as_str(),

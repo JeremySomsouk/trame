@@ -12,7 +12,13 @@ On macOS, double-click the video or press `F` for immersive full screen with aut
 
 On Android and Android TV, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. Tap the video or use an Android TV remote (D-pad and media keys) to control playback, including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next / Previous episode**. On Android TV, scan a local Wi-Fi QR code from **Settings → Set up from phone** to enter Xtream or M3U credentials from your phone without typing on a remote.
 
-## 0.9.2 QA build
+## 0.9.3 QA build
+
+Live TV now shows the current programme, its progress and the next programme when you tune in. The banner disappears after a few seconds. Trame uses the provider’s Xtream schedule when available and falls back to imported XMLTV.
+
+- **Mac** — Switch channels with **⌥↑ / ⌥↓** or the channel menu. Press **⌥←** or click the return arrow to toggle between the last two channels in this player window.
+- **Android and Android TV** — Switch once, then tap **Previous channel** in the player controls or press **Last Channel** or **Media Previous** on the remote. The Back button keeps its usual behaviour.
+- **Upgrading** — Refresh your sources and reimport your XMLTV file once to enable ID matching. Older guide imports still work by name.
 
 0.9.2 adds automatic player fallback when an Xtream movie or episode stalls during startup on Android and fixes the Xtream stream address retry.
 
@@ -21,7 +27,7 @@ On Android and Android TV, playback starts with VLC (with display-sleep preventi
 - **Profiles** share sources. Favorites, history, progress, track preferences, hidden categories and collections belong to each viewer. The original viewer is called Default. Backup v2 covers the current viewer's existing activity fields and sources. It omits other profiles, collections, pins, guide data and parental settings.
 - **Parental controls** use a device-wide PIN. Right-click a title on Mac or long-press on Android to hide its group for one viewer or lock it for everyone. Unlock groups in Settings. The adult filter looks for common markers in provider titles and categories. Review the catalog manually before sharing it with children. This filter cannot classify unlabelled content.
 - **Collections** include a Watchlist. Add series and select **New episodes** to check for unstarted episodes after the last recorded one. This check contacts the provider on demand. Open the episode context menu to mark it watched or unwatched, or mark its season watched. Use **Other editions** on a movie to find versions. The unfiltered Movies shelf groups dated variants conservatively. Search shows individual entries.
-- **Live TV** supports favorites-only switching, moving favorites or collection items to the top, and a two-hour guide. Open the calendar in the Mac toolbar or **Settings → TV guide** on Android. Import a local, uncompressed XMLTV file using **XMLTV…**. Channel matching uses the first display name or the channel ID if no name is provided. Import again to update the schedule. Xtream catch-up depends on provider archive flags and local time. Future shows offer calendar handoff where available.
+- **Live TV** supports favorites-only switching, moving favorites or collection items to the top, and a two-hour guide. Open the calendar in the Mac toolbar or **Settings → TV guide** on Android. Import a local, uncompressed XMLTV file using **XMLTV…**. Trame matches M3U `tvg-id` or Xtream `epg_channel_id` to the exact XMLTV channel ID first. Otherwise, it compares the channel title with XMLTV display names and IDs, ignoring case and extra whitespace. Ambiguous names are skipped. Import again to update the schedule. Xtream catch-up depends on provider archive flags and local time. Future shows offer calendar handoff where available.
 - **My sources** shows counts and refresh dates. **Test connection** checks reachability and requests Xtream account status, expiry and connection counts when available. A dash means unknown.
 - **Sleep timer** stops playback after 15, 30 or 60 minutes, or at the end of a non-live title. Android VLC supports Chromecast. On Android phones, **AirPlay via app** opens the system chooser for a compatible third-party video sender. Only select a trusted app because the URL may include login details.
 

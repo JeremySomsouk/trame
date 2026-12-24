@@ -13,7 +13,8 @@ internal interface MediaSink {
         plot: String? = null,
         added: Long = 0L,
         rating: Float = 0f,
-        year: Int = 0
+        year: Int = 0,
+        tvgId: String? = null
     )
     fun batch(
         urls: Array<String>,
@@ -22,6 +23,7 @@ internal interface MediaSink {
         posters: Array<String?>,
         facets: Array<String>,
         plots: Array<String?>,
+        tvgIds: Array<String?>,
         catFlags: IntArray,
         years: IntArray,
         added: LongArray,
@@ -41,7 +43,8 @@ internal interface MediaSink {
                 plots[i],
                 added[i],
                 ratings[i],
-                years[i]
+                years[i],
+                tvgIds[i]
             )
         }
     }

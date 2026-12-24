@@ -332,6 +332,15 @@ impl Server {
                 kind,
                 url,
                 opens_episodes: kind == MediaKind::Series,
+                tvg_id: program
+                    .epg_channel_id
+                    .map(Id::key)
+                    .map(|id| id.trim().to_owned())
+                    .filter(|id| {
+                        kind == MediaKind::Live
+                            && !id.is_empty()
+                            && !id.eq_ignore_ascii_case("null")
+                    }),
                 poster_url: crate::poster_url(&self.api, program.cover.as_deref())
                     .or_else(|| crate::poster_url(&self.api, program.cover_big.as_deref()))
                     .or_else(|| crate::poster_url(&self.api, program.stream_icon.as_deref())),
@@ -600,6 +609,8 @@ struct Program {
     #[serde(default, deserialize_with = "optional_field")]
     stream_icon: Option<String>,
     #[serde(default, deserialize_with = "optional_field")]
+    epg_channel_id: Option<Id>,
+    #[serde(default, deserialize_with = "optional_field")]
     stream_id: Option<Id>,
     #[serde(default, deserialize_with = "optional_field")]
     series_id: Option<Id>,
@@ -748,11 +759,12 @@ mod tests {
         let catalog = server
             .catalog(
                 MediaKind::Live,
-                br#"[{"stream_id":5,"name":"Test","category_id":"8"}]"#,
+                br#"[{"stream_id":5,"epg_channel_id":"news.be","name":"Test","category_id":"8"}]"#,
                 br#"[{"category_id":8,"category_name":"Direct"}]"#,
             )
             .unwrap();
         assert_eq!(catalog.items[0].group, "Direct");
+        assert_eq!(catalog.items[0].tvg_id.as_deref(), Some("news.be"));
         assert_eq!(
             catalog.items[0].url.as_str(),
             "https://example.test/panel/live/user%2Bname/p%2Fa%26ss/5.m3u8"

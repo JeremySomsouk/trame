@@ -217,3 +217,31 @@ func playbackControlsPauseSeekAndResume(format: String) async throws {
     #expect(!CompatibilityPlayer.shouldPreventDisplaySleep(wantsPlayback: false, state: state))
   }
 }
+
+@MainActor
+@Test(windowScreen) func previousChannelTogglesWithinLivePlayback() async throws {
+  _ = NSApplication.shared
+  let channels = Film.editions.map { Film(url: $0.url, title: $0.title, group: "", source: "Test", kind: .live) }
+  try #require(channels.count >= 2)
+  let playback = PlaybackWindow()
+  var ready = false
+  playback.open(channels[0], liveChannels: channels, liveChannelIndex: 0) { ready = true }
+  let window = try #require(playback.window)
+  defer { window.close() }
+  let deadline = ContinuousClock.now + .seconds(5)
+  while !ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+  try #require(ready)
+  func press(_ arrow: Int, code: UInt16, expected: Film) async throws {
+    let key = String(try #require(UnicodeScalar(arrow)))
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.option, .function, .numericPad],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+      characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+    try #require(window.performKeyEquivalent(with: event))
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(window.title == expected.title, "key \(code) to \(expected.title)")
+  }
+  try await press(NSDownArrowFunctionKey, code: 125, expected: channels[1])
+  try await press(NSLeftArrowFunctionKey, code: 123, expected: channels[0])
+  try await press(NSLeftArrowFunctionKey, code: 123, expected: channels[1])
+}

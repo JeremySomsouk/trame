@@ -54,6 +54,10 @@ run_jvm_test() {
   echo "$name OK"
 }
 
+run_jvm_test "CatalogFingerprintTest" "app.trame.player.CatalogFingerprintTestKt" \
+  Android/src/app/trame/player/CatalogFingerprint.kt \
+  Android/tests/CatalogFingerprintTest.kt
+
 run_jvm_test "SearchEngineTest" "app.trame.player.SearchEngineTestKt" \
   Android/src/app/trame/player/SearchEngine.kt \
   Android/tests/SearchEngineTest.kt
@@ -61,6 +65,10 @@ run_jvm_test "SearchEngineTest" "app.trame.player.SearchEngineTestKt" \
 run_jvm_test "XtreamUrlTest" "app.trame.player.XtreamUrlTestKt" \
   Android/src/app/trame/player/XtreamUrl.kt \
   Android/tests/XtreamUrlTest.kt
+
+run_jvm_test "ResumeSeekTest" "app.trame.player.ResumeSeekTestKt" \
+  Android/src/app/trame/player/ResumeSeek.kt \
+  Android/tests/ResumeSeekTest.kt
 
 run_jvm_test "EpisodeResumeTest" "app.trame.player.EpisodeResumeTestKt" \
   Android/src/app/trame/player/EpisodeResume.kt \

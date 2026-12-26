@@ -61,25 +61,30 @@ final class Library: ObservableObject {
     rebuildVisibility()
   }
 
-  private func rebuildVisibility() {
+  private func rebuildVisibility(keepVisible: Bool = false) {
     filterTask?.cancel()
     let blocked = hiddenGroups.union(activity.hidden)
     let adult = adultFilter
-    catalogRevision += 1
     if blocked.isEmpty && !adult {
       index = catalog
+      catalogRevision += 1
       filtering = false
       return
     }
-    filtering = true
-    index = LibraryIndex(sources: catalog.sources)
+    if !keepVisible || filtering {
+      filtering = true
+      index = LibraryIndex(sources: catalog.sources)
+      catalogRevision += 1
+    }
     let original = catalog
     filterTask = Task {
-      let visible = await Task.detached {
-        original.filtered(groups: blocked, adult: adult)
-      }.value
+      let worker = Task.detached { original.filtered(groups: blocked, adult: adult) }
+      let visible = await withTaskCancellationHandler {
+        await worker.value
+      } onCancel: { worker.cancel() }
       guard !Task.isCancelled else { return }
       index = visible
+      index.sources = catalog.sources
       filtering = false
       catalogRevision += 1
     }
@@ -121,7 +126,7 @@ final class Library: ObservableObject {
 
   private var activity = LibraryActivity()
   private var detailsCache: [String: TitleDetails] = [:]
-  private var epgCache: [URL: (date: Date, epg: EpgNowNext)] = [:]
+  private var epgCache: [URL: (date: Date, limit: Int, epg: EpgNowNext)] = [:]
   private var importTask: Task<Void, Never>?
   private var refreshTask: Task<Void, Never>?
 
@@ -371,15 +376,22 @@ final class Library: ObservableObject {
     return current
   }
 
-  func shortEpg(for film: Film) async -> EpgNowNext? {
+  func shortEpg(for film: Film, limit: Int = 4) async -> EpgNowNext? {
     guard film.kind == .live, let login = xtreamLoginURL(for: film) else { return nil }
-    if let cached = epgCache[film.url], Date().timeIntervalSince(cached.date) < 120 {
+    if let cached = epgCache[film.url], cached.limit >= limit,
+      Date().timeIntervalSince(cached.date) < 120, (cached.epg.now?.end ?? .distantFuture) > .now,
+      (cached.epg.next?.start ?? .distantFuture) > .now
+    {
       return cached.epg
     }
-    guard let epg = await CatalogLoader.shortEpg(loginURL: login, streamURL: film.url) else {
+    guard let epg = await CatalogLoader.shortEpg(loginURL: login, streamURL: film.url, limit: limit),
+      !Task.isCancelled else {
       return nil
     }
-    epgCache[film.url] = (.now, epg)
+    if epgCache.count >= 32, let oldest = epgCache.min(by: { $0.value.date < $1.value.date }) {
+      epgCache.removeValue(forKey: oldest.key)
+    }
+    epgCache[film.url] = (.now, limit, epg)
     return epg
   }
 
@@ -414,7 +426,7 @@ final class Library: ObservableObject {
   }
 
   func liveChannels(around film: Film, limit: Int = 120, favoritesOnly: Bool = false) -> [Film] {
-    guard film.kind == .live else { return [] }
+    guard film.kind == .live, limit > 0 else { return [] }
     let pool: [Film]
     if favoritesOnly {
       let pins = activity.lists["#pins"] ?? []
@@ -422,12 +434,28 @@ final class Library: ObservableObject {
       pool = (pins.compactMap { index.byKey[$0] } + rest)
         .map { index.all[$0] }.filter { $0.kind == .live }
     } else {
-      let sameGroup = index.all.filter {
-        $0.kind == .live && !film.group.isEmpty && $0.group == film.group
+      guard let center = index.byKey[film.libraryKey], index.all[center].kind == .live else { return [] }
+      let selected = index.all[center]
+      func window(_ matches: @escaping (Film) -> Bool) -> [Film] {
+        let before = index.all[..<center].reversed().lazy.filter {
+          $0.kind == .live && matches($0)
+        }
+        var left = before.makeIterator()
+        var prefix: [Film] = []
+        while prefix.count < limit / 2, let item = left.next() { prefix.append(item) }
+        var suffix = [selected]
+        for item in index.all[(center + 1)...] {
+          if prefix.count + suffix.count == limit { break }
+          if item.kind == .live && matches(item) { suffix.append(item) }
+        }
+        while prefix.count + suffix.count < limit, let item = left.next() { prefix.append(item) }
+        return prefix.reversed() + suffix
       }
-      pool = sameGroup.count > 1
-        ? sameGroup
-        : index.all.filter { $0.kind == .live && $0.source == film.source }
+      if !selected.group.isEmpty {
+        let group = window { $0.group == selected.group }
+        if group.count > 1 { return group }
+      }
+      return window { $0.source == selected.source }
     }
     guard pool.count > 1, let idx = pool.firstIndex(where: { $0.url == film.url }) else {
       return pool
@@ -601,7 +629,8 @@ final class Library: ObservableObject {
   private func apply(_ change: CatalogChange) {
     if let index = change.index {
       self.catalog = index
-      rebuildVisibility()
+      epgCache.removeAll()
+      rebuildVisibility(keepVisible: true)
       let favoriteCount = activity.favorites.count
       let recentCount = activity.recent.count
       activity.favorites = activity.favorites.filter { index.byKey[$0] != nil }
@@ -611,6 +640,16 @@ final class Library: ObservableObject {
       if favoriteCount != activity.favorites.count || recentCount != activity.recent.count {
         saveActivity()
       }
+    }
+    if let metadata = change.metadata {
+      for i in catalog.sources.indices {
+        let source = catalog.sources[i]
+        guard let (validators, date) = metadata[source.id] else { continue }
+        catalog.sources[i] = LibrarySourceInfo(
+          id: source.id, name: source.name, count: source.count, validators: validators,
+          needsPosterMetadata: source.needsPosterMetadata, updatedAt: date)
+      }
+      index.sources = catalog.sources
     }
     if let error = change.error { notice = error }
   }

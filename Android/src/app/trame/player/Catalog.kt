@@ -16,9 +16,7 @@ import org.json.JSONObject
 
 internal open class SourceError(message: String) : IOException(tr(message))
 private class HttpError(val status: Int) : SourceError(tr("Le serveur a répondu avec le code HTTP {0}.", status))
-internal class NotModifiedException : IOException()
-internal data class SyncMeta(val etag: String? = null, val lastModified: String? = null)
-
+private class NotModifiedException(val origin: Uri, val meta: SyncMeta) : IOException()
 internal class CancelToken {
     @Volatile var cancelled: Boolean = false
         private set
@@ -26,7 +24,10 @@ internal class CancelToken {
 
     fun attach(conn: HttpURLConnection) {
         connection = conn
-        if (cancelled) runCatching { conn.disconnect() }
+        if (cancelled) {
+            conn.disconnect()
+            throw InterruptedException()
+        }
     }
 
     fun detach() {
@@ -35,7 +36,12 @@ internal class CancelToken {
 
     fun cancel() {
         cancelled = true
-        runCatching { connection?.disconnect() }
+        val attached = connection ?: return
+        disconnects.execute { runCatching { attached.disconnect() } }
+    }
+
+    private companion object {
+        val disconnects = java.util.concurrent.Executors.newFixedThreadPool(2)
     }
 }
 
@@ -98,9 +104,10 @@ internal object Catalog {
             if (!ifModifiedSince.isNullOrBlank()) connection.setRequestProperty("If-Modified-Since", ifModifiedSince)
             val status = connection.responseCode
             if (status == HttpURLConnection.HTTP_NOT_MODIFIED) {
-                cancelToken?.detach()
-                connection.disconnect()
-                throw NotModifiedException()
+                throw NotModifiedException(Uri.parse(connection.url.toString()), SyncMeta(
+                    connection.getHeaderField("ETag") ?: ifNoneMatch,
+                    connection.getHeaderField("Last-Modified") ?: ifModifiedSince
+                ))
             }
             if (status !in 200..299 || status == 206) throw HttpError(status)
             if (connection.contentLengthLong > byteLimit) tooLarge()
@@ -123,7 +130,13 @@ internal object Catalog {
 
     // An unlinked cache file bounds the heap on 32-bit phones and disappears even
     // if the process exits. The core reads it sequentially and emits rows to SQLite.
-    private fun <T> Body.withFile(context: Context, cancelToken: CancelToken? = null, consume: (Int) -> T): T {
+    private class Staged(val origin: Uri, val meta: SyncMeta, val file: ParcelFileDescriptor?) : Closeable {
+        override fun close() { file?.close() }
+    }
+
+    private fun Body.stage(context: Context, token: CancelToken?): Staged {
+        val originKey = catalogDigest(origin.toString()).finishKey()
+        val hash = catalogDigest(originKey)
         val path = File.createTempFile("catalog-", null, context.cacheDir)
         try {
             RandomAccessFile(path, "rw").use { file ->
@@ -131,61 +144,80 @@ internal object Catalog {
                 val buffer = ByteArray(64 * 1024)
                 var size = 0L
                 while (true) {
-                    if (cancelToken?.cancelled == true) throw InterruptedException()
+                    if (token?.cancelled == true || Thread.currentThread().isInterrupted) throw InterruptedException()
                     val n = input.read(buffer)
                     if (n < 0) break
                     size += n
                     if (size > byteLimit) tooLarge()
+                    hash.update(buffer, 0, n)
                     try { file.write(buffer, 0, n) } catch (_: IOException) {
                         throw SourceError(tr("Impossible d’enregistrer le catalogue temporaire. Vérifiez l’espace disponible."))
                     }
                 }
                 file.seek(0)
-                return ParcelFileDescriptor.dup(file.fd).use { consume(it.fd) }
+                return Staged(origin, meta.copy(digest = hash.finishKey(), originKey = originKey),
+                    ParcelFileDescriptor.dup(file.fd))
             }
         } finally {
             if (path.exists()) path.delete()
         }
     }
 
-    // Fetch before the consumer opens a write transaction. Reading the file descriptors
-    // is synchronous and finishes before the downloaded files are closed.
+    private fun download(context: Context, uri: Uri, previous: SyncMeta?, token: CancelToken?, groups: Boolean): Staged {
+        // Never send a conditional request for a previously redirected playlist.
+        val cached = previous?.takeIf { it.digest != null && it.originKey == catalogDigest(uri.toString()).finishKey() }
+        val body = try {
+            open(context, uri, ifNoneMatch = cached?.etag, ifModifiedSince = cached?.lastModified, cancelToken = token)
+        } catch (e: NotModifiedException) {
+            if (cached == null || (cached.etag.isNullOrBlank() && cached.lastModified.isNullOrBlank())) throw e
+            if (e.origin != uri) return download(context, uri, null, token, groups)
+            return Staged(uri, cached.copy(etag = e.meta.etag, lastModified = e.meta.lastModified), null)
+        } catch (e: HttpError) {
+            if (!groups || (e.status != 404 && e.status != 405)) throw e
+            Body(uri, "[]".byteInputStream())
+        }
+        var staged: Staged? = null
+        try {
+            return body.use { it.stage(context, token).also { value -> staged = value } }
+        } catch (e: Exception) {
+            staged?.close()
+            throw e
+        }
+    }
+
     fun <T> withRows(
         context: Context,
         source: Source,
-        previousMeta: SyncMeta? = null,
-        consume: (MediaRows, SyncMeta) -> T
+        previous: CatalogMeta? = null,
+        token: CancelToken? = null,
+        consume: (MediaRows?, CatalogMeta) -> T
     ): T {
-        if (source.kind != "xtream" && !source.uri.lastPathSegment.equals("player_api.php", true)) {
-            return open(
-                context,
-                source.uri,
-                ifNoneMatch = previousMeta?.etag,
-                ifModifiedSince = previousMeta?.lastModified
-            ).use { body ->
-                body.withFile(context) { fd ->
-                    consume({ sink -> NativeCore.playlist(body.origin.toString(), source.name, fd, sink) }, body.meta)
-                }
-            }
-        }
         val login = source.uri.toString()
-        val plan = JSONObject(NativeCore.endpoints(login))
-        val groups = Uri.parse(plan.getString("categories"))
-        val streamsUri = Uri.parse(plan.getString("streams"))
-        return open(
-            context,
-            streamsUri,
-            ifNoneMatch = previousMeta?.etag,
-            ifModifiedSince = previousMeta?.lastModified
-        ).use { streams ->
-            val categories = try { open(context, groups) } catch (e: HttpError) {
-                if (e.status != 404 && e.status != 405) throw e
-                Body(groups, "[]".byteInputStream())
-            }
-            categories.use { body ->
-                body.withFile(context) { groupFile ->
-                    streams.withFile(context) { fd ->
-                        consume({ sink -> NativeCore.catalog(login, fd, groupFile, sink) }, streams.meta)
+        val plan = if (source.kind == "xtream" || source.uri.lastPathSegment.equals("player_api.php", true))
+            JSONObject(NativeCore.endpoints(login)) else null
+        val list = plan?.let { Uri.parse(it.getString("streams")) } ?: source.uri
+        val groups = plan?.let { Uri.parse(it.getString("categories")) }
+        download(context, list, previous?.list, token, false).use { streams ->
+            groups?.let { download(context, it, previous?.groups, token, true) }.use { categories ->
+                val meta = CatalogMeta(streams.meta, categories?.meta)
+                if (meta.matches(previous)) {
+                    return consume(null, meta)
+                }
+                // A changed sibling needs the bytes omitted by a 304. Reuse any staged 200.
+                val retryList = if (streams.file == null) download(context, list, null, token, false) else null
+                retryList.use {
+                    val rows = retryList ?: streams
+                    val fd = checkNotNull(rows.file).fd
+                    if (groups == null) {
+                        return consume({ sink -> NativeCore.playlist(rows.origin.toString(), source.name, fd, sink) },
+                            CatalogMeta(rows.meta))
+                    }
+                    val retryGroups = if (categories?.file == null) download(context, groups, null, token, true) else null
+                    retryGroups.use {
+                        val names = retryGroups ?: checkNotNull(categories)
+                        val groupFd = checkNotNull(names.file).fd
+                        return consume({ sink -> NativeCore.catalog(login, fd, groupFd, sink) },
+                            CatalogMeta(rows.meta, names.meta))
                     }
                 }
             }

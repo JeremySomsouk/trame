@@ -328,10 +328,7 @@ struct Cinema: View {
     .task(id: currentFilm.url) {
       guard isLive else { return }
       let channel = currentFilm
-      var loaded: EpgNowNext?
-      if let login = library?.xtreamLoginURL(for: channel) {
-        loaded = await CatalogLoader.shortEpg(loginURL: login, streamURL: channel.url, limit: 48)
-      }
+      var loaded = await library?.shortEpg(for: channel, limit: 48)
       guard !Task.isCancelled else { return }
       if loaded == nil { loaded = await GuideStore.shared.nowNext(for: channel) }
       guard !Task.isCancelled else { return }

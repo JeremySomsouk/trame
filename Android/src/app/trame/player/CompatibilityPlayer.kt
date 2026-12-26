@@ -36,6 +36,7 @@ internal class CompatibilityPlayer(
     private val screen: FrameLayout,
     private val controls: SeekController,
     private val choices: Bundle,
+    private val onSeek: (Int) -> Unit,
     private val onCastChanged: () -> Unit = {},
     private var seriesAudioPref: String? = null,
     private var seriesSubPref: String? = null,
@@ -49,10 +50,17 @@ internal class CompatibilityPlayer(
     private var descriptor: AssetFileDescriptor? = null
     private var pendingOpen: CancellationSignal? = null
     private var closed = false
+    private var stopping = false
+    private var afterRelease: (() -> Unit)? = null
+    private var pendingSwitch: ((Boolean) -> Unit)? = null
+    private val unavailable get() = closed || stopping
     private var ended = false
     private var pendingSeek = false
+    private var resumeSeek = ResumeSeek(0)
+    private var started = false
     private var pausable = true
     private var displayMode = DisplayMode.FIT
+    private var displayModePending = false
     private var preferredAppliedAudio = false
     private var preferredAppliedSub = false
     private var appliedFrameRate = 0f
@@ -62,7 +70,7 @@ internal class CompatibilityPlayer(
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
         .setOnAudioFocusChangeListener { change ->
-            if (!closed) when (change) {
+            if (!unavailable) when (change) {
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                     resumeOnGain = player.isPlaying
                     if (resumeOnGain) {
@@ -81,6 +89,7 @@ internal class CompatibilityPlayer(
 
     val displayAspectRatio: Float?
         get() {
+            if (unavailable) return null
             val track = player.currentVideoTrack ?: return null
             if (track.width <= 0 || track.height <= 0) return null
             val pixels = if (track.sarNum > 0 && track.sarDen > 0) track.sarNum.toFloat() / track.sarDen else 1f
@@ -90,6 +99,8 @@ internal class CompatibilityPlayer(
 
     fun setDisplayMode(mode: DisplayMode) {
         displayMode = mode
+        displayModePending = stopping
+        if (unavailable) return
         player.videoScale = when (mode) {
             DisplayMode.FIT -> MediaPlayer.ScaleType.SURFACE_BEST_FIT
             DisplayMode.STRETCH -> MediaPlayer.ScaleType.SURFACE_FILL
@@ -99,17 +110,18 @@ internal class CompatibilityPlayer(
     }
 
     fun updateSurfaces() {
-        if (!closed) {
-            surface.post { if (!closed) player.updateVideoSurfaces() }
+        if (!unavailable) {
+            surface.post { if (!unavailable) player.updateVideoSurfaces() }
         }
     }
 
     fun setSpeed(rate: Float) {
+        if (unavailable) return
         player.rate = rate.coerceIn(0.25f, 4f)
     }
 
     fun addSubtitle(uri: Uri) {
-        if (!closed) {
+        if (!unavailable) {
             player.addSlave(IMedia.Slave.Type.Subtitle, uri, true)
             preferredAppliedSub = true
         }
@@ -123,7 +135,7 @@ internal class CompatibilityPlayer(
     fun castDevices(): List<RendererItem> = castManager?.devices.orEmpty()
     fun activeRenderer(): RendererItem? = castManager?.active
     fun setRenderer(item: RendererItem?) {
-        if (closed) return
+        if (unavailable) return
         castManager?.select(item)
         player.setRenderer(item)
     }
@@ -135,17 +147,20 @@ internal class CompatibilityPlayer(
         setDisplayMode(displayMode)
         controls.bind(this)
         player.setEventListener { event ->
-            if (closed) return@setEventListener
+            if (unavailable) return@setEventListener
             when (event.type) {
                 MediaPlayer.Event.PausableChanged -> pausable = event.pausable
                 MediaPlayer.Event.Playing -> {
                     ended = false
+                    started = true
+                    restorePosition()
                     surface.keepScreenOn = true
                     restoreTracks()
                     applyTvFrameRate()
                 }
                 MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped, MediaPlayer.Event.EncounteredError ->
                     surface.keepScreenOn = false
+                MediaPlayer.Event.SeekableChanged -> restorePosition()
                 MediaPlayer.Event.ESAdded -> {
                     restoreTracks()
                     applyTvFrameRate()
@@ -196,7 +211,13 @@ internal class CompatibilityPlayer(
         }
     }
 
+    private fun restorePosition() {
+        resumeSeek.takeIfReady(started, player.isSeekable, currentPosition)?.let { seekTo(it) }
+    }
+
     private fun playMedia(media: Media, position: Int) {
+        started = false
+        resumeSeek = ResumeSeek(position)
         val prefs = context.getSharedPreferences("trame", Context.MODE_PRIVATE)
         val cacheMs = when (prefs.getString("networkBuffer", "balanced")) {
             "fast" -> 1000
@@ -232,7 +253,31 @@ internal class CompatibilityPlayer(
         if (closed) return
         pendingOpen?.cancel()
         pendingOpen = null
-        runCatching { player.stop() }
+        pendingSwitch = { stopped ->
+            if (!stopped) onOpenFailure()
+            else try {
+                openAfterStop(uri, position, seriesAudio, seriesSub, onOpenFailure)
+            } catch (_: Exception) { onOpenFailure() }
+        }
+        if (stopping) return
+        stopping = true
+        resumeOnGain = false
+        // The worker exclusively owns the native player until the main-thread handoff.
+        // Never start a second stream while the provider still has the previous one open.
+        stopWorker.execute {
+            val stopped = runCatching { player.stop() }.isSuccess
+            main.post {
+                stopping = false
+                val next = pendingSwitch
+                pendingSwitch = null
+                if (closed) release(stopped) else next?.invoke(stopped)
+            }
+        }
+    }
+
+    private fun openAfterStop(
+        uri: Uri, position: Int, seriesAudio: String?, seriesSub: String?, onOpenFailure: () -> Unit
+    ) {
         descriptor?.close()
         descriptor = null
         ended = false
@@ -240,6 +285,7 @@ internal class CompatibilityPlayer(
         preferredAppliedAudio = false
         preferredAppliedSub = false
         appliedFrameRate = 0f
+        if (displayModePending) setDisplayMode(displayMode)
         choices.clear()
         pendingChoices.clear()
         seriesAudioPref = seriesAudio
@@ -252,6 +298,7 @@ internal class CompatibilityPlayer(
     }
 
     fun tracks(anchor: View, onPickSubtitle: () -> Unit) {
+        if (unavailable) return
         val ctx = anchor.context
         ctx.trameDialog(tr("Audio et sous-titres"), maxWidthDp = if (ctx.isTv()) 520 else 400, fixedHeightRatio = 0.80f) { dialog ->
             val body = ctx.column().apply { setPadding(ctx.dp(18), ctx.dp(6), ctx.dp(18), ctx.dp(20)) }
@@ -318,7 +365,7 @@ internal class CompatibilityPlayer(
                         val selected = if (audio) player.audioTrack else player.spuTrack
                         for (track in list) {
                             choiceRow(if (track.id == -1) tr("Désactivé") else track.name, selected == track.id) {
-                                if (!closed) {
+                                if (!unavailable) {
                                     val key = if (audio) "audio" else "subtitles"
                                     pendingChoices.remove(key)
                                     if (audio) preferredAppliedAudio = true else preferredAppliedSub = true
@@ -339,7 +386,7 @@ internal class CompatibilityPlayer(
             section(tr("Décalage audio")) {
                 for (ms in delays) {
                     choiceRow(if (ms > 0) "+$ms ms" else "$ms ms", currentAudioDelayMs == ms.toLong()) {
-                        if (!closed) player.setAudioDelay(ms * 1000L)
+                        if (!unavailable) player.setAudioDelay(ms * 1000L)
                     }
                 }
             }
@@ -347,7 +394,7 @@ internal class CompatibilityPlayer(
             section(tr("Décalage sous-titres")) {
                 for (ms in delays) {
                     choiceRow(if (ms > 0) "+$ms ms" else "$ms ms", currentSubDelayMs == ms.toLong()) {
-                        if (!closed) player.setSpuDelay(ms * 1000L)
+                        if (!unavailable) player.setSpuDelay(ms * 1000L)
                     }
                 }
             }
@@ -433,9 +480,10 @@ internal class CompatibilityPlayer(
     }
 
     override fun start() {
+        if (unavailable) return
         if (audioManager.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             surface.keepScreenOn = false
-            surface.post { if (!closed) controls.show(0) }
+            surface.post { if (!unavailable) controls.show(0) }
             return
         }
         if (ended) player.stop()
@@ -443,23 +491,25 @@ internal class CompatibilityPlayer(
         player.play()
     }
     override fun pause() {
+        if (unavailable) return
         resumeOnGain = false
         surface.keepScreenOn = false
         player.pause()
     }
-    override fun isPlaying(): Boolean = player.isPlaying
+    override fun isPlaying(): Boolean = !unavailable && player.isPlaying
     override fun seekTo(pos: Int) {
-        if (player.isSeekable) {
+        if (!unavailable && player.isSeekable) {
+            onSeek(pos.coerceAtLeast(0))
             pendingSeek = true
             player.setTime(pos.toLong().coerceAtLeast(0L))
         }
     }
-    override fun getDuration(): Int = player.length.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
-    override fun getCurrentPosition(): Int = if (ended) 0 else player.time.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+    override fun getDuration(): Int = if (unavailable) 0 else player.length.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+    override fun getCurrentPosition(): Int = if (unavailable || ended) 0 else player.time.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
     override fun getBufferPercentage(): Int = 0 // LibVLC reports startup buffering, not a fraction of the movie cached.
     override fun canPause(): Boolean = pausable
-    override fun canSeekBackward(): Boolean = player.isSeekable
-    override fun canSeekForward(): Boolean = player.isSeekable
+    override fun canSeekBackward(): Boolean = !unavailable && player.isSeekable
+    override fun canSeekForward(): Boolean = !unavailable && player.isSeekable
     override fun getAudioSessionId(): Int = 0
 
     private fun applyTvFrameRate() {
@@ -490,25 +540,34 @@ internal class CompatibilityPlayer(
         return null
     }
 
-    fun close() {
+    fun close(onReleased: () -> Unit = {}) {
         if (closed) return
         closed = true
+        afterRelease = onReleased
         surface.keepScreenOn = false
         pendingOpen?.cancel()
         controls.hide()
-        castManager?.close()
         audioManager.abandonAudioFocusRequest(focus)
+        pendingSwitch = null
+        if (!stopping) release(false)
+    }
+
+    private fun release(stopped: Boolean) {
+        castManager?.close()
         player.setEventListener(null)
         player.setRenderer(null)
-        player.stop()
+        if (!stopped) player.stop()
         player.detachViews()
         screen.removeView(surface)
         player.release()
         engine.release()
         descriptor?.close()
+        afterRelease?.invoke()
+        afterRelease = null
     }
 
     private companion object {
+        val stopWorker = Executors.newSingleThreadExecutor()
         val descriptorWorkers = Executors.newFixedThreadPool(2)
         val main = Handler(Looper.getMainLooper())
 

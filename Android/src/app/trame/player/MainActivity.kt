@@ -45,7 +45,8 @@ class MainActivity : Activity() {
 
     private val db by lazy { Library.open(this) }
     private val posters = Posters()
-    private val posterRecovery = Executors.newSingleThreadExecutor()
+    private val refreshes = SourceRefresh()
+    private var posterToken: CancelToken? = null
     private var recovering: java.util.concurrent.Future<*>? = null
     private val preferences by lazy { getSharedPreferences("display", MODE_PRIVATE) }
     private var loadPosters = true
@@ -107,7 +108,7 @@ class MainActivity : Activity() {
     private val selected get() = sources.find { it.id == sourceId }
     private var typing = false
     private var landscape = false
-    private var busy = false
+    @Volatile private var busy = false
     private var syncing: Long? = null
     private var backCallback: OnBackInvokedCallback? = null
     private var backDownHandled = false
@@ -673,14 +674,13 @@ class MainActivity : Activity() {
             runCatching { db.pruneStaleCaches() }
             val stale = runCatching { db.staleSources() }.getOrDefault(emptyList())
             if (stale.isEmpty()) return@execute
-            Library.writes.execute {
-                var refreshed = false
-                for (src in stale) {
-                    if (busy) break
-                    if (runCatching { db.load(src) }.isSuccess) refreshed = true
-                }
-                if (refreshed) {
-                    runOnUiThread { if (available) reloadSources() }
+            SourceRefresh.batches.execute {
+                if (!busy) {
+                    val revision = db.revision
+                    val results = runCatching { refreshes.run(db, stale, background = true) }.getOrNull().orEmpty()
+                    if (results.any { it.second.isSuccess }) {
+                        runOnUiThread { if (available) reloadSources(revision == db.revision) }
+                    }
                 }
             }
         }
@@ -878,6 +878,7 @@ class MainActivity : Activity() {
                     preferences.edit().putBoolean("loadPosters", enabled).apply()
                     if (enabled) recoverPosterMetadata() else {
                         posters.cancelAll()
+                        posterToken?.cancel()
                         recovering?.cancel(true)
                     }
                     films.notifyDataSetChanged()
@@ -1011,12 +1012,15 @@ class MainActivity : Activity() {
     }
 
     private fun recoverPosterMetadata() {
-        recovering = posterRecovery.submit {
+        posterToken?.cancel()
+        val token = CancelToken()
+        posterToken = token
+        recovering = SourceRefresh.batches.submit {
             val pending = try { db.pendingPosters() } catch (_: Exception) { return@submit }
             for (source in pending) {
-                if (Thread.currentThread().isInterrupted || !preferences.getBoolean("loadPosters", true)) break
+                if (token.cancelled || Thread.currentThread().isInterrupted || !preferences.getBoolean("loadPosters", true)) break
                 try {
-                    db.recoverPosters(source)
+                    db.recoverPosters(source, token)
                     runOnUiThread { if (available && loadPosters) refresh() }
                 } catch (_: Exception) {
                     // Keep the saved catalogue; retry on next launch or a manual refresh.
@@ -1171,6 +1175,7 @@ class MainActivity : Activity() {
                 preferences.edit().putBoolean("loadPosters", enabled).apply()
                 if (enabled) recoverPosterMetadata() else {
                     posters.cancelAll()
+                    posterToken?.cancel()
                     recovering?.cancel(true)
                 }
                 films.notifyDataSetChanged()
@@ -1364,25 +1369,25 @@ class MainActivity : Activity() {
 
     override fun onResume() { super.onResume(); reloadSources() }
 
-    private fun reloadSources() {
+    private fun reloadSources(metadataOnly: Boolean = false) {
         val previousSource = sourceId
         val previousCategory = category
         val previousGroup = group
         dbReads.execute {
             val loaded = runCatching { db.sources() }.getOrNull()
-            val groupMissing = previousGroup.isNotEmpty() && runCatching {
+            val groupMissing = !metadataOnly && previousGroup.isNotEmpty() && runCatching {
                 db.groups(previousSource, previousCategory).none { it == previousGroup || it.startsWith("$previousGroup › ") }
             }.getOrDefault(false)
             runOnUiThread {
                 if (!available) return@runOnUiThread
                 if (loaded != null) {
-                    if (loaded != sources) quickFilterCache.clear()
+                    if (!metadataOnly && loaded != sources) quickFilterCache.clear()
                     sources = loaded
                     if (groupMissing && sourceId == previousSource && category == previousCategory && group == previousGroup) group = ""
                     if (sourceId != null && selected == null) { sourceId = null; group = "" }
                 }
                 showPage()
-                refresh()
+                if (!metadataOnly) refresh()
             }
         }
     }
@@ -1396,7 +1401,8 @@ class MainActivity : Activity() {
         setupServer?.stop()
         setupServer = null
         posters.close()
-        posterRecovery.shutdownNow()
+        posterToken?.cancel()
+        refreshes.cancel()
         infoLoader.shutdownNow()
         dbReads.shutdown()
         netReads.shutdownNow()
@@ -2965,9 +2971,9 @@ class MainActivity : Activity() {
     private fun syncSource(source: Source) {
         if (busy) return
         syncing = source.id
-        mutate(true, done = {
+        mutate(true, SourceWork.REFRESH, done = {
             Toast.makeText(this, tr("« {0} » actualisée", source.name), Toast.LENGTH_SHORT).show()
-        }) { db.load(source) }
+        }) { refreshes.run(db, listOf(source)).single().second.getOrThrow() }
     }
 
     private fun syncAllSources() {
@@ -2976,19 +2982,19 @@ class MainActivity : Activity() {
         if (targets.isEmpty()) return
         val failures = mutableListOf<String>()
         var updated = 0
-        mutate(true, done = {
-            if (updated > 0) Toast.makeText(this, tr("Toutes les sources actualisées"), Toast.LENGTH_SHORT).show()
+        mutate(true, SourceWork.REFRESH, done = {
+            if (updated > 0 && failures.isEmpty()) Toast.makeText(this, tr("Toutes les sources actualisées"), Toast.LENGTH_SHORT).show()
             if (failures.isNotEmpty()) showError(tr("Certaines sources n’ont pas pu être actualisées.") + "\n" + failures.joinToString("\n"))
         }) {
-            for ((index, source) in targets.withIndex()) {
+            val results = refreshes.run(db, targets) { source, number ->
                 runOnUiThread {
                     if (available) loadingSignal.message = if (targets.size > 1)
-                        "${source.name} · ${index + 1} ${tr("sur")} ${targets.size}" else tr("Actualisation…")
+                        "${source.name} · $number ${tr("sur")} ${targets.size}" else tr("Actualisation…")
                 }
-                try {
-                    db.load(source)
-                    updated++
-                } catch (e: Exception) {
+            }
+            for ((source, result) in results) {
+                val e = result.exceptionOrNull()
+                if (e == null) updated++ else {
                     val detail = (e as? SourceError)?.message ?: tr("Vérifiez le fichier, la connexion et l’espace disponible.")
                     failures.add("${source.name} — $detail")
                 }
@@ -3000,7 +3006,7 @@ class MainActivity : Activity() {
     private fun importSources(resolve: () -> List<Source>) {
         val imported = mutableListOf<Long>()
         val failures = mutableListOf<String>()
-        mutate(true, done = {
+        mutate(true, SourceWork.IMPORT, done = {
             openLibrary(imported.singleOrNull())
             if (failures.isNotEmpty()) showError(tr("Certaines rubriques n’ont pas pu être importées.") + "\n" + failures.joinToString("\n"))
         }) {
@@ -3011,7 +3017,7 @@ class MainActivity : Activity() {
                         "${source.name} · ${index + 1} ${tr("sur")} ${pending.size}" else tr("Import en cours…")
                 }
                 try {
-                    imported.add(db.load(source))
+                    imported.add(refreshes.load(db, source))
                 } catch (e: Exception) {
                     val detail = (e as? SourceError)?.message ?: tr("Vérifiez le fichier, la connexion et l’espace disponible.")
                     failures.add(if (pending.size > 1) "${source.name} — $detail" else detail)
@@ -3021,7 +3027,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun mutate(sourceChange: Boolean = false, done: () -> Unit = {}, action: () -> Unit) {
+    private enum class SourceWork { LOCAL, REFRESH, IMPORT }
+
+    private fun mutate(
+        sourceChange: Boolean = false,
+        work: SourceWork = SourceWork.LOCAL,
+        done: () -> Unit = {},
+        action: () -> Unit
+    ) {
         if (sourceChange) {
             if (busy) return
             busy = true
@@ -3031,13 +3044,21 @@ class MainActivity : Activity() {
             loadingSignal.visibility = View.VISIBLE
             showPage()
         }
-        Library.writes.execute {
+        val fetch = work != SourceWork.LOCAL
+        if (fetch) {
+            posterToken?.cancel()
+            refreshes.cancelBackground()
+        }
+        val revision = if (work == SourceWork.REFRESH) db.revision else null
+        val executor = if (fetch) SourceRefresh.batches else Library.writes
+        executor.execute {
             val error = try { action(); null } catch (e: SourceError) { e.message }
             catch (_: Exception) { tr("Vérifiez le fichier, la connexion ou les identifiants.") }
             runOnUiThread {
                 if (!available) return@runOnUiThread
                 if (sourceChange) {
-                    quickFilterCache.clear()
+                    val metadataOnly = revision == db.revision
+                    if (!metadataOnly) quickFilterCache.clear()
                     val wasSyncing = syncing != null
                     busy = false
                     syncing = null
@@ -3048,7 +3069,7 @@ class MainActivity : Activity() {
                         messageSheet(tr("Actualisation impossible"), error + "\n" + tr("Le dernier catalogue a été conservé."))
                     } else if (error != null) showError(error)
                     if (error == null) done()
-                    reloadSources()
+                    reloadSources(metadataOnly)
                 } else {
                     if (error != null) showError(error)
                     refresh()
@@ -3830,9 +3851,10 @@ class MainActivity : Activity() {
     }
 
     private fun importBackupFrom(uri: Uri, passphrase: String) {
-        mutate(true, done = {
+        mutate(true, SourceWork.IMPORT, done = {
             Toast.makeText(this, tr("Sauvegarde importée."), Toast.LENGTH_SHORT).show()
         }) {
+            val viewer = db.viewers().first()
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: throw SourceError(tr("Mot de passe incorrect ou fichier invalide."))
             val payload = try {
@@ -3864,10 +3886,13 @@ class MainActivity : Activity() {
             for (src in payload.sources) {
                 val parsed = Uri.parse(src.uri)
                 if (Catalog.web(parsed) && src.uri !in existing) {
-                    runCatching { db.load(Source(parsed, src.name, src.kind)) }
+                    runCatching { refreshes.load(db, Source(parsed, src.name, src.kind)) }
                 }
             }
-            db.restoreActivityFromBackup(payload)
+            Library.writes.submit {
+                check(db.viewers().first() == viewer)
+                db.restoreActivityFromBackup(payload)
+            }.get()
         }
     }
 

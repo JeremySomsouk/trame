@@ -97,6 +97,8 @@ class PlayerActivity : Activity() {
     private lateinit var trackButton: View
     private lateinit var controls: SeekController
     private var compatibility: CompatibilityPlayer? = null
+    private var releasingVlc = false
+    private var openAfterRelease = false
     private var useVLC = true
     private var fullscreen = false
     private var locked = false
@@ -398,7 +400,6 @@ class PlayerActivity : Activity() {
         }
         switchPlayer = action("") {
             if (ready) {
-                position = compatibility?.currentPosition ?: video.currentPosition.coerceAtLeast(0)
                 playing = compatibility?.isPlaying ?: video.isPlaying
                 saveCurrentProgress()
             }
@@ -451,6 +452,7 @@ class PlayerActivity : Activity() {
             }
 
             override fun seekTo(msec: Int) {
+                this@PlayerActivity.position = msec.coerceAtLeast(0)
                 val player = systemPlayer
                 if (player == null) super.seekTo(msec)
                 else player.seekTo(msec.toLong().coerceAtLeast(0L), MediaPlayer.SEEK_CLOSEST)
@@ -773,7 +775,7 @@ class PlayerActivity : Activity() {
             ready = true
             trackButton.isEnabled = true
             progress.visibility = View.GONE
-            if (position > 0) video.seekTo(position)
+            if (!isLiveStream && position > 0) video.seekTo(position)
             applySpeed()
             if (playing && active) {
                 picture.keepScreenOn = true
@@ -1018,7 +1020,17 @@ class PlayerActivity : Activity() {
         controls.bind(null)
         val old = compatibility
         compatibility = null
-        old?.close()
+        openAfterRelease = false
+        if (old != null) {
+            releasingVlc = true
+            old.close {
+                releasingVlc = false
+                if (openAfterRelease && !isFinishing && !isDestroyed) {
+                    openAfterRelease = false
+                    open()
+                }
+            }
+        }
         if (!useVLC) video.stopPlayback()
         updateMediaSession()
         updatePipParams()
@@ -1039,7 +1051,10 @@ class PlayerActivity : Activity() {
     private fun saveCurrentProgress() {
         if (!ready) return
         val player: MediaController.MediaPlayerControl = compatibility ?: video
-        saveProgressValue(player.currentPosition.coerceAtLeast(0), player.duration)
+        val current = player.currentPosition
+        // Ignore zero during teardown. Explicit seeks and completion set position directly.
+        if (current > 0) position = current
+        saveProgressValue(position, player.duration)
     }
 
     private fun saveProgressValue(posMs: Int, durMs: Int) {
@@ -1060,6 +1075,8 @@ class PlayerActivity : Activity() {
     }
 
     @Volatile private var epgGeneration = 0
+    private var epgToken: CancelToken? = null
+    private val guideReads = Executors.newSingleThreadExecutor()
 
     private var guideUrl: String? = null
 
@@ -1078,18 +1095,26 @@ class PlayerActivity : Activity() {
         epgLabel.setOnClickListener(null)
         val name = titleLabel.text.toString()
         val request = ++epgGeneration
-        resumeReads.execute {
+        epgToken?.cancel()
+        val token = CancelToken()
+        epgToken = token
+        val started = android.os.SystemClock.elapsedRealtime()
+        guideReads.execute {
             if (request != epgGeneration) return@execute
             val epg = runCatching {
                 val login = Library.open(applicationContext).sourceLoginForUrl(currentUrl)
                 val epgUrl = login?.let { TitleInfo.shortEpgUrl(it, currentUrl, limit = 48) }
-                epgUrl?.let { Catalog.fetchShortEpg(applicationContext, Uri.parse(it)) }
+                epgUrl?.let { Catalog.fetchShortEpg(applicationContext, Uri.parse(it), token) }
             }.getOrNull() ?: runCatching {
+                if (token.cancelled) return@execute
                 Library.open(applicationContext).xmlPrograms(currentUrl, name).nowNext()
             }.getOrNull()
             runOnUiThread {
                 if (isFinishing || isDestroyed || request != epgGeneration || uri.toString() != currentUrl) return@runOnUiThread
                 if (epg == null) return@runOnUiThread
+                if (android.util.Log.isLoggable("TrameTiming", android.util.Log.DEBUG)) {
+                    android.util.Log.d("TrameTiming", "guide ready ${android.os.SystemClock.elapsedRealtime() - started}ms")
+                }
                 epgLabel.text = listOfNotNull(
                     epg.now?.let { tr("En ce moment") + " · " + it.title },
                     epg.next?.let { tr("À suivre") + " · " + it.title }
@@ -1141,6 +1166,7 @@ class PlayerActivity : Activity() {
 
     private fun switchToChannel(targetIndex: Int) {
         if (targetIndex !in channelUrls.indices || channelUrls[targetIndex] == uri.toString()) return
+        openingAt = android.os.SystemClock.elapsedRealtime()
         previousChannel = channelIndex
         mainHandler.removeCallbacks(hideHud)
         hideHud.run()
@@ -1685,6 +1711,11 @@ class PlayerActivity : Activity() {
     }
 
     private fun open() {
+        // Engine changes and resume can race the stop from a previous channel switch.
+        if (releasingVlc) {
+            openAfterRelease = true
+            return
+        }
         openingAt = android.os.SystemClock.elapsedRealtime()
         ready = false
         picture.keepScreenOn = true
@@ -1720,6 +1751,7 @@ class PlayerActivity : Activity() {
                 picture,
                 controls,
                 vlcChoices,
+                onSeek = { position = it },
                 onCastChanged = { updateCastButton() },
                 seriesAudioPref = seriesTrackPrefs?.audioLang,
                 seriesSubPref = seriesTrackPrefs?.subtitleLang,
@@ -1740,7 +1772,7 @@ class PlayerActivity : Activity() {
             compatibility = next
             updateCastButton()
             next.setDisplayMode(activeDisplayMode())
-            next.open(playbackUri, position, onOpenFailure = {
+            next.open(playbackUri, if (isLiveStream) 0 else position, onOpenFailure = {
                 if (compatibility === next) failed(retryXtream = false)
             }) eventListener@{ event ->
                 if (compatibility !== next) return@eventListener
@@ -2045,7 +2077,6 @@ class PlayerActivity : Activity() {
         mainHandler.removeCallbacks(progressTick)
         compatibility?.let { player ->
             if (ready) {
-                position = player.currentPosition
                 playing = player.isPlaying
                 saveCurrentProgress()
                 if (playing) player.pause()
@@ -2054,7 +2085,6 @@ class PlayerActivity : Activity() {
             return
         }
         if (ready) {
-            position = video.currentPosition.coerceAtLeast(0)
             playing = video.isPlaying
             saveCurrentProgress()
         }
@@ -2088,6 +2118,10 @@ class PlayerActivity : Activity() {
 
     override fun onStop() {
         PlaybackSessions.visible--
+        epgGeneration++
+        epgToken?.cancel()
+        epgToken = null
+        guideUrl = null
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(resetReconnectCounter)
         if (pipReceiverRegistered) {
@@ -2109,6 +2143,9 @@ class PlayerActivity : Activity() {
         mainHandler.removeCallbacks(hideHud)
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(resetReconnectCounter)
+        epgGeneration++
+        epgToken?.cancel()
+        guideReads.shutdownNow()
         resumeReads.shutdownNow()
         if (::mediaSession.isInitialized) mediaSession.release()
         super.onDestroy()

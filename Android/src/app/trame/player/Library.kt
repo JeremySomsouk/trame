@@ -112,7 +112,7 @@ internal data class HomeFeed(
 )
 
 internal class Library private constructor(private val app: Context) :
-    SQLiteOpenHelper(app, "library.db", null, 13) {
+    SQLiteOpenHelper(app, "library.db", null, 14) {
     companion object {
         val writes = Executors.newSingleThreadExecutor()
         private var instance: Library? = null
@@ -121,6 +121,7 @@ internal class Library private constructor(private val app: Context) :
     }
 
     private val catalogVersion = AtomicInteger(0)
+    val revision get() = catalogVersion.get()
     @Volatile private var scopeLogins: Map<String, String> = emptyMap()
     @Volatile private var scopeLoginsLoaded = false
     private data class HomeCacheKey(val version: Int, val playedCount: Long, val favCount: Long)
@@ -238,6 +239,10 @@ internal class Library private constructor(private val app: Context) :
             // Fetch IDs even if the provider would otherwise return HTTP 304.
             db.execSQL("UPDATE source SET etag=NULL,last_modified=NULL WHERE kind IN ('playlist','xtream')")
         }
+        if (old < 14) {
+            for (column in listOf("identity_key", "digest", "origin_key", "group_etag", "group_modified",
+                "group_digest", "group_origin")) addColumnIfMissing(db, "source", column, "TEXT")
+        }
     }
 
     private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
@@ -257,7 +262,8 @@ internal class Library private constructor(private val app: Context) :
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE source (id INTEGER PRIMARY KEY, uri TEXT UNIQUE, name TEXT NOT NULL,
             kind TEXT NOT NULL, poster_pending INTEGER NOT NULL DEFAULT 0,
-            etag TEXT, last_modified TEXT, synced_at INTEGER NOT NULL DEFAULT 0)""")
+            identity_key TEXT, digest TEXT, origin_key TEXT, group_etag TEXT, group_modified TEXT,
+            group_digest TEXT, group_origin TEXT, etag TEXT, last_modified TEXT, synced_at INTEGER NOT NULL DEFAULT 0)""")
         db.execSQL("""CREATE TABLE film (_id INTEGER PRIMARY KEY, source INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
             url TEXT NOT NULL, title TEXT NOT NULL, genre TEXT NOT NULL, episodes INTEGER NOT NULL DEFAULT 0,
             category INTEGER NOT NULL DEFAULT 0, poster TEXT, plot TEXT, tvg_id TEXT,
@@ -520,23 +526,49 @@ internal class Library private constructor(private val app: Context) :
         scopeLoginsLoaded = true
     }
 
-    fun load(source: Source): Long {
-        if (source.kind == "media") return replace(source, { sink ->
-            sink.item(source.uri.toString(), source.name, "", mediaCategory(source.uri), false, null, "")
-        }, SyncMeta())
-        val prevMeta = if (source.etag != null || source.lastModified != null) {
-            SyncMeta(source.etag, source.lastModified)
-        } else null
-        return try {
-            Catalog.withRows(app, source, prevMeta) { rows, meta -> replace(source, rows, meta) }
-        } catch (_: NotModifiedException) {
-            if (source.id > 0) {
-                transaction { db ->
-                    db.execSQL("UPDATE source SET synced_at=? WHERE id=?", arrayOf<Any>(System.currentTimeMillis(), source.id))
-                }
-            }
-            source.id
+    private fun Source.identity() = catalogDigest(uri.toString(), name, kind).finishKey()
+
+    private fun previous(source: Source): CatalogMeta? {
+        if (source.id == 0L) return null
+        return readableDatabase.rawQuery(
+            """SELECT etag,last_modified,digest,origin_key,group_etag,group_modified,group_digest,group_origin
+               FROM source WHERE id=? AND identity_key=? AND poster_pending=0 AND digest IS NOT NULL""",
+            arrayOf(source.id.toString(), source.identity())
+        ).use { c ->
+            if (!c.moveToFirst()) return@use null
+            fun endpoint(i: Int) = SyncMeta(c.getString(i), c.getString(i + 1), c.getString(i + 2), c.getString(i + 3))
+            CatalogMeta(endpoint(0), if (c.isNull(6)) null else endpoint(4))
         }
+    }
+
+    // Called from staging workers only. A join keeps descriptors alive even if the
+    // caller is interrupted while the writer is reading native batches.
+    private fun <T> commitCatalog(block: () -> T): T =
+        java.util.concurrent.CompletableFuture.supplyAsync({ runCatching(block) }, writes).join().getOrThrow()
+
+    fun load(source: Source, token: CancelToken = CancelToken()): Long {
+        if (source.kind == "media") return commitCatalog {
+            replace(source, { sink ->
+                sink.item(source.uri.toString(), source.name, "", mediaCategory(source.uri), false, null, "")
+            }, token = token)
+        }
+        // Re-importing the same address can use the existing snapshot too.
+        val target = if (source.id != 0L) source else readableDatabase.rawQuery(
+            "SELECT id,synced_at FROM source WHERE identity_key=?", arrayOf(source.identity())
+        ).use { c ->
+            if (c.moveToFirst()) source.copy(id = c.getLong(0), syncedAt = c.getLong(1)) else source
+        }
+        return Catalog.withRows(app, target, previous(target), token) { rows, meta ->
+            commitCatalog { replace(target, rows, meta, token) }
+        }
+    }
+
+    private fun saveSync(db: SQLiteDatabase, id: Long, source: Source, meta: CatalogMeta) {
+        db.execSQL("""UPDATE source SET kind=?,name=?,poster_pending=0,etag=?,last_modified=?,synced_at=?,
+            identity_key=?,digest=?,origin_key=?,group_etag=?,group_modified=?,group_digest=?,group_origin=?
+            WHERE id=?""", arrayOf<Any?>(source.kind, source.name, meta.list.etag, meta.list.lastModified,
+            System.currentTimeMillis(), source.identity(), meta.list.digest, meta.list.originKey,
+            meta.groups?.etag, meta.groups?.lastModified, meta.groups?.digest, meta.groups?.originKey, id))
     }
 
     private fun findSourceId(db: SQLiteDatabase, plainUri: String): Long? =
@@ -547,10 +579,29 @@ internal class Library private constructor(private val app: Context) :
             null
         }
 
-    private fun replace(source: Source, rows: MediaRows, meta: SyncMeta = SyncMeta()) = transaction { db ->
+    private fun replace(
+        source: Source,
+        rows: MediaRows?,
+        meta: CatalogMeta = CatalogMeta(SyncMeta()),
+        token: CancelToken
+    ) = transaction { db ->
+        if (token.cancelled) throw InterruptedException()
         val plainUri = source.uri.toString()
         val isXtream = source.kind == "xtream" || source.uri.lastPathSegment.equals("player_api.php", true)
-        val existingId = findSourceId(db, plainUri)
+        val existingId = if (source.id == 0L) findSourceId(db, plainUri) else {
+            val current = db.rawQuery(
+                "SELECT identity_key,uri FROM source WHERE id=? AND synced_at=?",
+                arrayOf(source.id.toString(), source.syncedAt.toString())
+            ).use { c ->
+                c.moveToFirst() && (c.getString(0) == source.identity() || Vault.unprotectLocal(c.getString(1)) == plainUri)
+            }
+            if (!current) throw InterruptedException()
+            source.id
+        }
+        if (rows == null) {
+            saveSync(db, checkNotNull(existingId), source, meta)
+            return@transaction existingId
+        }
         val id = existingId ?: run {
             val storedUri = if (source.kind == "playlist" || source.kind == "xtream") {
                 Vault.protectLocal(plainUri)
@@ -588,6 +639,7 @@ internal class Library private constructor(private val app: Context) :
                         url: String, title: String, group: String, category: Int, opensEpisodes: Boolean,
                         poster: String?, facets: String, plot: String?, added: Long, rating: Float, year: Int, tvgId: String?
                     ) {
+                        if (token.cancelled) throw InterruptedException()
                         val storedUrl = if (isXtream) XtreamUrl.redact(url) else url
                         insert.bindString(2, storedUrl)
                         insert.bindString(3, title)
@@ -640,17 +692,10 @@ internal class Library private constructor(private val app: Context) :
             }
         }
         recomputePrimaryFlags(db)
-        if (hidesAdult() || hidden(false).isNotEmpty() || hidden(true).isNotEmpty()) rebuildVisibility(db)
+        rebuildVisibility(db, id)
         db.execSQL("DELETE FROM activity WHERE NOT EXISTS (SELECT 1 FROM film WHERE film.url=activity.url)")
-        db.compileStatement("UPDATE source SET kind=?,name=?,poster_pending=0,etag=?,last_modified=?,synced_at=? WHERE id=?").use { stmt ->
-            stmt.bindString(1, source.kind)
-            stmt.bindString(2, source.name)
-            if (meta.etag == null) stmt.bindNull(3) else stmt.bindString(3, meta.etag)
-            if (meta.lastModified == null) stmt.bindNull(4) else stmt.bindString(4, meta.lastModified)
-            stmt.bindLong(5, System.currentTimeMillis())
-            stmt.bindLong(6, id)
-            stmt.executeUpdateDelete()
-        }
+        if (token.cancelled) throw InterruptedException()
+        saveSync(db, id, source, meta)
         catalogVersion.incrementAndGet()
         refreshScopeLogins(db)
         id
@@ -674,13 +719,18 @@ internal class Library private constructor(private val app: Context) :
         }
     } }
 
-    fun recoverPosters(source: Source) = Catalog.withRows(app, source) { rows, _ ->
+    fun recoverPosters(source: Source, token: CancelToken) = Catalog.withRows(app, source, token = token) { rows, _ ->
+        checkNotNull(rows)
+        commitCatalog { updatePosters(source, token, rows) }
+    }
+
+    private fun updatePosters(source: Source, token: CancelToken, rows: MediaRows) {
         transaction { db ->
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            if (token.cancelled) throw InterruptedException()
             // A refresh or removal can finish while the catalogue is downloading.
             val args = arrayOf(source.id.toString())
-            val pending = db.rawQuery("SELECT 1 FROM source WHERE id=? AND poster_pending=1", args)
-                .use { it.moveToFirst() }
+            val pending = db.rawQuery("SELECT uri FROM source WHERE id=? AND poster_pending=1", args)
+                .use { it.moveToFirst() && Vault.unprotectLocal(it.getString(0)) == source.uri.toString() }
             if (!pending) return@transaction
             val isXtream = source.kind == "xtream" || source.uri.lastPathSegment.equals("player_api.php", true)
             db.compileStatement("UPDATE film SET poster=? WHERE source=? AND url=?").use { update ->
@@ -693,7 +743,7 @@ internal class Library private constructor(private val app: Context) :
                         url: String, title: String, group: String, category: Int, opensEpisodes: Boolean,
                         poster: String?, facets: String, plot: String?, added: Long, rating: Float, year: Int, tvgId: String?
                     ) {
-                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        if (token.cancelled) throw InterruptedException()
                         if (poster == null) return
                         update.bindString(1, poster)
                         update.bindString(3, if (isXtream) XtreamUrl.redact(url) else url)
@@ -794,7 +844,7 @@ internal class Library private constructor(private val app: Context) :
     fun hidesAdult() = strings("SELECT value FROM family WHERE key='adult'").isNotEmpty()
     fun hidden(locked: Boolean) = strings(if (locked) "SELECT name FROM locked_group" else "SELECT name FROM hidden_group")
 
-    private fun rebuildVisibility(db: SQLiteDatabase) {
+    private fun rebuildVisibility(db: SQLiteDatabase, replaced: Long? = null) {
         val conditions = mutableListOf<String>()
         for (table in listOf("hidden_group", "locked_group")) {
             if (stringsIn(db, "SELECT name FROM $table LIMIT 1").isNotEmpty()) {
@@ -804,6 +854,15 @@ internal class Library private constructor(private val app: Context) :
         if (stringsIn(db, "SELECT value FROM family WHERE key='adult'").isNotEmpty()) {
             val words = listOf("xxx", "adult", "18+", "+18", "porn", "erotic", "érotique", "Érotique", "erotik")
             conditions.add("NOT (" + words.joinToString(" OR ") { "genre LIKE '%$it%' OR title LIKE '%$it%'" } + ")")
+        }
+        if (replaced != null) {
+            // ON DELETE CASCADE removed only this source's old exclusions. The view is unchanged.
+            if (conditions.isNotEmpty()) {
+                val allowed = conditions.joinToString(" AND ")
+                db.execSQL("INSERT INTO blocked_film SELECT _id FROM film WHERE source=? AND NOT ($allowed)",
+                    arrayOf(replaced))
+            }
+            return
         }
         db.execSQL("DELETE FROM blocked_film")
         if (conditions.isNotEmpty()) {

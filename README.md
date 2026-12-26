@@ -60,7 +60,7 @@ See the [three-day QA checklist](docs/QA-0.9.0.md) and [performance review](docs
 
 ## Install
 
-For Android and Android TV, open [trame.pages.dev](https://trame.pages.dev/) or enter [trame.pages.dev/Trame.apk](https://trame.pages.dev/Trame.apk) in your downloader.
+For Android and Android TV, open [trame-14d.pages.dev](https://trame-14d.pages.dev/) or enter [trame-14d.pages.dev/Trame.apk](https://trame-14d.pages.dev/Trame.apk) in your downloader.
 
 Download the Mac ZIP or Android / Android TV APK from [GitHub Releases](https://github.com/JeremySomsouk/trame/releases/latest). On macOS 14 or later, unzip the download and move Trame to Applications. On Android 8 or later (phones, tablets, and Android TV boxes), open or sideload the APK to install it. Both apps check GitHub Releases for new versions and support one-click in-app updates from **Settings → Check for updates**.
 

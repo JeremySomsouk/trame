@@ -10,9 +10,15 @@ Browse live channels, movies and episodes by provider category, save favorites, 
 
 On macOS, double-click the video or press `F` for immersive full screen with auto-hiding controls (`Esc` exits full screen), while VLC playback keeps the display awake automatically.
 
-On Android and Android TV, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. Tap the video or use an Android TV remote (D-pad and media keys) to control playback, including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next / Previous episode**. On Android TV, scan a local Wi-Fi QR code from **Settings → Set up from phone** to enter Xtream or M3U credentials from your phone without typing on a remote.
+On Android and Android TV, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. After unlocking your phone, seekable movies and episodes resume where you left off. Tap the video or use an Android TV remote (D-pad and media keys) to control playback, including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next / Previous episode**. On Android TV, scan a local Wi-Fi QR code from **Settings → Set up from phone** to enter Xtream or M3U credentials from your phone without typing on a remote.
 
-## 0.9.3 QA build
+## 0.9.4 QA build
+
+Android skips rebuilding unchanged playlists, checks Xtream categories independently and can refresh two different hosts at once. Mac saves successful refresh dates across restarts and keeps the filtered library available during catalog updates. Live TV switches release the Android UI thread while VLC stops the old stream.
+
+The first refresh after upgrading can take longer while Android records fingerprints and Mac updates its saved catalog. See the [0.9.4 measurements and limitations](docs/PERFORMANCE-0.9.4.md).
+
+### Live TV in 0.9.3
 
 Live TV now shows the current programme, its progress and the next programme when you tune in. The banner disappears after a few seconds. Trame uses the provider’s Xtream schedule when available and falls back to imported XMLTV.
 
@@ -54,6 +60,8 @@ See the [three-day QA checklist](docs/QA-0.9.0.md) and [performance review](docs
 
 ## Install
 
+For Android and Android TV, open [trame.pages.dev](https://trame.pages.dev/) or enter [trame.pages.dev/Trame.apk](https://trame.pages.dev/Trame.apk) in your downloader.
+
 Download the Mac ZIP or Android / Android TV APK from [GitHub Releases](https://github.com/JeremySomsouk/trame/releases/latest). On macOS 14 or later, unzip the download and move Trame to Applications. On Android 8 or later (phones, tablets, and Android TV boxes), open or sideload the APK to install it. Both apps check GitHub Releases for new versions and support one-click in-app updates from **Settings → Check for updates**.
 
 ## Architecture
@@ -64,7 +72,7 @@ The shared Rust engine parses catalogs for both native apps. Android streams bat
 | --- | --- | --- |
 | [**Shared Core**](Core/src/) | Rust · C FFI & JNI | Streaming M3U / Xtream parsing, group taxonomy, metadata facets |
 | [**macOS App**](macOS/Sources/) | SwiftUI · AVKit · VLCKit | Ranked search, watch progress, immersive playback, Keychain & backups |
-| [**Android App**](Android/src/app/trame/player/) | Kotlin · SQLite FTS5 · libVLC | FTS5 search, PiP, edge-to-edge gestures, Cast, Keystore & backups |
+| [**Android App**](Android/src/app/trame/player/) | Kotlin · SQLite with optional FTS5 · libVLC | FTS5 search, PiP, edge-to-edge gestures, Cast, Keystore & backups |
 
 ```mermaid
 flowchart LR

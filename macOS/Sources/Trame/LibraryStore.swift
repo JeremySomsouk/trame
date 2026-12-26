@@ -114,7 +114,17 @@ private struct SourceRecord: Codable {
   var updatedAt: Date?
 }
 
+private struct SyncSnapshot: Codable {
+  struct Entry: Codable {
+    let validators: CatalogValidators?
+    let updatedAt: Date?
+  }
+  let revision: UUID
+  let entries: [Entry]
+}
+
 private struct CatalogFile: Codable {
+  var revision: UUID?
   var sources: [SourceRecord] = []
 }
 
@@ -210,6 +220,7 @@ struct SourceUpdate: Sendable {
 }
 
 struct CatalogChange: Sendable {
+  var metadata: [URL: (CatalogValidators?, Date)]?
   var index: LibraryIndex?
   var error: String?
 }
@@ -222,6 +233,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
   private var pendingActivity: LibraryActivity?
   private var detailsCache: [String: TitleDetails] = [:]
   private var detailsDirty = false
+  private var syncDirty = false
   private var catalogDirty = false
   private var canSave = true
 
@@ -246,6 +258,16 @@ final class LibraryStore: NSObject, @unchecked Sendable {
           let decoder = JSONDecoder()
           if let file = try? decoder.decode(CatalogFile.self, from: data) {
             catalog = file
+            // A stale or damaged sidecar is harmless. Only overlay its exact catalog generation.
+            if let data = try? read("sync.json"),
+              let sync = try? decoder.decode(SyncSnapshot.self, from: data),
+              sync.revision == file.revision, sync.entries.count == file.sources.count
+            {
+              for (i, entry) in sync.entries.enumerated() {
+                catalog.sources[i].validators = entry.validators
+                catalog.sources[i].updatedAt = entry.updatedAt
+              }
+            }
           } else {
             let legacy = try decoder.decode(LegacyLibrary.self, from: data)
             catalog.sources = [SourceRecord(origin: nil, films: legacy.imports, legacy: true)]
@@ -301,8 +323,14 @@ final class LibraryStore: NSObject, @unchecked Sendable {
       self.pendingActivity = nil
     }
     if catalogDirty {
+      catalog.revision = UUID()
       try write(catalog, to: "library.json")
       catalogDirty = false
+      syncDirty = false
+    } else if syncDirty, let revision = catalog.revision {
+      let entries = catalog.sources.map { SyncSnapshot.Entry(validators: $0.validators, updatedAt: $0.updatedAt) }
+      try write(SyncSnapshot(revision: revision, entries: entries), to: "sync.json")
+      syncDirty = false
     }
     if detailsDirty {
       try write(detailsCache, to: "details.json")
@@ -426,9 +454,23 @@ final class LibraryStore: NSObject, @unchecked Sendable {
 
   private func change(_ mutate: @escaping Mutation, then completion: @escaping Completion) {
     queue.async { [self] in
+      let previous = catalog.sources.map(\.updatedAt)
       let changed = mutate(&catalog)
+      var metadata: [URL: (CatalogValidators?, Date)] = [:]
+      if !changed {
+        for (i, record) in catalog.sources.enumerated() {
+          if let url = record.origin, let date = record.updatedAt, previous[i] != date {
+            metadata[url] = (record.validators, date)
+          }
+        }
+        if !metadata.isEmpty {
+          syncDirty = true
+          // Upgrade pre-0.9.4 files once so subsequent snapshots have a stable identity.
+          if catalog.revision == nil { catalogDirty = true }
+        }
+      }
       if changed { catalogDirty = true }
-      guard changed || ((catalogDirty || pendingActivity != nil) && canSave) else {
+      guard changed || !metadata.isEmpty || ((catalogDirty || syncDirty || pendingActivity != nil) && canSave) else {
         DispatchQueue.main.async { completion(CatalogChange()) }
         return
       }
@@ -441,8 +483,8 @@ final class LibraryStore: NSObject, @unchecked Sendable {
           warning = writeError
         }
       }
-      DispatchQueue.main.async { [warning] in
-        completion(CatalogChange(index: index, error: warning))
+      DispatchQueue.main.async { [warning, metadata] in
+        completion(CatalogChange(metadata: metadata.isEmpty ? nil : metadata, index: index, error: warning))
       }
     }
   }
@@ -492,10 +534,9 @@ final class LibraryStore: NSObject, @unchecked Sendable {
   }
 
   private static func replace(_ record: inout SourceRecord, update: SourceUpdate) -> Bool {
-    let headersChanged = update.validators != record.validators
     record.validators = update.validators
     record.updatedAt = .now
-    guard let films = update.films else { return headersChanged }
+    guard let films = update.films else { return false }
     let metadataChanged = record.hasMediaMetadata != true || record.hasPosterMetadata != true
     let facetsChanged = record.hasCatalogFacets != true
     let richChanged = record.hasRichMetadata != true || record.hasGuideIDs != true
@@ -507,7 +548,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
     let visible =
       record.excluded.map { excluded in films.filter { !excluded.contains($0.url) } } ?? films
     guard visible != record.films else {
-      return headersChanged || metadataChanged || facetsChanged || richChanged
+      return metadataChanged || facetsChanged || richChanged
     }
     record.films = visible
     return true
@@ -577,9 +618,14 @@ final class LibraryStore: NSObject, @unchecked Sendable {
 extension LibraryIndex {
   func filtered(groups: Set<String>, adult: Bool) -> LibraryIndex {
     var result = LibraryIndex(sources: sources)
+    result.all.reserveCapacity(all.count)
+    result.byKey.reserveCapacity(all.count)
+    result.byRedactedURL.reserveCapacity(all.count)
+    let prefixes = groups.map { $0 + " › " }
     let markers = ["xxx", "adult", "18+", "+18", "porn", "erotic", "érotique", "erotik"]
-    for film in all {
-      if groups.contains(film.group) || groups.contains(where: { film.group.hasPrefix($0 + " › ") }) {
+    for (i, film) in all.enumerated() {
+      if i.isMultiple(of: 256), Task.isCancelled { return LibraryIndex() }
+      if groups.contains(film.group) || prefixes.contains(where: { film.group.hasPrefix($0) }) {
         continue
       }
       if adult {
@@ -588,7 +634,8 @@ extension LibraryIndex {
       }
       let offset = result.all.count
       result.byKey[film.libraryKey] = offset
-      if result.byRedactedURL[film.redactedKey] == nil { result.byRedactedURL[film.redactedKey] = offset }
+      let redacted = film.redactedKey
+      if result.byRedactedURL[redacted] == nil { result.byRedactedURL[redacted] = offset }
       result.all.append(film)
     }
     return result

@@ -23,6 +23,39 @@ struct LibraryTests {
     try content.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
   }
 
+  @Test func liveWindowKeepsOrderAndOnlyUsesVisibleChannels() async throws {
+    let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let source = dir.appending(path: "live.m3u")
+    let items = (0..<9).map { i in
+      let group = i == 4 ? "Solo" : (i == 5 ? "Hidden" : "News")
+      return "#EXTINF:-1 group-title=\"\(group)\",Station \(i)\nhttps://stream.test/live/\(i).ts"
+    }
+    try (["#EXTM3U"] + items).joined(separator: "\n").write(to: source, atomically: true, encoding: .utf8)
+    let library = Library(directory: dir)
+    try await waitFor { library.ready && !library.filtering }
+    try await add(source, to: library)
+    try await waitFor { !library.filtering }
+    let live = library.all.filter { $0.kind == .live }
+    try #require(live.count == 9)
+    library.setGroup("Hidden", locked: false, hide: true)
+    #expect(library.liveChannels(around: live[5]).isEmpty)
+    try await waitFor { !library.filtering }
+    #expect(library.liveChannels(around: live[0], limit: 3) == [live[0], live[1], live[2]])
+    #expect(library.liveChannels(around: live[8], limit: 4) == [live[3], live[6], live[7], live[8]])
+    #expect(library.liveChannels(around: live[4], limit: 3) == [live[3], live[4], live[6]])
+    #expect(library.liveChannels(around: live[5]).isEmpty)
+    library.toggle(live[0])
+    library.toggle(live[8])
+    library.pin(live[8])
+    #expect(library.liveChannels(around: live[8], favoritesOnly: true) == [live[8], live[0]])
+    let revision = library.catalogRevision
+    library.refreshSources()
+    try await waitFor { !library.syncing }
+    #expect(library.catalogRevision == revision)
+  }
+
   @Test func switchingViewerKeepsActivityAndListsSeparate() async throws {
     let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -122,8 +155,8 @@ struct LibraryTests {
 
     let file = directory.appending(path: "library.json")
     var saved = try #require(
-      JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: [[String: Any]]])
-    var record = try #require(saved["sources"]?.first)
+      JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    var record = try #require((saved["sources"] as? [[String: Any]])?.first)
     record.removeValue(forKey: "hasMediaMetadata")
     record.removeValue(forKey: "hasPosterMetadata")
     var films = try #require(record["films"] as? [[String: Any]])
@@ -170,8 +203,10 @@ struct LibraryTests {
 
     let file = directory.appending(path: "library.json")
     var saved = try #require(
-      JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: [[String: Any]]])
-    saved["sources"]?[0].removeValue(forKey: "hasPosterMetadata")
+      JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    var records = try #require(saved["sources"] as? [[String: Any]])
+    records[0].removeValue(forKey: "hasPosterMetadata")
+    saved["sources"] = records
     try JSONSerialization.data(withJSONObject: saved).write(to: file)
     let library = Library(directory: directory)
     try await waitFor { library.ready }

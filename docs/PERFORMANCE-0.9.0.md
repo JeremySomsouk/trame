@@ -1,5 +1,7 @@
 # Trame 0.9.0 performance review
 
+See the [0.9.4 refresh and Live TV follow-up](PERFORMANCE-0.9.4.md) for updated measurements.
+
 The largest repeatable UI improvement was Mac search. Median search time across 50,000 synthetic titles fell from 228 ms to 49 ms. Android's adult filter also needed work. Evaluating it in every query made Home take 166 ms in the initial emulator run. Rebuilding an exclusion index when the catalog or restrictions change brought the median to 19 ms over five subsequent launches.
 
 These development measurements used an Apple M4 host, synthetic catalogs and local media. They measure specific operations during development. Live provider bandwidth, decoding high-bitrate 4K video, TV hardware, casting and long-session memory growth still need physical testing.

@@ -50,7 +50,8 @@ internal data class Episode(
     val title: String,
     val season: Long,
     val plot: String? = null,
-    val duration: String? = null
+    val duration: String? = null,
+    val poster: String? = null
 )
 internal data class SeriesBundle(val details: TitleDetails?, val episodes: List<Episode>)
 internal typealias MediaRows = (MediaSink) -> Unit

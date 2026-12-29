@@ -1,78 +1,60 @@
-[![Trame media player for macOS and Android](docs/images/trame-banner.png)](Artwork/AppLogo.png)
-
 # Trame
 
-Built around a streaming Rust catalog engine and native macOS and Android apps, Trame turns sprawling, messy M3U and Xtream feeds into a fast, structured, private cinema library with automatic native-to-libVLC fallback.
+**Free, open-source IPTV & media player for Android TV, Android, and macOS.**
 
-Trame is an open-source IPTV and media player for macOS and Android. Open a local video, stream an HLS (.m3u8) URL, import an M3U playlist or connect an Xtream Codes account to browse live TV, video on demand (VOD) and series. Bring your own media or try the three bundled short films.
+[![Installer downloads](https://raw.githubusercontent.com/JeremySomsouk/trame/download-stats/downloads.svg)](https://github.com/JeremySomsouk/trame/tree/download-stats)
 
-Browse live channels, movies and episodes by provider category, save favorites, resume playback from where you left off, jump directly to the next episode, and set default audio or subtitle languages (plus per-track delay and external `.srt`/`.vtt` subtitles in VLC). Export and import encrypted backups (`.tramebackup`) across macOS and Android from **Settings**. The interface supports English, French, Spanish, Italian, German and Dutch, including Belgian regional settings. Choose **Settings → Language** on Mac or Android.
+[**Download site**](https://trametv.pages.dev/) · [**Android APK**](https://trametv.pages.dev/Trame.apk) · [**macOS ZIP**](https://trametv.pages.dev/Trame-macOS.zip) · [**Player Guide**](docs/PLAYER.md) · [**All Releases**](https://github.com/JeremySomsouk/trame/releases)
 
-On macOS, double-click the video or press `F` for immersive full screen with auto-hiding controls (`Esc` exits full screen), while VLC playback keeps the display awake automatically.
+<sub>Website: [English](https://trametv.pages.dev/) · [Français](https://trametv.pages.dev/fr/) · [Español](https://trametv.pages.dev/es/) · [Italiano](https://trametv.pages.dev/it/) · [Deutsch](https://trametv.pages.dev/de/) · [Nederlands](https://trametv.pages.dev/nl/)</sub>
 
-On Android and Android TV, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. After unlocking your phone, seekable movies and episodes resume where you left off. Tap the video or use an Android TV remote (D-pad and media keys) to control playback, including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next / Previous episode**. On Android TV, scan a local Wi-Fi QR code from **Settings → Set up from phone** to enter Xtream or M3U credentials from your phone without typing on a remote.
-
-## 0.9.4 QA build
-
-Android skips rebuilding unchanged playlists, checks Xtream categories independently and can refresh two different hosts at once. Mac saves successful refresh dates across restarts and keeps the filtered library available during catalog updates. Live TV switches release the Android UI thread while VLC stops the old stream.
-
-The first refresh after upgrading can take longer while Android records fingerprints and Mac updates its saved catalog. See the [0.9.4 measurements and limitations](docs/PERFORMANCE-0.9.4.md).
-
-### Live TV in 0.9.3
-
-Live TV now shows the current programme, its progress and the next programme when you tune in. The banner disappears after a few seconds. Trame uses the provider’s Xtream schedule when available and falls back to imported XMLTV.
-
-- **Mac** — Switch channels with **⌥↑ / ⌥↓** or the channel menu. Press **⌥←** or click the return arrow to toggle between the last two channels in this player window.
-- **Android and Android TV** — Switch once, then tap **Previous channel** in the player controls or press **Last Channel** or **Media Previous** on the remote. The Back button keeps its usual behaviour.
-- **Upgrading** — Refresh your sources and reimport your XMLTV file once to enable ID matching. Older guide imports still work by name.
-
-0.9.2 adds automatic player fallback when an Xtream movie or episode stalls during startup on Android and fixes the Xtream stream address retry.
-
-0.9.1 fixes an Android series sheet layout issue that could let episode rows overlap the trailer button.
-
-- **Profiles** share sources. Favorites, history, progress, track preferences, hidden categories and collections belong to each viewer. The original viewer is called Default. Backup v2 covers the current viewer's existing activity fields and sources. It omits other profiles, collections, pins, guide data and parental settings.
-- **Parental controls** use a device-wide PIN. Right-click a title on Mac or long-press on Android to hide its group for one viewer or lock it for everyone. Unlock groups in Settings. The adult filter looks for common markers in provider titles and categories. Review the catalog manually before sharing it with children. This filter cannot classify unlabelled content.
-- **Collections** include a Watchlist. Add series and select **New episodes** to check for unstarted episodes after the last recorded one. This check contacts the provider on demand. Open the episode context menu to mark it watched or unwatched, or mark its season watched. Use **Other editions** on a movie to find versions. The unfiltered Movies shelf groups dated variants conservatively. Search shows individual entries.
-- **Live TV** supports favorites-only switching, moving favorites or collection items to the top, and a two-hour guide. Open the calendar in the Mac toolbar or **Settings → TV guide** on Android. Import a local, uncompressed XMLTV file using **XMLTV…**. Trame matches M3U `tvg-id` or Xtream `epg_channel_id` to the exact XMLTV channel ID first. Otherwise, it compares the channel title with XMLTV display names and IDs, ignoring case and extra whitespace. Ambiguous names are skipped. Import again to update the schedule. Xtream catch-up depends on provider archive flags and local time. Future shows offer calendar handoff where available.
-- **My sources** shows counts and refresh dates. **Test connection** checks reachability and requests Xtream account status, expiry and connection counts when available. A dash means unknown.
-- **Sleep timer** stops playback after 15, 30 or 60 minutes, or at the end of a non-live title. Android VLC supports Chromecast. On Android phones, **AirPlay via app** opens the system chooser for a compatible third-party video sender. Only select a trusted app because the URL may include login details.
-
-See the [three-day QA checklist](docs/QA-0.9.0.md) and [performance review](docs/PERFORMANCE-0.9.0.md).
-
-## Preview
+<br />
 
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/images/mock-home.png" alt="Trame home screen with floating pill navigation bar" width="260" /><br />
-      <sub><b>Featured &amp; Floating Pill Navbar</b></sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/images/mock-library.png" alt="Trame library with Film, Series, and Live badges and retracted navigation pill" width="260" /><br />
-      <sub><b>Library Badges &amp; Retracted Navbar</b></sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="docs/images/mock-settings.png" alt="Trame cinema-glass Settings and in-app updater" width="260" /><br />
-      <sub><b>Settings, QR Setup &amp; Updates</b></sub>
-    </td>
+    <td width="24%"><img src="docs/images/android-library.png" alt="Trame on Android" width="100%" /></td>
+    <td width="76%"><img src="docs/images/macos-playback.png" alt="Trame on macOS" width="100%" /></td>
   </tr>
 </table>
 
-## Install
+Bring your own M3U playlists, Xtream Codes accounts, HLS streams (`.m3u8`), or local videos — or try the three built-in short films right away. No TV channels or subscriptions are included.
 
-For Android and Android TV, open [trame-14d.pages.dev](https://trame-14d.pages.dev/) or enter [trame-14d.pages.dev/Trame.apk](https://trame-14d.pages.dev/Trame.apk) in your downloader.
+## Quick Start
 
-Download the Mac ZIP or Android / Android TV APK from [GitHub Releases](https://github.com/JeremySomsouk/trame/releases/latest). On macOS 14 or later, unzip the download and move Trame to Applications. On Android 8 or later (phones, tablets, and Android TV boxes), open or sideload the APK to install it. Both apps check GitHub Releases for new versions and support one-click in-app updates from **Settings → Check for updates**.
+### 1. Install
+
+| Platform | How to install |
+| --- | --- |
+| **Android TV / TV Box** *(Android 8+)* | Open your TV downloader and enter **`trametv.pages.dev/Trame.apk`** |
+| **Android Phone / Tablet** *(Android 8+)* | Download [**Trame.apk**](https://trametv.pages.dev/Trame.apk) and open it to install |
+| **macOS** *(macOS 14+)* | Download [**Trame-macOS.zip**](https://trametv.pages.dev/Trame-macOS.zip), unzip, and drag **Trame** to Applications |
+
+To update anytime, open **Settings → Check for updates**.
+
+### 2. Set up Android TV from your phone *(no remote typing)*
+
+1. Put your phone and TV on the same Wi-Fi network.
+2. On your TV, go to **Settings → Set up from phone**.
+3. Scan the QR code with your phone and paste your M3U URL or Xtream Codes login.
+
+## Features
+
+- **Live TV & EPG guide** — Import XMLTV guides to see what's on now and next, browse favorites, and zap channels with your remote.
+- **Movies & series** — Resume playback, track new episodes in your Watchlist, switch seasons in-player, and use separate profiles per viewer.
+- **VLC built in** — Automatic fallback between native playback and VLC, audio/subtitle tracks, external `.srt`/`.vtt` subtitles, Picture-in-Picture, and Chromecast.
+- **TV remote & touch gestures** — Instant D-pad navigation on TV, plus swipe-to-seek, double-tap skip, long-press 2× speed, and pinch-to-zoom on phones ([all shortcuts & controls →](docs/PLAYER.md)).
+- **Fast on huge playlists** — Shared streaming Rust engine that refreshes unchanged 100k-channel M3U playlists in milliseconds ([benchmarks →](docs/PERFORMANCE-0.9.4.md)).
+- **Private & portable** — Everything stays on your device. Move sources and progress between Mac and Android with encrypted `.tramebackup` files.
 
 ## Architecture
 
-The shared Rust engine parses catalogs for both native apps. Android streams batches into SQLite. The Mac app builds an in-memory catalog from the serialized result.
+The shared Rust engine parses catalogs for both native apps. Android streams batches into SQLite; the Mac app builds an in-memory catalog from the serialized result.
 
 | Layer | Stack | Responsibilities |
 | --- | --- | --- |
 | [**Shared Core**](Core/src/) | Rust · C FFI & JNI | Streaming M3U / Xtream parsing, group taxonomy, metadata facets |
 | [**macOS App**](macOS/Sources/) | SwiftUI · AVKit · VLCKit | Ranked search, watch progress, immersive playback, Keychain & backups |
-| [**Android App**](Android/src/app/trame/player/) | Kotlin · SQLite with optional FTS5 · libVLC | FTS5 search, PiP, edge-to-edge gestures, Cast, Keystore & backups |
+| [**Android App**](Android/src/app/trame/player/) | Kotlin · SQLite (optional FTS5) · libVLC | FTS5 search, PiP, edge-to-edge gestures, Cast, Keystore & backups |
 
 ```mermaid
 flowchart LR
@@ -117,21 +99,33 @@ flowchart LR
     ANDSTORE -.->|"AES-256-GCM"| BACKUP
 ```
 
-## Privacy
+### Performance & Backups
 
-Your library, favorites and playback history stay on your device. Loading a playlist, stream or artwork contacts the provider and any hosts it references. Source URLs can contain credentials stored in plain text. Use HTTPS when available and keep library backups private.
+- **Large playlists**: On Android, Trame skips rewriting an unchanged playlist. In a [five-run emulator test](docs/PERFORMANCE-0.9.4.md), refreshing the same 100,000-channel M3U over loopback took a median **38 ms** (down from 999 ms in 0.9.3), measured through database commit (excluding first import, provider latency, artwork, and playback). Any title change triggers a full replacement.
+- **Portable backups**: Export an encrypted `.tramebackup` (AES-256-GCM) from **Settings** to move sources and the active profile's activity between Mac and Android ([exclusions](docs/PLAYER.md#profiles-and-library)). Transfers are manual; there is no cloud sync.
+- **Download stats**: The badge counts GitHub Release downloads of Android APKs and macOS ZIPs (cumulative, including updates and repeat downloads; daily UTC CSVs live on the [`download-stats`](https://github.com/JeremySomsouk/trame/tree/download-stats) branch).
 
-## Build
+## Build from Source
 
-Install Rust 1.88 or later and Python 3. For macOS, install Swift 6 and run `./scripts/build-app.sh`. For Android, install JDK 17+, Kotlin/JVM 2.2, Android SDK 36, build-tools 36.0.0 and NDK 27.1.12297006, then run:
+Requires **Rust 1.88+** and **Python 3**. Builds output to `dist/`.
 
+**macOS** *(Swift 6)*:
+```sh
+./scripts/build-app.sh
+```
+
+**Android** *(JDK 17+, Kotlin/JVM 2.2, Android SDK 36, build-tools 36.0.0, NDK 27.1.12297006)*:
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
 ./scripts/build-android.sh
 ```
 
-Builds are written to `dist/`.
+## Privacy
 
-## License
+Your library, favorites, and watch history stay on your device — there is no cloud sync or telemetry. Loading a playlist or stream only contacts the provider URLs you configure.
 
-[GNU General Public License v3.0](LICENSE).
+## Contributing & License
+
+Issues, pull requests, and forks are welcome — feel free to use the code, build on it, or [report a bug](https://github.com/JeremySomsouk/trame/issues/new).
+
+Licensed under the [GNU General Public License v3.0](LICENSE).

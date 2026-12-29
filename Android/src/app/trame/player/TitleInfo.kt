@@ -340,7 +340,8 @@ internal object TitleInfo {
                 title = row.getString("name"),
                 season = row.getLong("season"),
                 plot = cleanText(row.optString("plot", "")),
-                duration = formatDuration(row.optString("duration", ""))
+                duration = formatDuration(row.optString("duration", "")),
+                poster = row.optString("poster", "").takeIf { it.isNotBlank() }
             )
         }
 }

@@ -1,0 +1,43 @@
+name: Installer downloads
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/downloads.yml', 'scripts/downloads.py']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: installer-downloads
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    if: github.repository == 'JeremySomsouk/trame' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Read public release counters
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/downloads.py "$RUNNER_TEMP/snapshot"
+      - name: Save daily totals outside main
+        run: |
+          set -euo pipefail
+          remote=$(git ls-remote --heads origin refs/heads/download-stats)
+          if [[ -z "$remote" ]]; then
+            git switch --orphan download-stats
+          else
+            git fetch --depth=1 origin refs/heads/download-stats
+            git switch -c download-stats FETCH_HEAD
+          fi
+          cp "$RUNNER_TEMP"/snapshot/* .
+          git add -- downloads.svg *.csv
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update installer counters"
+            git push origin HEAD:refs/heads/download-stats
+          fi

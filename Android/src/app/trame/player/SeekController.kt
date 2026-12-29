@@ -2,15 +2,18 @@ package app.trame.player
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Typeface
+import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityManager
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.MediaController.MediaPlayerControl
@@ -24,43 +27,78 @@ internal class SeekController(
     private val onSpeedChanged: (Float) -> Unit = {},
     private val onShown: (Boolean) -> Unit
 ) : LinearLayout(context) {
+    private val tv = context.isTv()
     private var player: MediaPlayerControl? = null
     private var dragging = false
     private var cancelled = false
     private var duration = 0
+    private val remote = RemoteSeek()
+    private val applySeek = Runnable {
+        remote.take()?.let { player?.seekTo(it) }
+    }
     private var displayedSecond = -1
-    private var displayedDuration = -1
-    private val elapsed = context.label("0:00", 14f).apply {
+    var preview: (Int) -> Unit = {}
+    private val prefs = context.getSharedPreferences("trame", Context.MODE_PRIVATE)
+    private val endLabel = context.label("", 13f, paper).apply {
+        isSingleLine = true
+        gravity = Gravity.CENTER
+    }
+    private val clock = android.text.format.DateFormat.getTimeFormat(context)
+    private var lastMinute = -1L
+    private val elapsed = context.label("0:00", if (tv) 16f else 13f, paper, bold = true).apply {
         isSingleLine = true
         fontFeatureSettings = "tnum"
     }
-    private val total = context.label("", 14f, muted).apply {
+    private val total = context.label("", if (tv) 16f else 13f, paper).apply {
         isSingleLine = true
         fontFeatureSettings = "tnum"
     }
+    private val timeline = context.row()
+    private val transport = context.row()
     private val bar = SeekBar(context)
     private val play = context.iconButton(R.drawable.ic_play, tr("Lecture")) {
         player?.let { if (it.isPlaying) it.pause() else it.start() }
         show()
     }.apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        pad(if (tv) 15 else 12, if (tv) 15 else 12)
         imageTintList = ColorStateList.valueOf(ink)
-        coralGlowSurface(30)
-        tvFocusRing(30, 1.08f, lightRing = true)
+        transportSurface(coral)
     }
-    private val backMinute = context.action("−1m") { skip(-60_000) }
-    private val back = context.iconButton(R.drawable.ic_replay_10, tr("Reculer de 10 secondes")) { skip(-10_000) }.apply {
-        imageTintList = ColorStateList.valueOf(paper)
-        glassSurface(23, 0x26ffffff)
+    private val backMinute = jumpButton("−1 min", tr("Reculer d’une minute"), -60_000)
+    private val back = jumpButton("−10 s", tr("Reculer de 10 secondes"), -10_000)
+    private val ahead = jumpButton("+10 s", tr("Avancer de 10 secondes"), 10_000)
+    private val aheadMinute = jumpButton("+1 min", tr("Avancer d’une minute"), 60_000)
+    private val jumps = listOf(backMinute, back, ahead, aheadMinute)
+
+    private fun jumpButton(label: String, description: String, delta: Int) =
+        context.action(label) { skip(delta) }.apply {
+            contentDescription = description
+            textSize = if (tv) 18f else 13f
+            pad(0, 0)
+            transportSurface(if (tv) 0x18ffffff else 0x30ffffff)
+        }
+
+    private fun View.transportSurface(fill: Int) {
+        val focused = intArrayOf(android.R.attr.state_focused)
+        val normal = intArrayOf()
+        val shapes = StateListDrawable().apply {
+            addState(focused, context.shape(paper, 40))
+            addState(normal, context.shape(fill, 40))
+        }
+        background = RippleDrawable(ColorStateList.valueOf(0x44000000), shapes, null)
+        if (this is Button) setTextColor(ColorStateList(arrayOf(focused, normal), intArrayOf(ink, paper)))
+        tvFocusRing(40, 1.07f)
     }
-    private val ahead = context.iconButton(R.drawable.ic_forward_10, tr("Avancer de 10 secondes")) { skip(10_000) }.apply {
-        imageTintList = ColorStateList.valueOf(paper)
-        glassSurface(23, 0x26ffffff)
-    }
-    private val aheadMinute = context.action("+1m") { skip(60_000) }
+
     private var currentSpeed = 1f
     private val speedButton = context.action("1×") { showSpeedMenu() }
     private val utilityScrollRow = context.row()
     private val utilityScroller = HorizontalScrollView(context).apply {
+        if (tv) {
+            isFocusable = false
+            isFillViewport = true
+        }
         isHorizontalScrollBarEnabled = false
         clipChildren = false
         clipToPadding = false
@@ -70,7 +108,7 @@ internal class SeekController(
     private var menuOpen = false
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
     private val fade = Runnable {
-        val focusBlocking = if (context.isTv()) (menuOpen || !hasWindowFocus()) else hasFocus()
+        val focusBlocking = if (tv) (menuOpen || !hasWindowFocus()) else hasFocus()
         if (!dragging && player?.isPlaying == true && !focusBlocking) hide()
     }
     private val tick = object : Runnable {
@@ -88,83 +126,89 @@ internal class SeekController(
         clipToPadding = false
         background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0x00101113, 0xcc101113.toInt(), 0xf0101113.toInt())
+            intArrayOf(0x00101113, 0xbf090b10.toInt(), 0xe5090b10.toInt(), 0xfa090b10.toInt())
         )
         isClickable = true
-        if (context.isTv()) {
-            setPadding(context.dp(28), context.dp(18), context.dp(28), context.dp(22))
+        if (tv) {
+            isFocusable = false
+            setPadding(context.dp(36), context.dp(34), context.dp(36), context.dp(20))
         } else {
-            setPadding(context.dp(14), context.dp(16), context.dp(14), context.dp(12))
+            setPadding(context.dp(10), context.dp(22), context.dp(10), context.dp(10))
         }
-        val transport = context.row().apply {
-            gravity = Gravity.CENTER
-            clipChildren = false
-            clipToPadding = false
-        }
-        backMinute.contentDescription = tr("Reculer d’une minute")
-        aheadMinute.contentDescription = tr("Avancer d’une minute")
-        speedButton.contentDescription = tr("Vitesse de lecture")
-        speedButton.tooltipText = tr("Vitesse de lecture")
-        for (pill in listOf(backMinute, aheadMinute, speedButton)) {
-            pill.textSize = 13f
-            pill.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            pill.minHeight = context.dp(48)
-            pill.minimumHeight = context.dp(48)
-            pill.pad(if (pill === speedButton) 12 else 10, 0)
-            pill.glassSurface(24, 0x2effffff)
-        }
-        val island = context.row().apply {
-            gravity = Gravity.CENTER
-            clipChildren = false
-            clipToPadding = false
-            pad(8, 5)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xd824262e.toInt(), 0xd816181e.toInt())
-            ).apply {
-                cornerRadius = context.dp(35).toFloat()
-                setStroke(context.dp(1), 0x34ffffff)
-            }
-            elevation = context.dp(6).toFloat()
-        }
-        island.addView(back, LayoutParams(context.dp(46), context.dp(46)))
-        island.addView(play, LayoutParams(context.dp(60), context.dp(60)).apply {
-            marginStart = context.dp(8)
-            marginEnd = context.dp(8)
-        })
-        island.addView(ahead, LayoutParams(context.dp(46), context.dp(46)))
-        transport.addView(backMinute, LayoutParams(-2, context.dp(48)).apply { marginEnd = context.dp(6) })
-        transport.addView(island, LayoutParams(-2, -2))
-        transport.addView(aheadMinute, LayoutParams(-2, context.dp(48)).apply { marginStart = context.dp(6) })
-        addView(transport, LayoutParams(-1, -2).apply { bottomMargin = context.dp(6) })
 
-        val timeline = context.row()
-        timeline.addView(elapsed, LayoutParams(-2, -2).apply { marginEnd = context.dp(8) })
-        timeline.addView(bar, LayoutParams(0, context.dp(40), 1f))
-        timeline.addView(total, LayoutParams(-2, -2).apply { marginStart = context.dp(8) })
+        timeline.addView(elapsed)
+        timeline.addView(bar, LayoutParams(0, context.dp(if (tv) 44 else 48), 1f))
+        total.apply {
+            if (!tv) {
+                minimumHeight = context.dp(48)
+                minimumWidth = context.dp(48)
+                gravity = Gravity.CENTER
+                setOnClickListener {
+                    prefs.edit().putBoolean("remaining", !prefs.getBoolean("remaining", false)).apply()
+                    playbackChanged()
+                    resetHideTimer()
+                }
+            }
+        }
+        timeline.addView(total)
+        if (tv) timeline.addView(endLabel, LayoutParams(-2, -2).apply { marginStart = context.dp(12) })
+        else addView(endLabel, LayoutParams(-1, -2))
         addView(timeline)
         bar.progressTintList = ColorStateList.valueOf(coral)
+        bar.progressBackgroundTintList = ColorStateList.valueOf(0x60ffffff)
         bar.thumbTintList = ColorStateList.valueOf(coral)
 
+        transport.gravity = Gravity.CENTER
+        transport.clipChildren = false
+        transport.clipToPadding = false
+        val size = context.dp(if (tv) 64 else 54)
+        val gap = context.dp(if (tv) 8 else 2)
+        for (button in listOf(backMinute, back, play, ahead, aheadMinute)) {
+            val params = when {
+                button === play -> LayoutParams(size, size)
+                tv -> LayoutParams(context.dp(94), context.dp(50))
+                else -> LayoutParams(0, context.dp(48), 1f)
+            }
+            params.setMargins(gap, 0, gap, 0)
+            transport.addView(button, params)
+        }
+        addView(transport, LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
+
+        speedButton.contentDescription = tr("Vitesse de lecture")
+        speedButton.tooltipText = speedButton.contentDescription
+        if (tv) utilityScrollRow.gravity = Gravity.CENTER
         utilityScrollRow.clipChildren = false
         utilityScrollRow.clipToPadding = false
-        utilityScrollRow.addView(speedButton, LayoutParams(-2, context.dp(48)).apply { marginEnd = context.dp(8) })
-        val utilityBar = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val utilityBar = context.row().apply {
             clipChildren = false
             clipToPadding = false
         }
         utilityScroller.addView(utilityScrollRow)
         utilityBar.addView(utilityScroller, LayoutParams(0, -2, 1f))
         utilityBar.addView(trailingSlot, LayoutParams(-2, -2).apply { marginStart = context.dp(8) })
-        addView(utilityBar, LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
+        addView(utilityBar, LayoutParams(-1, -2).apply { topMargin = context.dp(if (tv) 10 else 4) })
         bar.contentDescription = tr("Position de lecture")
         bar.max = 10000
         bar.keyProgressIncrement = 100
-        bar.tvFocusRing(10, 1.0f)
+        bar.tvFocusRing(12, 1.0f)
+        if (tv) {
+            bar.setOnKeyListener { _, key, event ->
+                when (key) {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) seekWithRemote(event)
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) focusPlay()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(view: SeekBar) {
+                cancelSeek()
                 dragging = true
                 removeCallbacks(fade)
             }
@@ -172,6 +216,7 @@ internal class SeekController(
                 if (!fromUser) return
                 val target = target()
                 showPosition(target)
+                if (dragging) preview(target)
                 if (!dragging) player?.seekTo(target) // Keyboard and accessibility actions.
             }
             override fun onStopTrackingTouch(view: SeekBar) {
@@ -186,29 +231,63 @@ internal class SeekController(
     fun isShowing(): Boolean = visibility == View.VISIBLE
 
     fun resetHideTimer() {
-        scheduleHide(if (context.isTv()) 5000 else 3500)
+        scheduleHide()
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (context.isTv() && hasWindowFocus && isShowing()) {
+        if (tv && hasWindowFocus && isShowing()) {
             resetHideTimer()
         }
     }
 
+    // Keep vertical movement predictable even when the last row scrolls.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (tv && event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> when {
+                    utilityScrollRow.hasFocus() && transport.isShown -> {
+                        focusPlay()
+                        return true
+                    }
+                    transport.hasFocus() && bar.isEnabled -> return bar.requestFocus()
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> when {
+                    bar.hasFocus() -> {
+                        focusPlay()
+                        return true
+                    }
+                    transport.hasFocus() -> return utilityScrollRow.findFirstFocusable()?.requestFocus() == true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     fun focusPlay() {
         post {
+            if (!isShowing()) return@post
             if (play.isEnabled && play.requestFocus()) return@post
+            if (transport.findFirstFocusable()?.requestFocus() == true) return@post
             findFirstFocusable()?.requestFocus()
         }
     }
 
-    fun skipBy(deltaMs: Int) {
-        skip(deltaMs)
+    fun seekWithRemote(event: KeyEvent) {
+        if (!isShowing()) show(focusTimeline = true)
+        if (!bar.isEnabled) return
+        val step = remote.stepMs(event.eventTime, event.downTime, event.repeatCount > 0)
+        if (step == 0) return
+        skip(if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -step else step)
+    }
+
+    fun cancelSeek() {
+        removeCallbacks(applySeek)
+        remote.take()
     }
 
     private fun attachTvPillScroll(pill: View) {
-        if (!context.isTv()) return
+        if (!tv) return
         val prevFocus = pill.onFocusChangeListener
         pill.onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
             prevFocus?.onFocusChange(v, hasFocus)
@@ -222,12 +301,17 @@ internal class SeekController(
 
     fun setBottomActions(actions: List<View>, trailing: View) {
         utilityScrollRow.removeAllViews()
-        attachTvPillScroll(speedButton)
-        utilityScrollRow.addView(speedButton, LayoutParams(-2, context.dp(48)).apply { marginEnd = context.dp(8) })
-        actions.forEachIndexed { index, view ->
+        val options = actions + speedButton
+        options.forEachIndexed { index, view ->
+            if (view is Button) {
+                view.textSize = if (tv) 15f else 13f
+                view.minimumWidth = context.dp(48)
+                view.surface(0x18ffffff, 12)
+                view.tvFocusRing(12, 1.03f)
+            }
             attachTvPillScroll(view)
             utilityScrollRow.addView(view, LayoutParams(-2, context.dp(48)).apply {
-                if (index < actions.lastIndex) marginEnd = context.dp(8)
+                if (index < options.lastIndex) marginEnd = context.dp(8)
             })
         }
         trailingSlot.removeAllViews()
@@ -243,7 +327,7 @@ internal class SeekController(
     private fun showSpeedMenu() {
         removeCallbacks(fade)
         val rates = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-        if (context.isTv()) {
+        if (tv) {
             menuOpen = true
             var activeRow: View? = null
             val dialog = context.trameDialog(tr("Vitesse de lecture"), maxWidthDp = 360) { dlg ->
@@ -330,32 +414,56 @@ internal class SeekController(
         val canSkip = if (delta < 0) current.canSeekBackward() else current.canSeekForward()
         if (length <= 0 || !canSkip) return
         if (visibility != View.VISIBLE) show()
-        val position = (current.currentPosition.toLong() + delta).coerceIn(0L, length.toLong()).toInt()
-        current.seekTo(position)
+        val position = remote.move(current.currentPosition, delta, length)
+        if (tv) {
+            preview(position)
+            // Coalesce remote repeats so VLC only buffers the final destination.
+            removeCallbacks(applySeek)
+            postDelayed(applySeek, 220L)
+        } else {
+            applySeek.run()
+        }
         showPosition(position)
         bar.progress = (position.toLong() * bar.max / length).toInt()
         scheduleHide()
     }
 
     fun bind(next: MediaPlayerControl?) {
+        cancelSeek()
         hide()
         player = next
     }
 
-    fun show(timeout: Int = if (context.isTv()) 5000 else 3500) {
+    fun show(timeout: Int = if (tv) 5000 else 3500, focusTimeline: Boolean = false) {
         if (player == null) return
+        val opening = !isShowing()
         visibility = View.VISIBLE
+        if (opening && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            alpha = 0f
+            translationY = context.dp(10).toFloat()
+            animate().alpha(1f).translationY(0f).setDuration(150).start()
+        }
         onShown(true)
         playbackChanged()
+        if (opening && tv) {
+            if (focusTimeline && bar.isEnabled) {
+                post { if (isShowing() && !bar.requestFocus()) focusPlay() }
+            } else focusPlay()
+        }
         scheduleHide(timeout)
     }
 
-    private fun scheduleHide(timeout: Int = if (context.isTv()) 5000 else 3500) {
+    private fun scheduleHide(timeout: Int = if (tv) 5000 else 3500) {
         removeCallbacks(fade)
         if (timeout > 0 && !accessibility.isTouchExplorationEnabled) postDelayed(fade, timeout.toLong())
     }
 
     fun hide() {
+        removeCallbacks(applySeek)
+        applySeek.run()
+        animate().cancel()
+        alpha = 1f
+        translationY = 0f
         onShown(false)
         visibility = View.GONE
         dragging = false
@@ -385,16 +493,19 @@ internal class SeekController(
         back.isEnabled = seekable && current.canSeekBackward()
         backMinute.isEnabled = back.isEnabled
         aheadMinute.isEnabled = ahead.isEnabled
-        if (context.isTv()) {
-            for (btn in listOf(play, back, ahead, backMinute, aheadMinute, bar)) {
+        if (tv) {
+            // Live channels without a DVR window have no usable timeline or skip buttons.
+            timeline.visibility = if (seekable) VISIBLE else GONE
+            for (btn in jumps) {
+                btn.visibility = timeline.visibility
                 btn.alpha = if (btn.isEnabled) 1f else 0.38f
             }
+            play.visibility = if (play.isEnabled || seekable) VISIBLE else GONE
+            transport.visibility = if (play.visibility == VISIBLE) VISIBLE else GONE
+            play.alpha = if (play.isEnabled) 1f else 0.38f
         }
-        if (duration != displayedDuration) {
-            total.text = if (duration > 0) time(duration) else "—"
-            displayedDuration = duration
-        }
-        if (!dragging) {
+        endLabel.visibility = if (seekable) VISIBLE else GONE
+        if (!dragging && remote.pending == null) {
             val position = current.currentPosition.coerceAtLeast(0)
             showPosition(position)
             bar.progress = if (duration > 0) (position.toLong() * bar.max / duration).toInt() else 0
@@ -403,6 +514,18 @@ internal class SeekController(
     }
 
     private fun showPosition(position: Int) {
+        val remaining = (duration - position).coerceAtLeast(0)
+        val value = when {
+            duration <= 0 -> "—"
+            prefs.getBoolean("remaining", false) -> "−" + time(remaining)
+            else -> time(duration)
+        }
+        if (total.text != value) total.text = value
+        val end = endTimeMs(System.currentTimeMillis(), remaining, currentSpeed)
+        if (lastMinute != end / 60_000L) {
+            lastMinute = end / 60_000L
+            endLabel.text = tr("Fin à {0}", clock.format(java.util.Date(end)))
+        }
         val second = position / 1000
         if (displayedSecond != second) {
             elapsed.text = time(position)

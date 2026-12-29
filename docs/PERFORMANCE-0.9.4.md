@@ -6,7 +6,7 @@ The biggest avoidable cost was rewriting an unchanged Android source. In the 100
 
 The baseline was 0.9.3 at `4156df6`, with the existing local Android resume changes for the player probe. Apple M4, 16 GiB, Swift release configuration, optimized Rust, Android API 34 ARM64 emulator, repository Kotlin/D8 packaging, separate test application and database. The emulator had no FTS5 table. Timings are **median / maximum in milliseconds** over five repetitions after an initial pass. The maximum is a short-run tail observation. Five samples cannot estimate production p99. Host load varied between runs, particularly during builds.
 
-The Android fixture server ran over adb reverse on loopback. The M3U had unique URLs and guide IDs, a repeated group and no artwork. No real accounts were used. Tests measured completion on the database worker or main queue as indicated. They exclude scrolling, artwork rendering and provider WAN latency. The original [0.9.0 review](PERFORMANCE-0.9.0.md) used different devices and probes.
+The Android fixture server ran over adb reverse on loopback. The M3U had unique URLs and guide IDs, a repeated group and no artwork. No real accounts were used. Tests measured completion on the database worker or main queue as indicated. They exclude scrolling, artwork rendering and provider WAN latency.
 
 ## Android refresh
 

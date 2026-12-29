@@ -12,23 +12,6 @@ On macOS, double-click the video or press `F` for immersive full screen with aut
 
 On Android and Android TV, playback starts with VLC (with display-sleep prevention and Chromecast discovery) and falls back to the system player if VLC reports a playback error. Video renders edge-to-edge behind the status bar and continues in Picture-in-Picture when returning Home. After unlocking your phone, seekable movies and episodes resume where you left off. Tap the video or use an Android TV remote (D-pad and media keys) to control playback, including playback speed, screen lock, one-tap **Whole picture / Fill screen / Crop** cycling, **Cast**, and **Next / Previous episode**. On Android TV, scan a local Wi-Fi QR code from **Settings → Set up from phone** to enter Xtream or M3U credentials from your phone without typing on a remote.
 
-## 0.10.0 · Android player
-
-On Android TV, hide the controls to use these shortcuts. When controls are visible, arrows navigate buttons and the timeline.
-
-| Remote | Movies and episodes | Live TV |
-| --- | --- | --- |
-| OK / hold OK | Play or pause / options | Show info / toggle favorite |
-| Up | Episode browser or movie options | Programme guide |
-| Down | Playback controls | Channel browser |
-| Left / right | Seek 10 seconds, hold to accelerate | Change channels when a list is available |
-
-The channel browser includes favorites, recent channels and two half-hour columns. Use left and right inside it to browse the local schedule. Programme availability depends on the imported guide and provider.
-
-Browse seasons without leaving the player. Long-press an episode to change watched status. The player remembers framing and the manual intro skip length for each series. Autoplay can skip watched episodes and can be disabled. The options panel also displays technical details reported by the active player.
-
-On touchscreens, double-tap the middle to play or pause and either side to skip in 10-second steps. Hold for 2×, swipe horizontally to seek, swipe vertically for brightness (left) or volume (right), and pinch to zoom. Toggle gestures individually in **More options**. Tap the duration to show remaining time. Compatible local videos on Android 8.1+ support frame previews. Remote streams use timestamps to avoid a second video connection.
-
 ## 0.9.4 QA build
 
 Android skips rebuilding unchanged playlists, checks Xtream categories independently and can refresh two different hosts at once. Mac saves successful refresh dates across restarts and keeps the filtered library available during catalog updates. Live TV switches release the Android UI thread while VLC stops the old stream.

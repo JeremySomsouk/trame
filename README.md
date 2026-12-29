@@ -1,5 +1,9 @@
 # Trame — Open-source IPTV player for Android TV, Android and macOS
 
+[![Installer downloads](https://raw.githubusercontent.com/JeremySomsouk/trame/download-stats/downloads.svg)](https://github.com/JeremySomsouk/trame/tree/download-stats)
+
+[English](https://trametv.pages.dev/) · [Français](https://trametv.pages.dev/fr/) · [Español](https://trametv.pages.dev/es/) · [Italiano](https://trametv.pages.dev/it/) · [Deutsch](https://trametv.pages.dev/de/) · [Nederlands](https://trametv.pages.dev/nl/)
+
 [**Official site**](https://trametv.pages.dev/) · [**Get the Android APK**](https://github.com/JeremySomsouk/trame/releases/latest) · [**Find the latest Mac ZIP**](https://github.com/JeremySomsouk/trame/releases) · [Player guide](docs/PLAYER.md) · [Build from source](#build)
 
 Set up your TV from your phone. Scan a QR code, paste your M3U playlist URL or enter your Xtream Codes details, then use the remote to browse live TV, movies and series.
@@ -51,6 +55,8 @@ Use **Settings** to export an encrypted `.tramebackup` and import it on the othe
 ## Help other viewers
 
 [Share Trame](https://trametv.pages.dev/) or [report a compatibility issue](https://github.com/JeremySomsouk/trame/issues/new). Include your device model, OS and Trame versions, player engine and steps to reproduce. Leave out playlist URLs, QR codes and credentials.
+
+The badge counts downloads of Android APKs and macOS ZIPs on GitHub, including repeat downloads, updates and tests. The [daily CSV files](https://github.com/JeremySomsouk/trame/tree/download-stats) show cumulative counts per version and platform in UTC. Android TV uses the same APK as phones and tablets.
 
 ## Architecture
 

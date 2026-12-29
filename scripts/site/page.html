@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="$lang">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100e12">
+  <title>Trame — $title</title>
+  <meta name="description" content="$description">
+  <link rel="canonical" href="$canonical">
+  $alternates
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="$canonical">
+  <meta property="og:title" content="Trame — $title">
+  <meta property="og:description" content="$description">
+  <meta property="og:image" content="https://trametv.pages.dev/assets/og-banner.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/assets/icon.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/site.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="$path"><img src="/assets/icon.png" width="36" height="36" alt="">Trame</a>
+    <nav>
+      <a href="#features">$features</a>
+      <a href="#install">$install</a>
+      <a href="https://github.com/JeremySomsouk/trame">GitHub ↗</a>
+    </nav>
+    <details class="languages">
+      <summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12H22"/></svg>$language</summary>
+      <div>$links</div>
+    </details>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Android TV · Android · macOS</p>
+        <h1>$headline <em>$accent</em></h1>
+        <p class="lead">$description</p>
+        <div class="actions">
+          <a class="primary" href="/Trame.apk" download><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Android · APK</a>
+          <a href="/Trame-macOS.zip" download>macOS · ZIP</a>
+        </div>
+        <a class="guide" href="#install">$tvguide ↓</a>
+      </div>
+      <div class="devices">
+        <img class="mac" src="/assets/macos-playback.png" width="700" height="451" alt="$macalt">
+        <img class="phone" src="/assets/android-library.png" width="663" height="1400" alt="$phonealt">
+      </div>
+    </section>
+    <section id="features" class="features">
+      <article>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M10 8l5 3-5 3z"/></svg>
+        <h2>$live</h2><p>$livetext</p>
+      </article>
+      <article>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0m0-16a4 4 0 0 1 0 8m1 2q5 1 5 6"/></svg>
+        <h2>$profiles</h2><p>$profilestext</p>
+      </article>
+      <article>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6m4-10v14m5-17v20m5-16v12m4-9v6"/></svg>
+        <h2>$playback</h2><p>$playbacktext</p>
+      </article>
+    </section>
+    <section id="install" class="install">
+      <div>
+        <p class="eyebrow">Android TV</p>
+        <h2>$tvguide</h2>
+        <div class="address">
+          <a href="/Trame.apk" id="url">trametv.pages.dev/Trame.apk</a>
+          <button type="button" hidden data-ok="$copied" data-error="$manual">$copy</button>
+        </div>
+        <p role="status"></p>
+      </div>
+      <ol>
+        <li>$step1</li>
+        <li>$step2 <strong>$setup</strong>.</li>
+        <li>$step3</li>
+      </ol>
+    </section>
+    <section class="faq">
+      <h2>$questions</h2>
+      <div>
+        <details><summary>$included</summary><p>$sample</p></details>
+        <details><summary>$compat</summary><p>$minimum <a href="https://github.com/JeremySomsouk/trame/releases">$versions ↗</a></p></details>
+        <details><summary>$sync</summary><p>$backup</p></details>
+        <details><summary>$large</summary><p>$rust <a href="https://github.com/JeremySomsouk/trame/blob/main/docs/PERFORMANCE-0.9.4.md">$test ↗</a></p></details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <b>Trame</b>
+    <a href="https://github.com/JeremySomsouk/trame">GitHub ↗</a>
+    <a href="https://github.com/JeremySomsouk/trame#privacy">$privacy</a>
+    <a href="https://github.com/JeremySomsouk/trame/blob/main/LICENSE">GPL-3.0</a>
+  </footer>
+</body>
+</html>

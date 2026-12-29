@@ -3,87 +3,102 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100e12">
   <title>Trame — Open-source IPTV player for Android TV, Android and macOS</title>
-  <meta name="description" content="Set up Android TV from your phone. Play M3U playlists, Xtream Codes, HLS streams and local videos with Trame. Includes VLC, XMLTV guide support and viewer profiles.">
+  <meta name="description" content="An open-source IPTV player for Android TV, Android and Mac. Bring your M3U playlists, Xtream Codes account or local videos.">
   <link rel="canonical" href="https://trametv.pages.dev/">
+  <link rel="alternate" hreflang="en" href="https://trametv.pages.dev/">
+  <link rel="alternate" hreflang="fr" href="https://trametv.pages.dev/fr/">
+  <link rel="alternate" hreflang="es" href="https://trametv.pages.dev/es/">
+  <link rel="alternate" hreflang="it" href="https://trametv.pages.dev/it/">
+  <link rel="alternate" hreflang="de" href="https://trametv.pages.dev/de/">
+  <link rel="alternate" hreflang="nl" href="https://trametv.pages.dev/nl/">
+  <link rel="alternate" hreflang="x-default" href="https://trametv.pages.dev/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://trametv.pages.dev/">
-  <meta property="og:title" content="Trame — Open-source IPTV player for Android TV, Android and Mac">
-  <meta property="og:description" content="Set up your TV from your phone. Bring your own M3U playlist, Xtream Codes account or local videos.">
+  <meta property="og:title" content="Trame — Open-source IPTV player for Android TV, Android and macOS">
+  <meta property="og:description" content="An open-source IPTV player for Android TV, Android and Mac. Bring your M3U playlists, Xtream Codes account or local videos.">
   <meta property="og:image" content="https://trametv.pages.dev/assets/og-banner.png">
-  <meta property="og:image:alt" content="Trame media player for macOS and Android">
   <meta name="twitter:card" content="summary_large_image">
-  <style>
-    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #141216; color: #faf3ef; }
-    body { margin: 0; background: radial-gradient(ellipse at top right, #46172b, transparent 56%); }
-    main { max-width: 46rem; margin: auto; padding: clamp(20px, 5vw, 64px); }
-    header, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; }
-    header { justify-content: space-between; margin-bottom: clamp(24px, 6vw, 60px); }
-    strong { color: #ffad97; font-size: 1.5rem; letter-spacing: -.05em; }
-    h1 { font-size: clamp(2rem, 5vw, 3.5rem); letter-spacing: -.045em; line-height: 1.09; margin: 0; }
-    h2 { font-size: 1.25rem; margin: 0 0 .4rem; }
-    p { line-height: 1.6; color: #e2d7db; margin: 0; }
-    .intro { font-size: 1.125rem; margin: 1.1rem 0 1.6rem; }
-    a, button { color: #ffad97; text-underline-offset: .2em; }
-    button { font: inherit; background: none; border: 1px solid; border-radius: 2rem; padding: .6rem 1rem; cursor: pointer; }
-    .download { padding: .85rem 1.25rem; background: #ffad97; color: #211519; border-radius: 2rem; font-weight: 700; text-decoration: none; }
-    .download:hover { background: #ffcebd; }
-    :focus-visible { outline: 3px solid white; outline-offset: 5px; }
-    .requirements { margin-top: .9rem; font-size: .9rem; }
-    section, footer { margin-top: 1.75rem; border-top: 1px solid #55434a; padding-top: 1.5rem; }
-    #status:not(:empty) { margin-bottom: 1rem; overflow-wrap: anywhere; }
-    code { overflow-wrap: anywhere; color: #ffad97; }
-  </style>
+  <link rel="icon" href="/assets/icon.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/site.js"></script>
 </head>
 <body>
+  <header>
+    <a class="brand" href="/"><img src="/assets/icon.png" width="36" height="36" alt="">Trame</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/JeremySomsouk/trame">GitHub ↗</a>
+    </nav>
+    <details class="languages">
+      <summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12H22"/></svg>English</summary>
+      <div><a lang="en" hreflang="en" href="/" aria-current="page">English</a><a lang="fr" hreflang="fr" href="/fr/">Français</a><a lang="es" hreflang="es" href="/es/">Español</a><a lang="it" hreflang="it" href="/it/">Italiano</a><a lang="de" hreflang="de" href="/de/">Deutsch</a><a lang="nl" hreflang="nl" href="/nl/">Nederlands</a></div>
+    </details>
+  </header>
   <main>
-    <header>
-      <strong><a href="https://trametv.pages.dev/">Trame</a></strong>
-      <button id="share" type="button" hidden>Share Trame</button>
-    </header>
-    <p id="status" role="status"></p>
-    <h1>Open-source IPTV player for Android TV, Android and Mac</h1>
-    <p class="intro">Set up your TV from your phone. Bring your own M3U playlist, Xtream Codes account, HLS stream or local videos. Try three built-in short films without a subscription.</p>
-    <div class="actions">
-      <a class="download" href="/Trame.apk">Download Android APK</a>
-      <a href="https://github.com/JeremySomsouk/trame/releases">Find the macOS ZIP</a>
-    </div>
-    <p class="requirements">Android 8+ or macOS 14+ · <a href="https://github.com/JeremySomsouk/trame/releases/latest">Latest release and alternate download</a></p>
-    <section>
-      <h2>Skip typing on the remote</h2>
-      <p>Enter <code>trametv.pages.dev/Trame.apk</code> in your TV downloader and install Trame. Open <b>Settings → Set up from phone</b> on the TV. Scan the QR code with a phone on the same Wi-Fi network and enter your source details there. Keep this setup code private.</p>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Android TV · Android · macOS</p>
+        <h1>Set up your TV <em>from your phone.</em></h1>
+        <p class="lead">An open-source IPTV player for Android TV, Android and Mac. Bring your M3U playlists, Xtream Codes account or local videos.</p>
+        <div class="actions">
+          <a class="primary" href="/Trame.apk" download><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Android · APK</a>
+          <a href="/Trame-macOS.zip" download>macOS · ZIP</a>
+        </div>
+        <a class="guide" href="#install">Set up Android TV ↓</a>
+      </div>
+      <div class="devices">
+        <img class="mac" src="/assets/macos-playback.png" width="700" height="451" alt="Orbite solaire playing on macOS">
+        <img class="phone" src="/assets/android-library.png" width="663" height="1400" alt="Short films in the Android library">
+      </div>
     </section>
-    <section>
-      <h2>One library, separate watch histories</h2>
-      <p>Import an XMLTV programme guide, browse live TV and pick up a series where you left off. Each profile has its own favorites and progress on this device. Trame includes VLC playback. TV channels and subscriptions are supplied by you.</p>
+    <section id="features" class="features">
+      <article>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M10 8l5 3-5 3z"/></svg>
+        <h2>Live TV at a glance</h2><p>Import an XMLTV guide to see what’s on now and next. Jump between favorite channels with the remote.</p>
+      </article>
+      <article>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0m0-16a4 4 0 0 1 0 8m1 2q5 1 5 6"/></svg>
+        <h2>A profile for everyone</h2><p>Share a library on one device. Each viewer keeps their own favorites, history and place in each episode.</p>
+      </article>
+      <article>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6m4-10v14m5-17v20m5-16v12m4-9v6"/></svg>
+        <h2>VLC built in</h2><p>Play HLS streams or local files. Choose the audio track, add SRT or WebVTT subtitles and adjust their timing in VLC.</p>
+      </article>
     </section>
-    <footer class="actions">
-      <a href="https://github.com/JeremySomsouk/trame">Source code and guide</a>
-      <a href="https://github.com/JeremySomsouk/trame#privacy">Privacy</a>
-      <a href="https://github.com/JeremySomsouk/trame/issues">Report an issue</a>
-    </footer>
+    <section id="install" class="install">
+      <div>
+        <p class="eyebrow">Android TV</p>
+        <h2>Set up Android TV</h2>
+        <div class="address">
+          <a href="/Trame.apk" id="url">trametv.pages.dev/Trame.apk</a>
+          <button type="button" hidden data-ok="Link copied" data-error="Select the link to copy it.">Copy</button>
+        </div>
+        <p role="status"></p>
+      </div>
+      <ol>
+        <li>Enter this address in your TV’s downloader and install the APK.</li>
+        <li>Connect both devices to the same Wi-Fi. On your TV, open <strong>Settings → Set up from phone</strong>.</li>
+        <li>Scan the QR code with your phone, then enter your M3U or Xtream details. Keep this code private.</li>
+      </ol>
+    </section>
+    <section class="faq">
+      <h2>Common questions</h2>
+      <div>
+        <details><summary>Are channels included?</summary><p>Trame includes three short films to try the player. You supply your own channels and subscriptions.</p></details>
+        <details><summary>Which devices can I use?</summary><p>Install the APK on phones, tablets or TVs with Android 8 or later. On macOS 14 or later, unzip Trame and move it to Applications. <a href="https://github.com/JeremySomsouk/trame/releases">All versions ↗</a></p></details>
+        <details><summary>Can I transfer my library to another device?</summary><p>Export an encrypted .tramebackup file from Settings and import it on the other device. This manual transfer includes sources and activity for the current profile. There is no automatic cloud sync.</p></details>
+        <details><summary>How does Trame handle large M3U playlists?</summary><p>A shared Rust engine reads the catalog in batches. Android skips rewriting a playlist when the content hasn’t changed. <a href="https://github.com/JeremySomsouk/trame/blob/main/docs/PERFORMANCE-0.9.4.md">Refresh test with 100,000 channels ↗</a></p></details>
+      </div>
+    </section>
   </main>
-  <script>
-    const share = document.getElementById('share');
-    const statusLine = document.getElementById('status');
-    const url = document.querySelector('link[rel="canonical"]').href;
-    if (navigator.share || navigator.clipboard?.writeText) {
-      share.hidden = false;
-      if (!navigator.share) share.textContent = 'Copy Trame link';
-      share.addEventListener('click', async () => {
-        statusLine.textContent = '';
-        try {
-          if (navigator.share) {
-            await navigator.share({ title: document.title, url });
-          } else {
-            await navigator.clipboard.writeText(url);
-            statusLine.textContent = 'Trame link copied.';
-          }
-        } catch (error) {
-          if (error.name !== 'AbortError') statusLine.textContent = 'Share this link — ' + url;
-        }
-      });
-    }
-  </script>
+  <footer>
+    <b>Trame</b>
+    <a href="https://github.com/JeremySomsouk/trame">GitHub ↗</a>
+    <a href="https://github.com/JeremySomsouk/trame#privacy">Privacy</a>
+    <a href="https://github.com/JeremySomsouk/trame/blob/main/LICENSE">GPL-3.0</a>
+  </footer>
 </body>
 </html>

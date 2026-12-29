@@ -1,0 +1,93 @@
+:root {
+  color-scheme: dark;
+  --ink: #fff6f1;
+  --muted: #c6bfc7;
+  --accent: #ff987f;
+  --line: #ffffff22;
+  font: 16px/1.6 system-ui, sans-serif;
+  background: #100e12;
+  color: var(--ink);
+}
+* { box-sizing: border-box }
+body { margin: 0; background: radial-gradient(ellipse at 83% 18%, #421c29, transparent 34rem); }
+header, main, footer { width: min(1160px, 90%); margin: auto }
+header, nav, a.brand, footer, .actions, .address, .languages summary, .actions a {
+  display: flex; align-items: center; gap: 1.5rem;
+}
+header, footer { min-height: 92px }
+a.brand { margin-right: auto; font-size: 1.6rem; font-weight: 720; letter-spacing: -.05em; gap: .65rem }
+.brand img { border-radius: 24% }
+a { color: inherit; text-decoration: none }
+nav, .languages, footer { font-size: .92rem }
+a:hover, summary:hover, a[aria-current] { color: var(--accent) }
+:focus-visible { outline: 3px solid #fff; outline-offset: 4px }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0 }
+summary { cursor: pointer; list-style: none }
+summary::-webkit-details-marker { display: none }
+.languages { position: relative; z-index: 3 }
+.languages summary { gap: .5rem; border: 1px solid var(--line); padding: .6rem 1rem; border-radius: 2rem }
+.languages div { position: absolute; top: calc(100% + .5rem); right: 0; background: #211b22; padding: .45rem; border: 1px solid var(--line); border-radius: 1rem; box-shadow: 0 16px 46px #0006 }
+.languages a { display: block; padding: .55rem 1.35rem; border-radius: .65rem }
+.languages a:hover { background: #ffffff12 }
+.hero, .install, .faq { display: grid; align-items: center; gap: 5%; grid-template-columns: 45% 50% }
+.hero { padding: clamp(3rem, 6vw, 6rem) 0 }
+.eyebrow { font-size: .78rem; font-weight: 650; color: var(--accent); text-transform: uppercase; letter-spacing: .12em }
+h1, h2, p { margin: 0; overflow-wrap: anywhere }
+h1, .install h2, .faq h2 { text-wrap: balance; font-size: clamp(2.55rem, 4.28vw, 3.9rem); line-height: 1.03; font-weight: 600; letter-spacing: -.058em; margin: 1.35rem 0 }
+em { display: block; color: var(--accent); font-family: Georgia, serif; font-weight: normal; letter-spacing: -.04em }
+p { color: var(--muted) }
+.lead { font-size: 1.1rem; max-width: 30rem }
+.actions { margin: 2rem 0 1.2rem; flex-wrap: wrap; gap: .75rem }
+.actions a { padding: .95rem 1.35rem; gap: .55rem; border-radius: 2rem; font-weight: 650; border: 1px solid #ffffff44 }
+.actions .primary { background: var(--accent); color: #28151b; border-color: transparent }
+.actions .primary:hover { background: #ffc2b3 }
+.guide, .faq a { color: var(--accent); font-weight: 550; text-decoration: underline; text-underline-offset: .25em }
+.devices { position: relative; aspect-ratio: 1.36; background: radial-gradient(ellipse, #fa624638, transparent 70%) }
+.devices img { position: absolute; height: auto; border: 1px solid #ffffff38; box-shadow: 0 28px 50px #0008 }
+.mac { width: 91%; right: 0; top: 0; border-radius: 3% / 5% }
+.phone { width: 29%; left: 0; bottom: 0; border-radius: 14% / 7%; outline: 4px solid #29232b }
+.features, .install, .faq, footer { border-top: 1px solid var(--line) }
+.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6%; padding: 3.2rem 0 }
+.features svg { color: var(--accent); width: 28px; height: 28px }
+.features h2 { line-height: 1.24; font-size: 1.35rem; letter-spacing: -.03em; margin: .8rem 0 }
+.install, .faq { padding: 4.5rem 0 }
+.install h2, .faq h2 { font-size: clamp(2rem, 3.2vw, 3.2rem) }
+.address { gap: .8rem; flex-wrap: wrap }
+.address a { font: 1rem monospace; overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: .3em }
+button { font: inherit; color: var(--accent); background: transparent; padding: .5rem .85rem; border: 1px solid var(--line); border-radius: 2rem; cursor: pointer }
+button:hover { border-color: var(--accent) }
+[role=status] { font-size: .85rem; min-height: 1.6rem }
+ol { margin: 0; padding-left: 1.5rem }
+li { padding-left: .5em; color: var(--muted) }
+li + li { margin-top: 1.2rem }
+li::marker { font-weight: 650; color: var(--accent) }
+strong { color: var(--ink) }
+.faq { align-items: start }
+.faq details { border-bottom: 1px solid var(--line) }
+.faq summary { display: flex; gap: 1rem; justify-content: space-between; padding: 1.2rem 0; font-weight: 600 }
+.faq summary::after { content: '+'; color: var(--accent) }
+.faq [open] summary::after { content: '−' }
+.faq p { margin-bottom: 1rem }
+footer { flex-wrap: wrap; gap: 1rem; padding: 1.5rem 0; color: var(--muted) }
+footer b { color: var(--ink); margin-right: auto }
+@media (max-width: 850px) {
+  .hero, .install, .faq, .features { grid-template-columns: 1fr; gap: 2.2rem; padding: 2.5rem 0 }
+  .hero { text-align: center }
+  .lead, .devices { margin: auto }
+  .actions { justify-content: center }
+  .devices { width: min(100%, 520px) }
+  .features article { padding-left: 2.8rem; position: relative }
+  .features svg { position: absolute; left: 0; top: 0 }
+  .features h2 { margin-top: 0 }
+  .faq { gap: .5rem }
+}
+@media (max-width: 640px) {
+  nav { display: none }
+  header { min-height: 72px }
+  .hero { padding-top: 1.5rem }
+  .eyebrow { font-size: .71rem }
+  h1 { font-size: clamp(2.3rem, 9.6vw, 3.5rem) }
+  .lead { font-size: 1rem }
+  .actions a { font-size: .91rem; padding: .85rem .95rem }
+  footer { font-size: .83rem }
+}

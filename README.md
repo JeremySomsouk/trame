@@ -1,6 +1,6 @@
 # Trame — Open-source IPTV player for Android TV, Android and macOS
 
-[**Get the Android APK**](https://github.com/JeremySomsouk/trame/releases/latest) · [**Find the latest Mac ZIP**](https://github.com/JeremySomsouk/trame/releases) · [Player guide](docs/PLAYER.md) · [Build from source](#build)
+[**Official site**](https://trametv.pages.dev/) · [**Get the Android APK**](https://github.com/JeremySomsouk/trame/releases/latest) · [**Find the latest Mac ZIP**](https://github.com/JeremySomsouk/trame/releases) · [Player guide](docs/PLAYER.md) · [Build from source](#build)
 
 Set up your TV from your phone. Scan a QR code, paste your M3U playlist URL or enter your Xtream Codes details, then use the remote to browse live TV, movies and series.
 
@@ -17,7 +17,7 @@ Trame also plays local videos and HLS streams (`.m3u8`). **Bring your own media.
 
 | Device | Get started |
 | --- | --- |
-| Android TV or TV box · Android 8+ | Enter [trame-14d.pages.dev/Trame.apk](https://trame-14d.pages.dev/Trame.apk) in your downloader and install the APK. |
+| Android TV or TV box · Android 8+ | Enter [trametv.pages.dev/Trame.apk](https://trametv.pages.dev/Trame.apk) in your downloader and install the APK. |
 | Android phone or tablet · Android 8+ | Open the [latest release](https://github.com/JeremySomsouk/trame/releases/latest), download the APK under **Assets** and open it. |
 | Mac · macOS 14+ | Find the most recent [release with a macOS ZIP](https://github.com/JeremySomsouk/trame/releases), unzip it and move Trame to Applications. |
 
@@ -29,7 +29,7 @@ For updates, open **Settings → Check for updates**. The app supports English, 
 2. On the TV, open **Settings → Set up from phone** and scan the QR code with your phone.
 3. Enter your M3U or Xtream Codes details on the temporary local page. Browse the imported library on your TV.
 
-Keep the setup code private. To recommend Trame to someone else, share [the public download page](https://trame-14d.pages.dev/).
+Keep the setup code private. To recommend Trame to someone else, share [the public download page](https://trametv.pages.dev/).
 
 ## What can I do with Trame?
 
@@ -50,7 +50,7 @@ Use **Settings** to export an encrypted `.tramebackup` and import it on the othe
 
 ## Help other viewers
 
-[Share Trame](https://trame-14d.pages.dev/) or [report a compatibility issue](https://github.com/JeremySomsouk/trame/issues/new). Include your device model, OS and Trame versions, player engine and steps to reproduce. Leave out playlist URLs, QR codes and credentials.
+[Share Trame](https://trametv.pages.dev/) or [report a compatibility issue](https://github.com/JeremySomsouk/trame/issues/new). Include your device model, OS and Trame versions, player engine and steps to reproduce. Leave out playlist URLs, QR codes and credentials.
 
 ## Architecture
 

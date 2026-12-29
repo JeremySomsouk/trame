@@ -29,17 +29,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.text.TextUtils
 import android.util.Rational
-import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -47,7 +43,6 @@ import android.widget.*
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.util.concurrent.Executors
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.videolan.libvlc.MediaPlayer.Event
 
@@ -102,6 +97,9 @@ class PlayerActivity : Activity() {
     private var useVLC = true
     private var fullscreen = false
     private var locked = false
+    private var touch: PlayerTouch? = null
+    private var boosted = false
+    private val effectiveSpeed get() = if (boosted) 2f else playbackSpeed
     private var playbackSpeed = 1f
     private lateinit var picture: FrameLayout
     private var framing = VideoFraming()
@@ -254,6 +252,7 @@ class PlayerActivity : Activity() {
                     updatePipParams()
                 }
                 override fun onPause() {
+                    touch?.cancel()
                     val p: MediaController.MediaPlayerControl = compatibility ?: video
                     if (p.canPause()) p.pause()
                     updateMediaSession()
@@ -488,11 +487,23 @@ class PlayerActivity : Activity() {
             }
             syncTvOverlayBack()
         }
-        controls.setSpeed(playbackSpeed)
+        controls.setSpeed(effectiveSpeed)
         controls.setBottomActions(
             listOf(trackButton, channelsButton, previousButton, nextEpisodeButton, framingButton, switchPlayer),
             fullscreenButton
         )
+        hudLabel = label("", 15f, paper, bold = true).apply {
+            pad(18, 10)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xF020222A.toInt(), 0xF514151A.toInt())
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), 0x28FFFFFF)
+            }
+            elevation = dp(12).toFloat()
+            visibility = View.GONE
+        }
         screen.addView(View(this).apply {
             contentDescription = tr("Afficher ou masquer les commandes de lecture")
             isFocusable = !isTv()
@@ -505,18 +516,6 @@ class PlayerActivity : Activity() {
                     if (controls.visibility == View.VISIBLE) controls.hide() else controls.show()
                 }
             }
-            val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(event: MotionEvent) = true
-
-                override fun onSingleTapConfirmed(event: MotionEvent) = performClick()
-
-                override fun onDoubleTapEvent(event: MotionEvent): Boolean {
-                    if (!locked && ready && event.actionMasked == MotionEvent.ACTION_UP) {
-                        controls.skip(if (event.x < width / 2f) -10_000 else 10_000)
-                    }
-                    return true
-                }
-            })
             val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 private var cropUnlocked = false
                 private var cropOvershoot = 1f
@@ -562,85 +561,25 @@ class PlayerActivity : Activity() {
                 isQuickScaleEnabled = false
                 isStylusScaleEnabled = false
             }
-            val audioMgr = context.getSystemService(AudioManager::class.java)
-            val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-            var multiTouch = false
-            var dragMode = 0 // 0=none, 1=brightness, 2=volume
-            var downX = 0f
-            var downY = 0f
-            var startBrightness = 0.5f
-            var startVolume = 0
-            setOnTouchListener { _, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        multiTouch = false
-                        dragMode = 0
-                        downX = event.x
-                        downY = event.y
-                        val currentB = window.attributes.screenBrightness
-                        startBrightness = if (currentB >= 0f) currentB else {
-                            runCatching {
-                                Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
-                            }.getOrDefault(0.5f).coerceIn(0.05f, 1f)
-                        }
-                        startVolume = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    }
-                    MotionEvent.ACTION_POINTER_DOWN -> if (!multiTouch) {
-                        multiTouch = true
-                        dragMode = 0
-                        val cancel = MotionEvent.obtain(event)
-                        cancel.action = MotionEvent.ACTION_CANCEL
-                        gestures.onTouchEvent(cancel)
-                        cancel.recycle()
-                    }
-                    MotionEvent.ACTION_MOVE -> if (!locked && !multiTouch && ready && height > 0) {
-                        val dx = event.x - downX
-                        val dy = event.y - downY
-                        if (dragMode == 0 && abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.3f) {
-                            dragMode = if (downX < width / 2f) 1 else 2
-                            val cancel = MotionEvent.obtain(event)
-                            cancel.action = MotionEvent.ACTION_CANCEL
-                            gestures.onTouchEvent(cancel)
-                            cancel.recycle()
-                        }
-                        if (dragMode == 1) {
-                            val nextB = (startBrightness - dy / (height * 0.65f)).coerceIn(0.05f, 1f)
-                            window.attributes = window.attributes.apply { screenBrightness = nextB }
-                            showHud("${tr("Luminosité")} ${(nextB * 100).roundToInt()} %")
-                            return@setOnTouchListener true
-                        } else if (dragMode == 2) {
-                            val maxVol = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                            val delta = (-dy / (height * 0.65f) * maxVol).roundToInt()
-                            val nextVol = (startVolume + delta).coerceIn(0, maxVol)
-                            audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
-                            showHud("${tr("Volume")} ${(nextVol * 100f / maxVol).roundToInt()} %")
-                            return@setOnTouchListener true
-                        }
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragMode != 0) {
-                        dragMode = 0
-                        mainHandler.removeCallbacks(hideHud)
-                        mainHandler.postDelayed(hideHud, 900)
-                        return@setOnTouchListener true
-                    }
+            val listener = PlayerTouch(
+                this@PlayerActivity, this, pinch,
+                player = { if (ready && !locked) compatibility ?: video else null },
+                boost = { enabled ->
+                    boosted = enabled
+                    applySpeed()
+                    updateMediaSession()
+                },
+                hud = hudLabel,
+                feedback = ::showHud,
+                dismiss = {
+                    mainHandler.removeCallbacks(hideHud)
+                    mainHandler.postDelayed(hideHud, 800)
                 }
-                pinch.onTouchEvent(event)
-                if (!multiTouch) gestures.onTouchEvent(event)
-                true
-            }
+            )
+            touch = listener
+            setOnTouchListener(listener)
         }, FrameLayout.LayoutParams(-1, -1))
-        hudLabel = label("", 15f, paper, bold = true).apply {
-            pad(18, 10)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xF020222A.toInt(), 0xF514151A.toInt())
-            ).apply {
-                cornerRadius = dp(20).toFloat()
-                setStroke(dp(1).coerceAtLeast(1), 0x28FFFFFF)
-            }
-            elevation = dp(12).toFloat()
-            visibility = View.GONE
-        }
+        touch?.let { screen.addView(it.gauge) }
         screen.addView(hudLabel, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         upNextCard = column().apply {
             background = GradientDrawable(
@@ -920,6 +859,7 @@ class PlayerActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        touch?.cancel()
         framing = VideoFraming()
         applyFraming()
         video.requestLayout()
@@ -1013,6 +953,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun releasePlayer() {
+        touch?.cancel()
         mainHandler.removeCallbacks(onDemandStartupTimeout)
         mainHandler.removeCallbacks(progressTick)
         if (::picture.isInitialized) picture.keepScreenOn = false
@@ -1173,6 +1114,7 @@ class PlayerActivity : Activity() {
         if (targetIndex !in channelUrls.indices || channelUrls[targetIndex] == uri.toString()) return
         openingAt = android.os.SystemClock.elapsedRealtime()
         controls.cancelSeek()
+        touch?.cancel()
         previousChannel = channelIndex
         mainHandler.removeCallbacks(hideHud)
         hideHud.run()
@@ -1358,6 +1300,7 @@ class PlayerActivity : Activity() {
     private fun hasNextEpisode(): Boolean = episodeIndex >= 0 && episodeIndex + 1 < episodeUrls.size
 
     private fun playEpisodeAt(targetIndex: Int) {
+        touch?.cancel()
         controls.cancelSeek()
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(resetReconnectCounter)
@@ -1416,20 +1359,21 @@ class PlayerActivity : Activity() {
     }
 
     private fun applySpeed() {
-        controls.setSpeed(playbackSpeed)
+        controls.setSpeed(effectiveSpeed)
         if (useVLC) {
-            compatibility?.setSpeed(playbackSpeed)
+            compatibility?.setSpeed(effectiveSpeed)
         } else {
             val sp = systemPlayer ?: return
             runCatching {
                 val wasPlaying = sp.isPlaying
-                sp.playbackParams = sp.playbackParams.setSpeed(playbackSpeed)
+                sp.playbackParams = sp.playbackParams.setSpeed(effectiveSpeed)
                 if (!wasPlaying && sp.isPlaying) sp.pause()
             }
         }
     }
 
     private fun setLocked(lock: Boolean) {
+        if (lock) touch?.cancel()
         locked = lock
         if (lock) {
             controls.hide()
@@ -1638,7 +1582,7 @@ class PlayerActivity : Activity() {
         mediaSession.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(actions)
-                .setState(stateCode, pos, if (player.isPlaying) playbackSpeed else 0f)
+                .setState(stateCode, pos, if (player.isPlaying) effectiveSpeed else 0f)
                 .build()
         )
     }
@@ -2038,6 +1982,7 @@ class PlayerActivity : Activity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        touch?.cancel()
         framing = VideoFraming()
         if (isInPictureInPictureMode) {
             controls.hide()
@@ -2081,6 +2026,7 @@ class PlayerActivity : Activity() {
         updatePipParams()
     }
     override fun onPause() {
+        touch?.cancel()
         if (!isInMultiWindowMode && !isInPictureInPictureMode) pausePlayback()
         super.onPause()
     }
@@ -2149,6 +2095,7 @@ class PlayerActivity : Activity() {
         super.onStop()
     }
     override fun onDestroy() {
+        touch?.cancel()
         mainHandler.removeCallbacks(hideBanner)
         mainHandler.removeCallbacks(sleepAction)
         mainHandler.removeCallbacks(progressTick)

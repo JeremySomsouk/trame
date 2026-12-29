@@ -419,6 +419,8 @@ class PlayerActivity : Activity() {
         screen = FrameLayout(this)
         root.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
         picture = FrameLayout(this).apply {
+            // The video surfaces sit behind the TV controls and must never take D-pad focus.
+            if (isTv()) descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
             clipChildren = true
             clipToPadding = true
         }
@@ -786,7 +788,6 @@ class PlayerActivity : Activity() {
             recordPlayback()
             controls.bind(video)
             controls.show()
-            if (isTv() && !locked) controls.focusPlay()
             scheduleProgressUpdates()
             updateMediaSession()
             updatePipParams()
@@ -1795,7 +1796,6 @@ class PlayerActivity : Activity() {
                         recordPlayback()
                         if (first && !locked) {
                             controls.show()
-                            if (isTv()) controls.focusPlay()
                         } else {
                             controls.playbackChanged()
                         }
@@ -1879,12 +1879,20 @@ class PlayerActivity : Activity() {
             val tv = isTv()
             if (tv && controls.isShowing() && event.keyCode in dpadKeys) {
                 controls.resetHideTimer()
+                // Down returns from the header or Up Next. Preserve their other keys,
+                // but recover any D-pad input if no interactive overlay owns focus.
+                val down = event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                val otherOverlayFocused = topOverlay.hasFocus() || upNextCard.hasFocus()
+                if (controls.findFocus()?.isEnabled != true && (down || !otherOverlayFocused)) {
+                    controls.focusPlay()
+                    return true
+                }
             }
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                     if (!controls.isShowing()) {
                         controls.show()
-                        controls.focusPlay()
+                        if (!tv) controls.focusPlay()
                         return true
                     }
                 }
@@ -1906,7 +1914,7 @@ class PlayerActivity : Activity() {
                             switchChannel(-1)
                         } else {
                             controls.show()
-                            controls.focusPlay()
+                            if (!tv) controls.focusPlay()
                         }
                         return true
                     }
@@ -1917,7 +1925,7 @@ class PlayerActivity : Activity() {
                             switchChannel(1)
                         } else {
                             controls.show()
-                            controls.focusPlay()
+                            if (!tv) controls.focusPlay()
                         }
                         return true
                     }

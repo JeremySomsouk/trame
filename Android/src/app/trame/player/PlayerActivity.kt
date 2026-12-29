@@ -260,6 +260,7 @@ class PlayerActivity : Activity() {
                     updatePipParams()
                 }
                 override fun onSeekTo(pos: Long) {
+                    if (::controls.isInitialized) controls.cancelSeek()
                     val p: MediaController.MediaPlayerControl = compatibility ?: video
                     p.seekTo(pos.toInt().coerceAtLeast(0))
                     updateMediaSession()
@@ -284,7 +285,7 @@ class PlayerActivity : Activity() {
         }
         bar = row().apply {
             if (isTv()) {
-                setPadding(dp(28), dp(20), dp(28), dp(10))
+                setPadding(dp(36), dp(22), dp(36), dp(18))
             } else {
                 pad(14, 6)
             }
@@ -296,13 +297,16 @@ class PlayerActivity : Activity() {
             glassSurface(22, 0x32ffffff)
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(10) })
         val details = column().apply { pad(4, 0) }
-        titleLabel = label(intent.getStringExtra("title").orEmpty(), 16f, bold = true)
+        titleLabel = label(intent.getStringExtra("title").orEmpty(), if (isTv()) 22f else 16f, bold = true)
         epgLabel = label("", 12.5f, coral, bold = true).apply {
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
             visibility = View.GONE
         }
-        val source = label(InterfaceLanguage.sourceName(intent.getStringExtra("source").orEmpty()), 12f, muted)
+        val sourceName = InterfaceLanguage.sourceName(intent.getStringExtra("source").orEmpty())
+        val subtitle = if (isLiveStream) listOf(tr("Direct"), sourceName).filter { it.isNotBlank() }.joinToString("  ·  ")
+            else sourceName
+        val source = label(subtitle, if (isTv()) 14f else 12f, if (isLiveStream) coral else muted)
         for (line in listOf(titleLabel, source)) {
             if (line.text.isEmpty()) continue
             line.isSingleLine = true
@@ -374,7 +378,7 @@ class PlayerActivity : Activity() {
         }
 
         tracks = PlaybackTracks(this, state)
-        trackButton = pillAction(R.drawable.ic_tracks, tr("Audio / ST")) {
+        trackButton = pillAction(R.drawable.ic_tracks, if (isTv()) tr("Audio et sous-titres") else tr("Audio / ST")) {
             if (useVLC) compatibility?.tracks(trackButton) { pickSubtitleFile() } else tracks.showMenu(trackButton)
         }.apply {
             contentDescription = tr("Audio et sous-titres")
@@ -476,7 +480,7 @@ class PlayerActivity : Activity() {
             topOverlay.visibility = if (!locked && (!ready || showing)) View.VISIBLE else View.GONE
             if (::upNextCard.isInitialized) {
                 val lp = upNextCard.layoutParams as? FrameLayout.LayoutParams
-                val targetBottom = dp(if (showing) (if (isTv()) 222 else 204) else (if (isTv()) 32 else 88))
+                val targetBottom = dp(if (showing) (if (isTv()) 244 else 212) else (if (isTv()) 32 else 88))
                 if (lp != null && lp.bottomMargin != targetBottom) {
                     lp.bottomMargin = targetBottom
                     upNextCard.layoutParams = lp
@@ -486,7 +490,7 @@ class PlayerActivity : Activity() {
         }
         controls.setSpeed(playbackSpeed)
         controls.setBottomActions(
-            listOf(previousButton, trackButton, framingButton, nextEpisodeButton, channelsButton, switchPlayer),
+            listOf(trackButton, channelsButton, previousButton, nextEpisodeButton, framingButton, switchPlayer),
             fullscreenButton
         )
         screen.addView(View(this).apply {
@@ -903,9 +907,9 @@ class PlayerActivity : Activity() {
         framingButton.text = label
         val active = displayMode != DisplayMode.FIT
         if (active) {
-            framingButton.pillSurface(0x3aff967a, 0x80ff967a.toInt(), 18)
+            framingButton.pillSurface(0x3aff967a, 0x80ff967a.toInt(), 12)
         } else {
-            framingButton.glassSurface(18, 0x30ffffff)
+            framingButton.surface(0x18ffffff, 12)
         }
         val tint = if (active) coral else paper
         framingButton.setTextColor(tint)
@@ -1168,6 +1172,7 @@ class PlayerActivity : Activity() {
     private fun switchToChannel(targetIndex: Int) {
         if (targetIndex !in channelUrls.indices || channelUrls[targetIndex] == uri.toString()) return
         openingAt = android.os.SystemClock.elapsedRealtime()
+        controls.cancelSeek()
         previousChannel = channelIndex
         mainHandler.removeCallbacks(hideHud)
         hideHud.run()
@@ -1353,6 +1358,7 @@ class PlayerActivity : Activity() {
     private fun hasNextEpisode(): Boolean = episodeIndex >= 0 && episodeIndex + 1 < episodeUrls.size
 
     private fun playEpisodeAt(targetIndex: Int) {
+        controls.cancelSeek()
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(resetReconnectCounter)
         liveReconnectAttempts = 0
@@ -1387,6 +1393,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun playPreviousEpisode() {
+        controls.cancelSeek()
         val player: MediaController.MediaPlayerControl = compatibility ?: video
         if (ready && player.currentPosition > 5_000) {
             player.seekTo(0)
@@ -1865,8 +1872,8 @@ class PlayerActivity : Activity() {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_MEDIA_PLAY -> player.start()
                     KeyEvent.KEYCODE_MEDIA_PAUSE -> if (player.canPause()) player.pause()
-                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> controls.skipBy(10_000)
-                    KeyEvent.KEYCODE_MEDIA_REWIND -> controls.skipBy(-10_000)
+                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> controls.skip(10_000)
+                    KeyEvent.KEYCODE_MEDIA_REWIND -> controls.skip(-10_000)
                     KeyEvent.KEYCODE_MEDIA_NEXT -> if (hasNextEpisode()) playNextEpisode()
                     KeyEvent.KEYCODE_MEDIA_PREVIOUS -> playPreviousEpisode()
                     else -> if (!player.isPlaying) player.start() else if (player.canPause()) player.pause()
@@ -1877,6 +1884,8 @@ class PlayerActivity : Activity() {
         }
         if (ready && !locked && event.action == KeyEvent.ACTION_DOWN) {
             val tv = isTv()
+            if (tv && !controls.isShowing() && upNextCard.hasFocus() && event.keyCode in dpadKeys &&
+                event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return super.dispatchKeyEvent(event)
             if (tv && controls.isShowing() && event.keyCode in dpadKeys) {
                 controls.resetHideTimer()
                 // Down returns from the header or Up Next. Preserve their other keys,
@@ -1930,18 +1939,13 @@ class PlayerActivity : Activity() {
                         return true
                     }
                 }
-                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    val shouldSkip = if (tv) !controls.isShowing() else !controls.hasFocus()
-                    if (shouldSkip) {
-                        controls.skipBy(-10_000)
-                        controls.show()
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (tv && !controls.isShowing()) {
+                        controls.seekWithRemote(event)
                         return true
                     }
-                }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    val shouldSkip = if (tv) !controls.isShowing() else !controls.hasFocus()
-                    if (shouldSkip) {
-                        controls.skipBy(10_000)
+                    if (!tv && !controls.hasFocus()) {
+                        controls.skip(if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -10_000 else 10_000)
                         controls.show()
                         return true
                     }

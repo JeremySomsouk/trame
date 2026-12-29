@@ -66,6 +66,10 @@ run_jvm_test "XtreamUrlTest" "app.trame.player.XtreamUrlTestKt" \
   Android/src/app/trame/player/XtreamUrl.kt \
   Android/tests/XtreamUrlTest.kt
 
+run_jvm_test "RemoteSeekTest" "app.trame.player.RemoteSeekTestKt" \
+  Android/src/app/trame/player/RemoteSeek.kt \
+  Android/tests/RemoteSeekTest.kt
+
 run_jvm_test "ResumeSeekTest" "app.trame.player.ResumeSeekTestKt" \
   Android/src/app/trame/player/ResumeSeek.kt \
   Android/tests/ResumeSeekTest.kt

@@ -61,6 +61,7 @@ internal class SeekController(
     private val speedButton = context.action("1×") { showSpeedMenu() }
     private val utilityScrollRow = context.row()
     private val utilityScroller = HorizontalScrollView(context).apply {
+        if (context.isTv()) isFocusable = false
         isHorizontalScrollBarEnabled = false
         clipChildren = false
         clipToPadding = false
@@ -92,6 +93,7 @@ internal class SeekController(
         )
         isClickable = true
         if (context.isTv()) {
+            isFocusable = false
             setPadding(context.dp(28), context.dp(18), context.dp(28), context.dp(22))
         } else {
             setPadding(context.dp(14), context.dp(16), context.dp(14), context.dp(12))
@@ -198,6 +200,7 @@ internal class SeekController(
 
     fun focusPlay() {
         post {
+            if (!isShowing()) return@post
             if (play.isEnabled && play.requestFocus()) return@post
             findFirstFocusable()?.requestFocus()
         }
@@ -344,9 +347,11 @@ internal class SeekController(
 
     fun show(timeout: Int = if (context.isTv()) 5000 else 3500) {
         if (player == null) return
+        val opening = !isShowing()
         visibility = View.VISIBLE
         onShown(true)
         playbackChanged()
+        if (opening && context.isTv()) focusPlay()
         scheduleHide(timeout)
     }
 

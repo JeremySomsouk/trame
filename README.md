@@ -29,8 +29,6 @@ Browse seasons without leaving the player. Long-press an episode to change watch
 
 On touchscreens, double-tap the middle to play or pause and either side to skip in 10-second steps. Hold for 2×, swipe horizontally to seek, swipe vertically for brightness (left) or volume (right), and pinch to zoom. Toggle gestures individually in **More options**. Tap the duration to show remaining time. Compatible local videos on Android 8.1+ support frame previews. Remote streams use timestamps to avoid a second video connection.
 
-See the [local build and device checks](docs/MERGE-ANDROID-PLAYER.md) for the signed Android release.
-
 ## 0.9.4 QA build
 
 Android skips rebuilding unchanged playlists, checks Xtream categories independently and can refresh two different hosts at once. Mac saves successful refresh dates across restarts and keeps the filtered library available during catalog updates. Live TV switches release the Android UI thread while VLC stops the old stream.

@@ -37,7 +37,14 @@ internal class SeekController(
         remote.take()?.let { player?.seekTo(it) }
     }
     private var displayedSecond = -1
-    private var displayedDuration = -1
+    var preview: (Int) -> Unit = {}
+    private val prefs = context.getSharedPreferences("trame", Context.MODE_PRIVATE)
+    private val endLabel = context.label("", 13f, paper).apply {
+        isSingleLine = true
+        gravity = Gravity.CENTER
+    }
+    private val clock = android.text.format.DateFormat.getTimeFormat(context)
+    private var lastMinute = -1L
     private val elapsed = context.label("0:00", if (tv) 16f else 13f, paper, bold = true).apply {
         isSingleLine = true
         fontFeatureSettings = "tnum"
@@ -131,7 +138,21 @@ internal class SeekController(
 
         timeline.addView(elapsed)
         timeline.addView(bar, LayoutParams(0, context.dp(if (tv) 44 else 48), 1f))
+        total.apply {
+            if (!tv) {
+                minimumHeight = context.dp(48)
+                minimumWidth = context.dp(48)
+                gravity = Gravity.CENTER
+                setOnClickListener {
+                    prefs.edit().putBoolean("remaining", !prefs.getBoolean("remaining", false)).apply()
+                    playbackChanged()
+                    resetHideTimer()
+                }
+            }
+        }
         timeline.addView(total)
+        if (tv) timeline.addView(endLabel, LayoutParams(-2, -2).apply { marginStart = context.dp(12) })
+        else addView(endLabel, LayoutParams(-1, -2))
         addView(timeline)
         bar.progressTintList = ColorStateList.valueOf(coral)
         bar.progressBackgroundTintList = ColorStateList.valueOf(0x60ffffff)
@@ -195,6 +216,7 @@ internal class SeekController(
                 if (!fromUser) return
                 val target = target()
                 showPosition(target)
+                if (dragging) preview(target)
                 if (!dragging) player?.seekTo(target) // Keyboard and accessibility actions.
             }
             override fun onStopTrackingTouch(view: SeekBar) {
@@ -394,6 +416,7 @@ internal class SeekController(
         if (visibility != View.VISIBLE) show()
         val position = remote.move(current.currentPosition, delta, length)
         if (tv) {
+            preview(position)
             // Coalesce remote repeats so VLC only buffers the final destination.
             removeCallbacks(applySeek)
             postDelayed(applySeek, 220L)
@@ -415,6 +438,11 @@ internal class SeekController(
         if (player == null) return
         val opening = !isShowing()
         visibility = View.VISIBLE
+        if (opening && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            alpha = 0f
+            translationY = context.dp(10).toFloat()
+            animate().alpha(1f).translationY(0f).setDuration(150).start()
+        }
         onShown(true)
         playbackChanged()
         if (opening && tv) {
@@ -433,6 +461,9 @@ internal class SeekController(
     fun hide() {
         removeCallbacks(applySeek)
         applySeek.run()
+        animate().cancel()
+        alpha = 1f
+        translationY = 0f
         onShown(false)
         visibility = View.GONE
         dragging = false
@@ -473,10 +504,7 @@ internal class SeekController(
             transport.visibility = if (play.visibility == VISIBLE) VISIBLE else GONE
             play.alpha = if (play.isEnabled) 1f else 0.38f
         }
-        if (duration != displayedDuration) {
-            total.text = if (duration > 0) time(duration) else "—"
-            displayedDuration = duration
-        }
+        endLabel.visibility = if (seekable) VISIBLE else GONE
         if (!dragging && remote.pending == null) {
             val position = current.currentPosition.coerceAtLeast(0)
             showPosition(position)
@@ -486,6 +514,18 @@ internal class SeekController(
     }
 
     private fun showPosition(position: Int) {
+        val remaining = (duration - position).coerceAtLeast(0)
+        val value = when {
+            duration <= 0 -> "—"
+            prefs.getBoolean("remaining", false) -> "−" + time(remaining)
+            else -> time(duration)
+        }
+        if (total.text != value) total.text = value
+        val end = endTimeMs(System.currentTimeMillis(), remaining, currentSpeed)
+        if (lastMinute != end / 60_000L) {
+            lastMinute = end / 60_000L
+            endLabel.text = tr("Fin à {0}", clock.format(java.util.Date(end)))
+        }
         val second = position / 1000
         if (displayedSecond != second) {
             elapsed.text = time(position)

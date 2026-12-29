@@ -453,6 +453,10 @@ pub(crate) fn episodes_from_reader(
             season,
             number,
             url: server.stream("series", id, extension(raw.container_extension.as_deref())),
+            poster: raw.info.as_ref().and_then(|info| {
+                crate::poster_url(&server.api, info.movie_image.as_deref())
+                    .or_else(|| crate::poster_url(&server.api, info.cover.as_deref()))
+            }),
             plot: ep_plot,
             duration: ep_duration,
         });
@@ -690,6 +694,10 @@ impl SeasonEpisodes {
 #[derive(Deserialize)]
 struct EpisodeInfo {
     #[serde(default, deserialize_with = "optional_field")]
+    movie_image: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    cover: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
     plot: Option<String>,
     #[serde(default, deserialize_with = "optional_field")]
     description: Option<String>,
@@ -722,6 +730,8 @@ pub struct Episode {
     pub plot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poster: Option<Url>,
 }
 
 #[cfg(test)]
@@ -807,11 +817,15 @@ mod tests {
     #[test]
     fn reads_flat_and_indexed_episode_lists() {
         let endpoint = "https://example.test/panel/player_api.php?username=user&password=pass";
-        let response = br#"{"episodes":[[{"id":4,"info":{"plot":"  <b>Pilot</b> recap  ","duration":"00:45:00"}}],{"0":{"id":5,"info":{"plot":"N/A"}}},{"id":6,"season":"2"}]}"#;
+        let response = br#"{"episodes":[[{"id":4,"info":{"movie_image":"frames/4.jpg","plot":"  <b>Pilot</b> recap  ","duration":"00:45:00"}}],{"0":{"id":5,"info":{"plot":"N/A"}}},{"id":6,"season":"2"}]}"#;
         let entries = episodes(endpoint, response).unwrap();
         assert_eq!(
             entries.iter().map(|entry| entry.season).collect::<Vec<_>>(),
             [1, 2, 0]
+        );
+        assert_eq!(
+            entries[2].poster.as_ref().unwrap().as_str(),
+            "https://example.test/panel/frames/4.jpg"
         );
         assert_eq!(entries[2].plot.as_deref(), Some("Pilot recap"));
         assert_eq!(entries[2].duration.as_deref(), Some("00:45:00"));

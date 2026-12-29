@@ -2652,6 +2652,7 @@ class MainActivity : Activity() {
                 ) { dialog ->
                     fun launchEpisode(globalIndex: Int) {
                         val ep = episodes[globalIndex]
+                        EpisodeShelf.remember(logicalSeriesUrl, episodes, item.poster)
                         dialog.dismiss()
                         play(
                             url = ep.url,

@@ -16,18 +16,33 @@ import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal val touchSettings = listOf(
+    "tapCenter" to "Double tap au centre", "tapSide" to "Double tap latéral",
+    "holdSpeed" to "Appui long 2×", "swipeTime" to "Glissement horizontal",
+    "swipeLight" to "Luminosité", "swipeVolume" to "Volume", "pinchZoom" to "Zoom"
+)
+
 internal class PlayerTouch(
     private val host: Activity,
     private val surface: View,
     private val pinch: ScaleGestureDetector,
     private val player: () -> MediaPlayerControl?,
     private val boost: (Boolean) -> Unit,
+    private val preview: (Int) -> Unit,
     private val hud: TextView,
     private val feedback: (String) -> Unit,
     private val dismiss: () -> Unit
 ) : View.OnTouchListener {
     private enum class Mode { IDLE, TAP, PINCH, SPEED, LIGHT, VOLUME, SEEK }
     private var mode = Mode.IDLE
+    private val prefs = host.getSharedPreferences("trame", Activity.MODE_PRIVATE)
+    private fun enabled(key: String) = prefs.getBoolean(key, true)
+    private var queuedTap: Int? = null
+    private val commitTap = Runnable {
+        val ms = queuedTap
+        queuedTap = null
+        if (ms != null) player()?.seekTo(ms)
+    }
     private val audio = host.getSystemService(AudioManager::class.java)
     private val slop = ViewConfiguration.get(host).scaledTouchSlop
     private val timeout = ViewConfiguration.getDoubleTapTimeout().toLong()
@@ -62,6 +77,8 @@ internal class PlayerTouch(
 
     fun cancel() {
         surface.removeCallbacks(hold)
+        surface.removeCallbacks(commitTap)
+        queuedTap = null
         clearTaps()
         if (mode == Mode.SPEED) boost(false)
         if (mode == Mode.SPEED || mode == Mode.SEEK) dismiss()
@@ -72,7 +89,7 @@ internal class PlayerTouch(
     }
 
     override fun onTouch(v: View, event: MotionEvent): Boolean {
-        pinch.onTouchEvent(event)
+        if (enabled("pinchZoom")) pinch.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 x = event.x
@@ -81,7 +98,7 @@ internal class PlayerTouch(
                 if (previous != touchZone(x / v.width)) clearTaps()
                 surface.removeCallbacks(single)
                 surface.removeCallbacks(expire)
-                surface.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                if (enabled("holdSpeed")) surface.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 cancel()
@@ -115,6 +132,10 @@ internal class PlayerTouch(
             surface.performClick()
             return
         }
+        if (!enabled(if (zone == TouchZone.CENTER) "tapCenter" else "tapSide")) {
+            surface.performClick()
+            return
+        }
         if (previous == null) {
             previous = zone
             surface.postDelayed(single, timeout)
@@ -137,7 +158,9 @@ internal class PlayerTouch(
             return
         }
         val (position, delta) = seek.step(zone, media.currentPosition, duration)
-        media.seekTo(position)
+        surface.removeCallbacks(commitTap)
+        queuedTap = position
+        surface.postDelayed(commitTap, 240)
         flash(signed(delta))
         surface.postDelayed(expire, 500)
     }
@@ -161,13 +184,16 @@ internal class PlayerTouch(
             surface.removeCallbacks(hold)
             clearTaps()
             if (abs(dx) > abs(dy)) {
+                if (!enabled("swipeTime")) { mode = Mode.IDLE; return }
                 mode = Mode.SEEK
                 start = media.currentPosition
             } else if (x < surface.width / 2f) {
+                if (!enabled("swipeLight")) { mode = Mode.IDLE; return }
                 mode = Mode.LIGHT
                 brightness = host.window.attributes.screenBrightness.takeIf { it >= 0f }
                     ?: (Settings.System.getInt(host.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f)
             } else {
+                if (!enabled("swipeVolume")) { mode = Mode.IDLE; return }
                 mode = Mode.VOLUME
                 volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
             }
@@ -182,6 +208,7 @@ internal class PlayerTouch(
                 }
                 val next = seek.scrub(start, dx / surface.width, duration)
                 target = next
+                preview(next)
                 feedback("${clock(next)}   ${signed(next - start)}")
             }
             Mode.LIGHT -> {

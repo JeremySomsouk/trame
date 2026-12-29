@@ -512,6 +512,25 @@ internal class CompatibilityPlayer(
     override fun canSeekForward(): Boolean = !unavailable && player.isSeekable
     override fun getAudioSessionId(): Int = 0
 
+    fun diagnostics(): String = buildList {
+        add("VLC")
+        if (unavailable) return@buildList
+        player.currentVideoTrack?.let { v ->
+            add("${v.width} × ${v.height}  ·  ${v.codec}")
+            if (v.frameRateDen > 0 && v.frameRateNum > 0)
+                add("%.3f fps".format(v.frameRateNum.toFloat() / v.frameRateDen))
+            if (v.bitrate > 0) add("%.2f Mb/s".format(v.bitrate / 1e6))
+        }
+        player.media?.let { m ->
+            try {
+                for (i in 0 until m.trackCount) {
+                    val audio = m.getTrack(i) as? IMedia.AudioTrack ?: continue
+                    if (audio.id == player.audioTrack) add("${audio.codec}  ·  ${audio.channels} ch  ·  ${audio.rate} Hz")
+                }
+            } finally { m.release() }
+        }
+    }.joinToString("\n")
+
     private fun applyTvFrameRate() {
         if (closed || android.os.Build.VERSION.SDK_INT < 30 || !context.isTv()) return
         val vt = runCatching { player.currentVideoTrack }.getOrNull() ?: return

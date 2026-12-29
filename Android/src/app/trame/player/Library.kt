@@ -1283,6 +1283,16 @@ internal class Library private constructor(private val app: Context) :
         buildMap { while (rows.moveToNext()) put(rows.getLong(0), rows.getLong(1)) }
     }
 
+    fun channelActivity(urls: List<String>): Map<String, ChannelActivity> = buildMap {
+        for (batch in urls.chunked(400)) {
+            val marks = batch.joinToString(",") { "?" }
+            readableDatabase.rawQuery("SELECT url,favorite,played FROM activity WHERE url IN ($marks)",
+                batch.toTypedArray()).use { rows ->
+                while (rows.moveToNext()) put(rows.getString(0), ChannelActivity(rows.getInt(1) != 0, rows.getLong(2)))
+            }
+        }
+    }
+
     fun titleByUrl(url: String): Title? {
         val key = XtreamUrl.redact(url)
         return readableDatabase.rawQuery(

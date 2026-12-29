@@ -28,3 +28,14 @@ internal fun List<EpgProgram>.nowNext(time: Long = System.currentTimeMillis()): 
     return EpgNowNext(schedule.firstOrNull { it.startMs <= time },
         schedule.firstOrNull { it.startMs > time }, schedule)
 }
+
+internal const val GUIDE_SLOT = 30 * 60 * 1000L
+
+/** Show a programme once if it spans both half-hour columns. */
+internal fun List<EpgProgram>.guideSlots(start: Long): Pair<String, String> {
+    fun titles(at: Long) = filter { it.startMs < at + GUIDE_SLOT && it.endMs > at }
+    val first = titles(start)
+    val second = titles(start + GUIDE_SLOT)
+    fun summary(items: List<EpgProgram>) = items.joinToString(" · ") { it.title }.ifEmpty { "—" }
+    return summary(first) to if (first.isNotEmpty() && first == second) "→" else summary(second)
+}

@@ -12,6 +12,13 @@ fun main() {
     check(keys[guideName(" Regional TV+ ")] == "two")
     check(keys["regional tv"] == null)
 
+    val block = listOf(EpgProgram("Film", null, 0, GUIDE_SLOT * 2))
+    check(block.guideSlots(0) == ("Film" to "→"))
+    check(block.guideSlots(GUIDE_SLOT) == ("Film" to "—"))
+    check(block.guideSlots(GUIDE_SLOT * 2) == ("—" to "—"))
+    val split = listOf(EpgProgram("A", null, 0, GUIDE_SLOT), EpgProgram("B", null, GUIDE_SLOT, GUIDE_SLOT * 2))
+    check(split.guideSlots(0) == ("A" to "B"))
+
     val news = EpgProgram("News", null, 100, 200)
     val sport = EpgProgram("Sport", null, 200, 300)
     val schedule = listOf(news, sport)

@@ -66,6 +66,10 @@ run_jvm_test "XtreamUrlTest" "app.trame.player.XtreamUrlTestKt" \
   Android/src/app/trame/player/XtreamUrl.kt \
   Android/tests/XtreamUrlTest.kt
 
+run_jvm_test "CinemaTest" "app.trame.player.CinemaTestKt" \
+  Android/src/app/trame/player/Cinema.kt \
+  Android/tests/CinemaTest.kt
+
 run_jvm_test "TouchSeekTest" "app.trame.player.TouchSeekTestKt" \
   Android/src/app/trame/player/TouchSeek.kt \
   Android/tests/TouchSeekTest.kt
@@ -94,7 +98,7 @@ run_jvm_test "VideoFramingTest" "app.trame.player.VideoFramingTestKt" \
 cat > "$tmp/TitleInfoStubs.kt" <<'KT'
 package app.trame.player
 internal data class Title(val name: String, val plot: String? = null, val year: Int = 0, val rating: Float = 0f)
-internal data class Episode(val url: String, val title: String, val season: Long, val plot: String? = null, val duration: String? = null)
+internal data class Episode(val url: String, val title: String, val season: Long, val plot: String? = null, val duration: String? = null, val poster: String? = null)
 KT
 run_jvm_test "TitleInfoTest" "app.trame.player.TitleInfoTestKt" \
   "$tmp/TitleInfoStubs.kt" \

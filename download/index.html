@@ -3,26 +3,87 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Download Trame for Android and Android TV.">
-  <title>Download Trame</title>
+  <title>Trame — Open-source IPTV player for Android TV, Android and macOS</title>
+  <meta name="description" content="Set up Android TV from your phone. Play M3U playlists, Xtream Codes, HLS streams and local videos with Trame. Includes VLC, XMLTV guide support and viewer profiles.">
+  <link rel="canonical" href="https://trame-14d.pages.dev/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://trame-14d.pages.dev/">
+  <meta property="og:title" content="Trame — Open-source IPTV player for Android TV, Android and Mac">
+  <meta property="og:description" content="Set up your TV from your phone. Bring your own M3U playlist, Xtream Codes account or local videos.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/JeremySomsouk/trame/main/docs/images/trame-banner.png">
+  <meta property="og:image:alt" content="Trame media player for macOS and Android">
+  <meta name="twitter:card" content="summary_large_image">
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #141216; color: #faf3ef; }
-    body { margin: 0; padding: clamp(24px, 8vw, 100px); }
-    main { max-width: 34rem; }
-    h1 { font-size: 3rem; margin: 0; }
-    p { line-height: 1.6; }
-    a { color: #ffad97; }
-    .download { display: inline-block; padding: 14px 20px; background: #ffad97; color: #211519; border-radius: 6px; font-weight: 700; }
-    a:focus-visible { outline: 3px solid white; outline-offset: 5px; }
+    body { margin: 0; background: radial-gradient(ellipse at top right, #46172b, transparent 56%); }
+    main { max-width: 46rem; margin: auto; padding: clamp(20px, 5vw, 64px); }
+    header, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; }
+    header { justify-content: space-between; margin-bottom: clamp(24px, 6vw, 60px); }
+    strong { color: #ffad97; font-size: 1.5rem; letter-spacing: -.05em; }
+    h1 { font-size: clamp(2rem, 5vw, 3.5rem); letter-spacing: -.045em; line-height: 1.09; margin: 0; }
+    h2 { font-size: 1.25rem; margin: 0 0 .4rem; }
+    p { line-height: 1.6; color: #e2d7db; margin: 0; }
+    .intro { font-size: 1.125rem; margin: 1.1rem 0 1.6rem; }
+    a, button { color: #ffad97; text-underline-offset: .2em; }
+    button { font: inherit; background: none; border: 1px solid; border-radius: 2rem; padding: .6rem 1rem; cursor: pointer; }
+    .download { padding: .85rem 1.25rem; background: #ffad97; color: #211519; border-radius: 2rem; font-weight: 700; text-decoration: none; }
+    .download:hover { background: #ffcebd; }
+    :focus-visible { outline: 3px solid white; outline-offset: 5px; }
+    .requirements { margin-top: .9rem; font-size: .9rem; }
+    section, footer { margin-top: 1.75rem; border-top: 1px solid #55434a; padding-top: 1.5rem; }
+    #status:not(:empty) { margin-bottom: 1rem; overflow-wrap: anywhere; }
+    code { overflow-wrap: anywhere; color: #ffad97; }
   </style>
 </head>
 <body>
   <main>
-    <h1>Trame</h1>
-    <p>IPTV and media player for Android and Android TV. Requires Android 8 or later.</p>
-    <p><a class="download" href="/Trame.apk">Download Android APK</a></p>
-    <p>On your TV, enter <strong>trame-14d.pages.dev/Trame.apk</strong> in your downloader. Open the APK and choose Install.</p>
-    <p><a href="https://github.com/JeremySomsouk/trame/releases/latest">Release notes and downloads</a></p>
+    <header>
+      <strong>Trame</strong>
+      <button id="share" type="button" hidden>Share Trame</button>
+    </header>
+    <p id="status" role="status"></p>
+    <h1>Open-source IPTV player for Android TV, Android and Mac</h1>
+    <p class="intro">Set up your TV from your phone. Bring your own M3U playlist, Xtream Codes account, HLS stream or local videos. Try three built-in short films without a subscription.</p>
+    <div class="actions">
+      <a class="download" href="/Trame.apk">Download Android APK</a>
+      <a href="https://github.com/JeremySomsouk/trame/releases">Find the macOS ZIP</a>
+    </div>
+    <p class="requirements">Android 8+ or macOS 14+ · <a href="https://github.com/JeremySomsouk/trame/releases/latest">Latest release and alternate download</a></p>
+    <section>
+      <h2>Skip typing on the remote</h2>
+      <p>Enter <code>trame-14d.pages.dev/Trame.apk</code> in your TV downloader and install Trame. Open <b>Settings → Set up from phone</b> on the TV. Scan the QR code with a phone on the same Wi-Fi network and enter your source details there. Keep this setup code private.</p>
+    </section>
+    <section>
+      <h2>One library, separate watch histories</h2>
+      <p>Import an XMLTV programme guide, browse live TV and pick up a series where you left off. Each profile has its own favorites and progress on this device. Trame includes VLC playback. TV channels and subscriptions are supplied by you.</p>
+    </section>
+    <footer class="actions">
+      <a href="https://github.com/JeremySomsouk/trame">Source code and guide</a>
+      <a href="https://github.com/JeremySomsouk/trame#privacy">Privacy</a>
+      <a href="https://github.com/JeremySomsouk/trame/issues">Report an issue</a>
+    </footer>
   </main>
+  <script>
+    const share = document.getElementById('share');
+    const statusLine = document.getElementById('status');
+    const url = document.querySelector('link[rel="canonical"]').href;
+    if (navigator.share || navigator.clipboard?.writeText) {
+      share.hidden = false;
+      if (!navigator.share) share.textContent = 'Copy Trame link';
+      share.addEventListener('click', async () => {
+        statusLine.textContent = '';
+        try {
+          if (navigator.share) {
+            await navigator.share({ title: document.title, url });
+          } else {
+            await navigator.clipboard.writeText(url);
+            statusLine.textContent = 'Trame link copied.';
+          }
+        } catch (error) {
+          if (error.name !== 'AbortError') statusLine.textContent = 'Share this link — ' + url;
+        }
+      });
+    }
+  </script>
 </body>
 </html>

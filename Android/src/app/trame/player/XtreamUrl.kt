@@ -21,6 +21,60 @@ internal object XtreamUrl {
     fun isLogical(url: String): Boolean =
         url.startsWith(LOGICAL_SCHEME, ignoreCase = true)
 
+    /**
+     * Returns the fixed category code (1 = LIVE, 2 = MOVIES, 3 = SERIES) for an Xtream
+     * `player_api.php` source URL, or `null` for non-Xtream URLs (such as M3U playlists).
+     */
+    fun sectionCategoryCode(url: String): Int? {
+        val trimmed = url.trim().substringBefore('#')
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
+        val schemeEnd = trimmed.indexOf("://") + 3
+        val queryIdx = trimmed.indexOf('?', schemeEnd)
+        val beforeQuery = if (queryIdx >= 0) trimmed.substring(0, queryIdx) else trimmed
+        val pathIdx = beforeQuery.indexOf('/', schemeEnd)
+        if (pathIdx < 0) return null
+        val segments = beforeQuery.substring(pathIdx).split('/').filter { it.isNotEmpty() }
+        if (segments.isEmpty() || !segments.last().equals("player_api.php", ignoreCase = true)) return null
+        val rawQuery = if (queryIdx >= 0) trimmed.substring(queryIdx + 1) else ""
+        var action: String? = null
+        for (pair in rawQuery.split('&')) {
+            if (pair.isEmpty()) continue
+            val eq = pair.indexOf('=')
+            val key = decodeQueryComponent(if (eq >= 0) pair.substring(0, eq) else pair)
+            if (key.equals("action", ignoreCase = true)) {
+                action = if (eq >= 0) decodeQueryComponent(pair.substring(eq + 1)) else ""
+            }
+        }
+        return when (action?.lowercase(Locale.ROOT)) {
+            "get_vod_streams" -> 2
+            "get_series" -> 3
+            else -> 1
+        }
+    }
+
+    /**
+     * Returns a stable `<scope>|<username>` identifier for an Xtream `player_api.php` login URL,
+     * allowing sibling sections (Live / Movies / Series) of the same account to be matched.
+     */
+    fun accountKey(url: String): String? {
+        if (sectionCategoryCode(url) == null) return null
+        val scope = scopeKey(url) ?: return null
+        val trimmed = url.trim().substringBefore('#')
+        val queryIdx = trimmed.indexOf('?')
+        if (queryIdx < 0) return null
+        for (pair in trimmed.substring(queryIdx + 1).split('&')) {
+            if (pair.isEmpty()) continue
+            val eq = pair.indexOf('=')
+            val key = decodeQueryComponent(if (eq >= 0) pair.substring(0, eq) else pair)
+            if (key.equals("username", ignoreCase = true)) {
+                val user = if (eq >= 0) decodeQueryComponent(pair.substring(eq + 1)) else ""
+                if (user.isNotEmpty()) return "$scope|$user"
+            }
+        }
+        return null
+    }
+
     fun redact(url: String): String {
         val trimmed = url.trim()
         if (trimmed.isEmpty() || isLogical(trimmed)) return trimmed

@@ -105,11 +105,14 @@ class MainActivity : Activity() {
     private var sourceId: Long? = null
     private var group = ""
     private var sources = emptyList<Source>()
+    private var sourceCategories: Map<Long, Set<Int>> = emptyMap()
     private val selected get() = sources.find { it.id == sourceId }
     private var typing = false
     private var landscape = false
     @Volatile private var busy = false
     private var syncing: Long? = null
+    @Volatile private var syncActive = false
+    @Volatile private var syncPercent: Int? = null
     private var backCallback: OnBackInvokedCallback? = null
     private var backDownHandled = false
     private var lastBackHandledMs = 0L
@@ -273,6 +276,7 @@ class MainActivity : Activity() {
             this,
             onSelect = ::navigate,
             onSelectCategory = { item ->
+                sourceId = SyncPlanning.remapSelectedSourceForCategory(syncCandidates(), sourceId, item.code)
                 category = item
                 group = ""
                 showPage()
@@ -464,20 +468,63 @@ class MainActivity : Activity() {
         }
         val rail = TvNavRail(
             this,
-            onSelectPage = ::navigate,
-            onSelectCategory = { cat ->
-                category = cat
-                group = ""
-                if (page != Page.LIBRARY) {
+            onSearch = {
+                if (page == Page.HOME) {
+                    category = Category.ALL
+                    group = ""
                     navigate(Page.LIBRARY)
+                }
+                search.post { search.showTvKeyboard() }
+            },
+            onSelectPage = { destination ->
+                if (destination == page && page != Page.HOME) {
+                    scrollTvListToTop(focusSearch = true)
                 } else {
-                    showPage()
-                    list.setSelection(0)
-                    refresh()
+                    navigate(destination)
+                }
+            },
+            onSelectCategory = { cat ->
+                if (page == Page.LIBRARY && category == cat) {
+                    if (isTvListScrolled()) {
+                        scrollTvListToTop(focusSearch = true)
+                    } else if (group.isNotEmpty()) {
+                        group = ""
+                        showPage()
+                        list.setSelection(0)
+                        tvGrid?.setSelection(0)
+                        refresh()
+                        search.post { search.requestFocus() }
+                    } else {
+                        scrollTvListToTop(focusSearch = true)
+                    }
+                } else {
+                    sourceId = SyncPlanning.remapSelectedSourceForCategory(syncCandidates(), sourceId, cat.code)
+                    category = cat
+                    group = ""
+                    if (page != Page.LIBRARY) {
+                        navigate(Page.LIBRARY)
+                    } else {
+                        showPage()
+                        list.setSelection(0)
+                        tvGrid?.setSelection(0)
+                        refresh()
+                    }
                 }
             },
             onSettings = ::settingsMenu,
-            onNavigateRight = ::focusContentFromRail
+            onNavigateRight = { key ->
+                if (key == "SEARCH") {
+                    if (page == Page.HOME) {
+                        category = Category.ALL
+                        group = ""
+                        navigate(Page.LIBRARY)
+                    }
+                    search.post { search.requestFocus() }
+                    true
+                } else {
+                    focusContentFromRail()
+                }
+            }
         )
         tvRail = rail
         root.addView(rail, LinearLayout.LayoutParams(dp(224), -1))
@@ -498,8 +545,8 @@ class MainActivity : Activity() {
         rightPane.addView(loadingSignal)
 
         val body = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
+            outlineProvider = android.view.ViewOutlineProvider.BOUNDS
+            clipToOutline = true
         }
         rightPane.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -528,8 +575,9 @@ class MainActivity : Activity() {
             selector = ColorDrawable(Color.TRANSPARENT)
             itemsCanFocus = true
             isVerticalScrollBarEnabled = false
+            clipChildren = false
             clipToPadding = false
-            setPadding(0, dp(6), 0, dp(28))
+            setPadding(0, dp(8), 0, dp(28))
         }
         films = FilmAdapter()
         list.adapter = films
@@ -553,8 +601,8 @@ class MainActivity : Activity() {
             clipToPadding = false
         }
         val listHolder = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
+            outlineProvider = android.view.ViewOutlineProvider.BOUNDS
+            clipToOutline = true
         }
         listHolder.addView(list, FrameLayout.LayoutParams(-1, -1))
         val gridView = GridView(this).apply {
@@ -566,7 +614,7 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             clipChildren = false
             clipToPadding = false
-            setPadding(dp(28), dp(6), dp(14), dp(28))
+            setPadding(dp(28), dp(10), dp(14), dp(28))
             visibility = if (tvGridMode) View.VISIBLE else View.GONE
             setRecyclerListener { view -> (view as? FilmGridCell)?.let { posters.cancel(it.poster) } }
         }
@@ -677,7 +725,36 @@ class MainActivity : Activity() {
             SourceRefresh.batches.execute {
                 if (!busy) {
                     val revision = db.revision
-                    val results = runCatching { refreshes.run(db, stale, background = true) }.getOrNull().orEmpty()
+                    runOnUiThread {
+                        if (available && !busy) {
+                            loadingSignal.message = tr("Actualisation…")
+                            loadingSignal.setProgress(0f)
+                            loadingSignal.visibility = View.VISIBLE
+                        }
+                    }
+                    val results = try {
+                        runCatching {
+                            refreshes.run(db, stale, background = true) { source, number, _, fraction ->
+                                runOnUiThread {
+                                    if (available && !busy) {
+                                        val name = InterfaceLanguage.sourceName(source.name)
+                                        loadingSignal.message = if (stale.size > 1)
+                                            "$name · $number ${tr("sur")} ${stale.size}"
+                                        else "${tr("Actualisation")} · $name"
+                                        loadingSignal.setProgress(fraction)
+                                        loadingSignal.visibility = View.VISIBLE
+                                    }
+                                }
+                            }
+                        }.getOrNull().orEmpty()
+                    } finally {
+                        runOnUiThread {
+                            if (available && !busy) {
+                                loadingSignal.setProgress(null)
+                                loadingSignal.visibility = View.GONE
+                            }
+                        }
+                    }
                     if (results.any { it.second.isSuccess }) {
                         runOnUiThread { if (available) reloadSources(revision == db.revision) }
                     }
@@ -812,8 +889,7 @@ class MainActivity : Activity() {
         }
         selector.addView(playlist, LinearLayout.LayoutParams(-2, dp(48)))
         sync = iconButton(R.drawable.ic_refresh, tr("Actualiser la playlist")) {
-            val target = selected
-            if (target != null) syncSource(target) else syncAllSources()
+            syncActiveTabSources()
         }
         selector.addView(sync, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(Spacing.SM) })
 
@@ -917,6 +993,14 @@ class MainActivity : Activity() {
         return true
     }
 
+    private fun firstFullyVisibleChild(container: ViewGroup): View? {
+        for (i in 0 until container.childCount) {
+            val child = container.getChildAt(i)
+            if (child != null && child.visibility == View.VISIBLE && child.top >= 0) return child
+        }
+        return container.getChildAt(0)
+    }
+
     private fun focusFirstListItem() {
         search.hideTvKeyboard()
         val activeCount = if (tvMode && tvGridMode) tvGridAdapter?.count ?: 0 else films.count
@@ -926,7 +1010,7 @@ class MainActivity : Activity() {
                 g.post {
                     if (g.childCount == 0 && activeCount > 0) g.setSelection(0)
                     g.post {
-                        val first = g.getChildAt(0)
+                        val first = firstFullyVisibleChild(g)
                         val target = if (first is ViewGroup) first.findFirstFocusable() else first
                         (target ?: g).requestFocus()
                     }
@@ -935,7 +1019,7 @@ class MainActivity : Activity() {
                 list.post {
                     if (list.childCount == 0 && films.count > 0) list.setSelection(0)
                     list.post {
-                        val first = list.getChildAt(0)
+                        val first = firstFullyVisibleChild(list)
                         val target = if (first is ViewGroup) first.findFirstFocusable() else first
                         (target ?: list).requestFocus()
                     }
@@ -943,6 +1027,106 @@ class MainActivity : Activity() {
             }
         } else if (emptyState.visibility == View.VISIBLE && emptyAction.visibility == View.VISIBLE) {
             emptyAction.post { emptyAction.requestFocus() }
+        }
+    }
+
+    private fun isTvListScrolled(): Boolean {
+        if (!tvMode || page == Page.HOME) return false
+        val activeView: AbsListView = if (tvGridMode) (tvGrid ?: return false) else list
+        return activeView.visibility == View.VISIBLE &&
+            activeView.childCount > 0 &&
+            activeView.firstVisiblePosition > 0
+    }
+
+    private fun tvContentListHasFocus(): Boolean =
+        tvMode && page != Page.HOME && (list.hasFocus() || tvGrid?.hasFocus() == true)
+
+    private fun scrollTvListToTop(focusSearch: Boolean) {
+        search.hideTvKeyboard()
+        list.setSelection(0)
+        tvGrid?.setSelection(0)
+        if (focusSearch) {
+            search.post { search.requestFocus() }
+        } else {
+            focusFirstListItem()
+        }
+    }
+
+    private fun focusTvListPosition(view: AbsListView, targetPos: Int) {
+        view.setSelection(targetPos)
+        view.post {
+            val first = view.firstVisiblePosition
+            val idx = targetPos - first
+            val child = if (idx in 0 until view.childCount) view.getChildAt(idx) else firstFullyVisibleChild(view)
+            val focusTarget = (child as? FilmRow)?.mainArea ?: (child as? ViewGroup)?.findFirstFocusable() ?: child
+            (focusTarget ?: view).requestFocus()
+        }
+    }
+
+    private fun handleTvListFastNavigation(event: KeyEvent): Boolean {
+        if (!tvContentListHasFocus() || event.action != KeyEvent.ACTION_DOWN) return false
+        val activeView: AbsListView = if (tvGridMode) (tvGrid ?: return false) else list
+        val total = activeView.count
+        if (total <= 0) return false
+        var focusedIdx = -1
+        for (i in 0 until activeView.childCount) {
+            if (activeView.getChildAt(i)?.hasFocus() == true) {
+                focusedIdx = i
+                break
+            }
+        }
+        if (focusedIdx < 0) return false
+        val currentPos = activeView.firstVisiblePosition + focusedIdx
+        val cols = if (tvGridMode) (tvGrid?.numColumns ?: 3).coerceAtLeast(1) else 1
+
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_MOVE_HOME -> {
+                scrollTvListToTop(focusSearch = true)
+                return true
+            }
+            KeyEvent.KEYCODE_MOVE_END -> {
+                focusTvListPosition(activeView, total - 1)
+                return true
+            }
+            KeyEvent.KEYCODE_PAGE_UP -> {
+                if (currentPos < cols) {
+                    search.requestFocus()
+                } else {
+                    val targetPos = (currentPos - 8 * cols).coerceAtLeast(currentPos % cols)
+                    focusTvListPosition(activeView, targetPos)
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_PAGE_DOWN -> {
+                if (currentPos < total - 1) {
+                    val targetPos = (currentPos + 8 * cols).coerceAtMost(total - 1)
+                    focusTvListPosition(activeView, targetPos)
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (event.repeatCount < 6 || currentPos < cols) return false
+                val rowStride = when {
+                    event.repeatCount >= 24 -> 25
+                    event.repeatCount >= 14 -> 10
+                    else -> 4
+                }
+                val targetPos = (currentPos - rowStride * cols).coerceAtLeast(currentPos % cols)
+                focusTvListPosition(activeView, targetPos)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (event.repeatCount < 6 || currentPos >= total - 1) return false
+                val rowStride = when {
+                    event.repeatCount >= 24 -> 25
+                    event.repeatCount >= 14 -> 10
+                    else -> 4
+                }
+                val targetPos = (currentPos + rowStride * cols).coerceAtMost(total - 1)
+                focusTvListPosition(activeView, targetPos)
+                return true
+            }
+            else -> return false
         }
     }
 
@@ -994,6 +1178,7 @@ class MainActivity : Activity() {
                 return true
             }
         }
+        if (handleTvListFastNavigation(event)) return true
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MENU -> {
@@ -1053,8 +1238,7 @@ class MainActivity : Activity() {
         }
         selector.addView(playlist, weight())
         sync = iconButton(R.drawable.ic_refresh, tr("Actualiser la playlist")) {
-            val target = selected
-            if (target != null) syncSource(target) else syncAllSources()
+            syncActiveTabSources()
         }
         selector.addView(sync, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(Spacing.SM) })
         header.addView(selector, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(Spacing.MD) })
@@ -1110,6 +1294,7 @@ class MainActivity : Activity() {
         categories = Category.entries.map { item ->
             action(item.label) {
                 if (category != item) {
+                    sourceId = SyncPlanning.remapSelectedSourceForCategory(syncCandidates(), sourceId, item.code)
                     category = item
                     group = ""
                     showPage()
@@ -1227,6 +1412,11 @@ class MainActivity : Activity() {
     }
 
     private fun stepBack() {
+        if (tvContentListHasFocus() && isTvListScrolled()) {
+            scrollTvListToTop(focusSearch = true)
+            syncBackCallback()
+            return
+        }
         if (page != Page.HOME && search.text.isNotEmpty()) {
             search.setText("")
             if (tvMode) search.hideTvKeyboard()
@@ -1314,13 +1504,23 @@ class MainActivity : Activity() {
         if (!library || (!tvMode && typing)) quickFilterScroll.visibility = View.GONE
         groupButton.text = InterfaceLanguage.path(group).ifEmpty { tr("Catégories") }
         clearHistory.visibility = if (page == Page.RECENT && (tvMode || !typing)) View.VISIBLE else View.GONE
-        playlist.text = selected?.let { InterfaceLanguage.sourceName(it.name) } ?: tr("Toutes les sources")
-        sync.visibility = if (library && (selected?.refreshable == true || (selected == null && sources.any { it.refreshable }))) View.VISIBLE else View.GONE
+        val baseSourceLabel = selected?.let { InterfaceLanguage.sourceName(it.name) } ?: tr("Toutes les sources")
+        val activeTargets = refreshTargetsForActiveTab()
+        sync.visibility = if (library && activeTargets.isNotEmpty()) View.VISIBLE else View.GONE
         sync.isEnabled = !busy
         sync.alpha = if (busy) 0.5f else 1f
-        val updating = syncing != null && syncing == sourceId
-        if (updating) playlist.text = tr("Actualisation…")
-        sync.contentDescription = if (updating) tr("Actualisation en cours") else tr("Actualiser") + " " + playlist.text
+        val updating = syncActive && (syncing == null || syncing == sourceId)
+        playlist.text = if (updating) {
+            syncPercent?.let { "${tr("Actualisation…")} ${tr("{0} %", it)}" } ?: tr("Actualisation…")
+        } else {
+            baseSourceLabel
+        }
+        val refreshContextLabel = when {
+            selected != null -> baseSourceLabel
+            category != Category.ALL -> category.label
+            else -> baseSourceLabel
+        }
+        sync.contentDescription = if (updating) tr("Actualisation en cours") else "${tr("Actualiser")} · $refreshContextLabel"
         sync.tooltipText = sync.contentDescription
         categoryRow.visibility = View.GONE
         categories.forEachIndexed { i, tab ->
@@ -1336,11 +1536,37 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun syncCandidates(): List<SyncTargetCandidate> =
+        sources.map { src ->
+            SyncTargetCandidate(
+                id = src.id,
+                uri = src.uri.toString(),
+                kind = src.kind,
+                refreshable = src.refreshable,
+                presentCategories = sourceCategories[src.id].orEmpty()
+            )
+        }
+
+    private fun refreshTargetsForActiveTab(): List<Source> {
+        val activeCategoryCode = if (page == Page.LIBRARY) category.code else 0
+        val activeSourceId = if (page == Page.LIBRARY) sourceId else null
+        val ids = SyncPlanning.selectRefreshIds(syncCandidates(), activeCategoryCode, activeSourceId)
+        if (ids.isEmpty()) return emptyList()
+        val byId = sources.associateBy { it.id }
+        return ids.mapNotNull { byId[it] }
+    }
+
     private fun chooseSource() {
-        val choices = sources
+        val visibleIds = SyncPlanning.filterChoicesForCategory(syncCandidates(), category.code).toSet()
+        val choices = sources.filter { it.id in visibleIds }
         val options = listOf(tr("Toutes les sources")) + choices.map { InterfaceLanguage.sourceName(it.name) }
         showOptionSheet(tr("Source"), options, choices.indexOfFirst { it.id == sourceId } + 1) { i ->
-            openLibrary(choices.getOrNull(i - 1)?.id)
+            sourceId = choices.getOrNull(i - 1)?.id
+            group = ""
+            list.setSelection(0)
+            tvGrid?.setSelection(0)
+            showPage()
+            refresh()
         }
     }
 
@@ -1375,6 +1601,7 @@ class MainActivity : Activity() {
         val previousGroup = group
         dbReads.execute {
             val loaded = runCatching { db.sources() }.getOrNull()
+            val loadedCategories = runCatching { db.sourceCategories() }.getOrNull()
             val groupMissing = !metadataOnly && previousGroup.isNotEmpty() && runCatching {
                 db.groups(previousSource, previousCategory).none { it == previousGroup || it.startsWith("$previousGroup › ") }
             }.getOrDefault(false)
@@ -1383,8 +1610,12 @@ class MainActivity : Activity() {
                 if (loaded != null) {
                     if (!metadataOnly && loaded != sources) quickFilterCache.clear()
                     sources = loaded
+                    if (loadedCategories != null) sourceCategories = loadedCategories
                     if (groupMissing && sourceId == previousSource && category == previousCategory && group == previousGroup) group = ""
                     if (sourceId != null && selected == null) { sourceId = null; group = "" }
+                    if (page == Page.LIBRARY && sourceId != null && category != Category.ALL) {
+                        sourceId = SyncPlanning.remapSelectedSourceForCategory(syncCandidates(), sourceId, category.code)
+                    }
                 }
                 showPage()
                 if (!metadataOnly) refresh()
@@ -2969,35 +3200,72 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateSyncProgressUi(label: String, percent: Int, fraction: Float) {
+        syncPercent = percent
+        runOnUiThread {
+            if (!available) return@runOnUiThread
+            loadingSignal.message = label
+            loadingSignal.setProgress(fraction)
+            if (syncActive && page == Page.LIBRARY && (syncing == null || syncing == sourceId)) {
+                playlist.text = "${tr("Actualisation…")} ${tr("{0} %", percent)}"
+            }
+        }
+    }
+
     private fun syncSource(source: Source) {
+        syncTargets(listOf(source), allCatalog = false)
+    }
+
+    private fun syncActiveTabSources() {
         if (busy) return
-        syncing = source.id
-        mutate(true, SourceWork.REFRESH, done = {
-            Toast.makeText(this, tr("« {0} » actualisée", source.name), Toast.LENGTH_SHORT).show()
-        }) { refreshes.run(db, listOf(source)).single().second.getOrThrow() }
+        val targets = refreshTargetsForActiveTab()
+        if (targets.isEmpty()) return
+        val allCatalog = page == Page.LIBRARY && category == Category.ALL && sourceId == null
+        syncTargets(targets, allCatalog = allCatalog)
     }
 
     private fun syncAllSources() {
         if (busy) return
         val targets = sources.filter { it.refreshable }
         if (targets.isEmpty()) return
+        syncTargets(targets, allCatalog = true)
+    }
+
+    private fun syncTargets(targets: List<Source>, allCatalog: Boolean) {
+        if (busy || targets.isEmpty()) return
+        syncing = targets.singleOrNull()?.id
+        syncActive = true
+        syncPercent = 0
         val failures = mutableListOf<String>()
         var updated = 0
         mutate(true, SourceWork.REFRESH, done = {
-            if (updated > 0 && failures.isEmpty()) Toast.makeText(this, tr("Toutes les sources actualisées"), Toast.LENGTH_SHORT).show()
-            if (failures.isNotEmpty()) showError(tr("Certaines sources n’ont pas pu être actualisées.") + "\n" + failures.joinToString("\n"))
-        }) {
-            val results = refreshes.run(db, targets) { source, number ->
-                runOnUiThread {
-                    if (available) loadingSignal.message = if (targets.size > 1)
-                        "${source.name} · $number ${tr("sur")} ${targets.size}" else tr("Actualisation…")
+            if (updated > 0 && failures.isEmpty()) {
+                val toastMessage = when {
+                    targets.size == 1 -> tr("« {0} » actualisée", InterfaceLanguage.sourceName(targets.single().name))
+                    allCatalog -> tr("Toutes les sources actualisées")
+                    else -> tr("Catalogue actualisé")
                 }
+                Toast.makeText(this, toastMessage, Toast.LENGTH_SHORT).show()
+            }
+            if (failures.isNotEmpty()) {
+                showError(tr("Certaines sources n’ont pas pu être actualisées.") + "\n" + failures.joinToString("\n"))
+            }
+        }) {
+            val results = refreshes.run(db, targets) { source, number, percent, fraction ->
+                val name = InterfaceLanguage.sourceName(source.name)
+                val label = if (targets.size > 1) {
+                    "$name · $number ${tr("sur")} ${targets.size}"
+                } else {
+                    "${tr("Actualisation")} · $name"
+                }
+                updateSyncProgressUi(label, percent, fraction)
             }
             for ((source, result) in results) {
                 val e = result.exceptionOrNull()
                 if (e == null) updated++ else {
                     val detail = (e as? SourceError)?.message ?: tr("Vérifiez le fichier, la connexion et l’espace disponible.")
-                    failures.add("${source.name} — $detail")
+                    val name = InterfaceLanguage.sourceName(source.name)
+                    failures.add(if (targets.size > 1) "$name — $detail" else detail)
                 }
             }
             if (updated == 0) throw SourceError(failures.joinToString("\n"))
@@ -3007,21 +3275,33 @@ class MainActivity : Activity() {
     private fun importSources(resolve: () -> List<Source>) {
         val imported = mutableListOf<Long>()
         val failures = mutableListOf<String>()
+        syncPercent = 0
         mutate(true, SourceWork.IMPORT, done = {
             openLibrary(imported.singleOrNull())
             if (failures.isNotEmpty()) showError(tr("Certaines rubriques n’ont pas pu être importées.") + "\n" + failures.joinToString("\n"))
         }) {
             val pending = resolve()
-            for ((index, source) in pending.withIndex()) {
-                runOnUiThread {
-                    if (available) loadingSignal.message = if (pending.size > 1)
-                        "${source.name} · ${index + 1} ${tr("sur")} ${pending.size}" else tr("Import en cours…")
+            val tracker = SyncProgressTracker(pending.size) { activeIdx, percent, fraction ->
+                val src = pending[activeIdx]
+                val name = InterfaceLanguage.sourceName(src.name)
+                val label = if (pending.size > 1) {
+                    "$name · ${activeIdx + 1} ${tr("sur")} ${pending.size}"
+                } else {
+                    "${tr("Import en cours…")} · $name"
                 }
+                updateSyncProgressUi(label, percent, fraction)
+            }
+            for ((index, source) in pending.withIndex()) {
+                tracker.startSource(index)
                 try {
-                    imported.add(refreshes.load(db, source))
+                    imported.add(refreshes.load(db, source) { sourceFraction ->
+                        tracker.updateSource(index, sourceFraction)
+                    })
                 } catch (e: Exception) {
                     val detail = (e as? SourceError)?.message ?: tr("Vérifiez le fichier, la connexion et l’espace disponible.")
-                    failures.add(if (pending.size > 1) "${source.name} — $detail" else detail)
+                    failures.add(if (pending.size > 1) "${InterfaceLanguage.sourceName(source.name)} — $detail" else detail)
+                } finally {
+                    tracker.completeSource(index)
                 }
             }
             if (imported.isEmpty()) throw SourceError(failures.joinToString("\n"))
@@ -3041,7 +3321,12 @@ class MainActivity : Activity() {
             busy = true
             settingsButton.isEnabled = false
             tvRail?.setSettingsEnabled(false)
-            loadingSignal.message = if (syncing == null) tr("Mise à jour…") else tr("Actualisation…")
+            loadingSignal.message = when {
+                syncActive -> tr("Actualisation…")
+                work == SourceWork.IMPORT -> tr("Import en cours…")
+                else -> tr("Mise à jour…")
+            }
+            loadingSignal.setProgress(if (work != SourceWork.LOCAL) 0f else null)
             loadingSignal.visibility = View.VISIBLE
             showPage()
         }
@@ -3060,11 +3345,14 @@ class MainActivity : Activity() {
                 if (sourceChange) {
                     val metadataOnly = revision == db.revision
                     if (!metadataOnly) quickFilterCache.clear()
-                    val wasSyncing = syncing != null
+                    val wasSyncing = syncActive
                     busy = false
                     syncing = null
+                    syncActive = false
+                    syncPercent = null
                     settingsButton.isEnabled = true
                     tvRail?.setSettingsEnabled(true)
+                    loadingSignal.setProgress(null)
                     loadingSignal.visibility = View.GONE
                     if (error != null && wasSyncing) {
                         messageSheet(tr("Actualisation impossible"), error + "\n" + tr("Le dernier catalogue a été conservé."))
@@ -3884,10 +4172,29 @@ class MainActivity : Activity() {
                 runOnUiThread { InterfaceLanguage.choose(this, lang) }
             }
             val existing = db.sources().map { it.uri.toString() }.toSet()
-            for (src in payload.sources) {
+            val toImport = payload.sources.mapNotNull { src ->
                 val parsed = Uri.parse(src.uri)
-                if (Catalog.web(parsed) && src.uri !in existing) {
-                    runCatching { refreshes.load(db, Source(parsed, src.name, src.kind)) }
+                if (Catalog.web(parsed) && src.uri !in existing) Source(parsed, src.name, src.kind) else null
+            }
+            if (toImport.isNotEmpty()) {
+                val tracker = SyncProgressTracker(toImport.size) { activeIdx, percent, fraction ->
+                    val src = toImport[activeIdx]
+                    val name = InterfaceLanguage.sourceName(src.name)
+                    val label = if (toImport.size > 1) {
+                        "$name · ${activeIdx + 1} ${tr("sur")} ${toImport.size}"
+                    } else {
+                        "${tr("Import en cours…")} · $name"
+                    }
+                    updateSyncProgressUi(label, percent, fraction)
+                }
+                for ((index, src) in toImport.withIndex()) {
+                    tracker.startSource(index)
+                    runCatching {
+                        refreshes.load(db, src) { sourceFraction ->
+                            tracker.updateSource(index, sourceFraction)
+                        }
+                    }
+                    tracker.completeSource(index)
                 }
             }
             Library.writes.submit {

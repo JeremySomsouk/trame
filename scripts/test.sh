@@ -66,6 +66,11 @@ run_jvm_test "XtreamUrlTest" "app.trame.player.XtreamUrlTestKt" \
   Android/src/app/trame/player/XtreamUrl.kt \
   Android/tests/XtreamUrlTest.kt
 
+run_jvm_test "SyncProgressTest" "app.trame.player.SyncProgressTestKt" \
+  Android/src/app/trame/player/XtreamUrl.kt \
+  Android/src/app/trame/player/SyncProgress.kt \
+  Android/tests/SyncProgressTest.kt
+
 run_jvm_test "CinemaTest" "app.trame.player.CinemaTestKt" \
   Android/src/app/trame/player/Cinema.kt \
   Android/tests/CinemaTest.kt

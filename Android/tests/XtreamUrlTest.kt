@@ -48,4 +48,17 @@ fun main() {
     // Non-logical URLs pass through resolve unchanged
     check(XtreamUrl.resolve("https://cdn.example.com/v.mp4", login) == "https://cdn.example.com/v.mp4")
     check(XtreamUrl.resolve(redactedMovie, null) == redactedMovie)
+
+    // 6. sectionCategoryCode and accountKey detect Live / Movies / Series Xtream sources
+    val liveUrl = "https://example.test/panel/player_api.php?username=alice&password=pw"
+    val moviesUrl = "https://example.test/panel/player_api.php?username=alice&password=pw&action=get_vod_streams"
+    val seriesUrl = "https://example.test/panel/player_api.php?username=alice&password=pw&action=get_series"
+    val m3uUrl = "https://example.test/playlist.m3u"
+    check(XtreamUrl.sectionCategoryCode(liveUrl) == 1)
+    check(XtreamUrl.sectionCategoryCode(moviesUrl) == 2)
+    check(XtreamUrl.sectionCategoryCode(seriesUrl) == 3)
+    check(XtreamUrl.sectionCategoryCode(m3uUrl) == null)
+    check(XtreamUrl.accountKey(liveUrl) == "example.test/panel|alice")
+    check(XtreamUrl.accountKey(moviesUrl) == XtreamUrl.accountKey(seriesUrl))
+    check(XtreamUrl.accountKey(m3uUrl) == null)
 }

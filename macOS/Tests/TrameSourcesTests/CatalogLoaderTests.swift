@@ -343,3 +343,21 @@ func importsXtreamListsBeyond64MiB(section: XtreamSection) async throws {
     try await CatalogLoader.refresh(url, name: "", validators: nil)
   }
 }
+
+@Test func catalogRefreshEmitsMonotonicProgressToCompletion() async throws {
+  let session = fixtureSession()
+  defer { session.invalidateAndCancel() }
+  let url = try #require(URL(string: "https://stream.test/player_api.php?username=u&password=p"))
+  let values = OSAllocatedUnfairLock(initialState: [Double]())
+  let _ = try await CatalogLoader.refresh(
+    url, name: "Direct", session: session, limit: 2048,
+    progress: { fraction in
+      values.withLock { $0.append(fraction) }
+    })
+  let recorded = values.withLock { $0 }
+  #expect(!recorded.isEmpty)
+  #expect(recorded.last == 1.0)
+  for idx in 1..<recorded.count {
+    #expect(recorded[idx] >= recorded[idx - 1])
+  }
+}

@@ -62,10 +62,15 @@ public enum CatalogLoader {
     return URLSession(configuration: configuration)
   }()
 
-  public static func refresh(_ url: URL, name: String, validators: CatalogValidators?) async throws
+  public static func refresh(
+    _ url: URL, name: String, validators: CatalogValidators?,
+    progress: (@Sendable (Double) -> Void)? = nil
+  ) async throws
     -> CatalogUpdate
   {
-    try await refresh(url, name: name, validators: validators, session: session, limit: byteLimit)
+    try await refresh(
+      url, name: name, validators: validators, session: session, limit: byteLimit,
+      progress: progress)
   }
 
   public static func posterData(at url: URL) async throws -> Data {
@@ -129,43 +134,61 @@ public enum CatalogLoader {
   }
 
   static func refresh(
-    _ url: URL, name: String, validators: CatalogValidators? = nil, session: URLSession, limit: Int
+    _ url: URL, name: String, validators: CatalogValidators? = nil, session: URLSession, limit: Int,
+    progress: (@Sendable (Double) -> Void)? = nil
   ) async throws -> CatalogUpdate {
     try Task.checkCancellation()
+    progress?(0)
     let result: CatalogBody
     if url.isFileURL {
       let handle = try FileHandle(forReadingFrom: url)
       defer { try? handle.close() }
-      guard try handle.seekToEnd() <= UInt64(limit) else { throw ImportError.tooLarge }
+      let fileSize = try handle.seekToEnd()
+      guard fileSize <= UInt64(limit) else { throw ImportError.tooLarge }
       try handle.seek(toOffset: 0)
       var buffer = CatalogBuffer(limit: limit)
+      var readTotal: UInt64 = 0
       while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
         try Task.checkCancellation()
         try buffer.append(chunk)
+        readTotal += UInt64(chunk.count)
+        if fileSize > 0 {
+          progress?(min(0.75, 0.75 * Double(readTotal) / Double(fileSize)))
+        }
       }
       result = try .content(buffer.contents(), origin: url)
     } else {
       guard webAddress(url) else { throw ImportError.invalidAddress }
       if url.lastPathComponent.lowercased() == "player_api.php" {
         return try await XtreamSource(url).refresh(
-          name: name, validators: validators, session: session, limit: limit)
+          name: name, validators: validators, session: session, limit: limit, progress: progress)
       }
-      result = try await fetch(url, validator: validators?.list, session: session, limit: limit)
+      let listProgress: (@Sendable (Double) -> Void)? =
+        if let cb = progress { { @Sendable value in cb(min(0.75, max(0, value * 0.75))) } } else { nil }
+      result = try await fetch(
+        url, validator: validators?.list, session: session, limit: limit,
+        progress: listProgress)
     }
     if result.isUnchanged(since: validators?.list) {
+      progress?(1)
       return (nil, CatalogValidators(list: result.validator))
     }
+    progress?(0.8)
     let catalog = try result.data.map {
       try PlaylistParser.parse($0, origin: result.origin, name: name)
     }
+    progress?(1)
     return (catalog, CatalogValidators(list: result.validator))
   }
 
-  static func fetch(_ url: URL, validator: HTTPValidator?, session: URLSession, limit: Int)
+  static func fetch(
+    _ url: URL, validator: HTTPValidator?, session: URLSession, limit: Int,
+    progress: (@Sendable (Double) -> Void)? = nil
+  )
     async throws -> CatalogBody
   {
     let (results, continuation) = AsyncThrowingStream<CatalogTransfer, Error>.makeStream()
-    let receiver = CatalogResponse(limit: limit, result: continuation)
+    let receiver = CatalogResponse(limit: limit, result: continuation, progress: progress)
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
     request.setValue(validator?.etag, forHTTPHeaderField: "If-None-Match")
     request.setValue(validator?.modified, forHTTPHeaderField: "If-Modified-Since")
@@ -213,7 +236,7 @@ public enum CatalogLoader {
 private struct CatalogBuffer {
   let limit: Int
   private var memory = Data()
-  private var count = 0
+  private(set) var count = 0
   private var file: FileHandle?
 
   init(limit: Int) { self.limit = limit }
@@ -255,14 +278,18 @@ private struct CatalogBuffer {
 private final class CatalogResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   let limit: Int
   let result: AsyncThrowingStream<CatalogTransfer, Error>.Continuation
+  let progress: (@Sendable (Double) -> Void)?
   private var buffer: CatalogBuffer
+  private var expectedLength: Int64 = -1
 
   init(
     limit: Int,
-    result: AsyncThrowingStream<CatalogTransfer, Error>.Continuation
+    result: AsyncThrowingStream<CatalogTransfer, Error>.Continuation,
+    progress: (@Sendable (Double) -> Void)? = nil
   ) {
     self.limit = limit
     self.result = result
+    self.progress = progress
     buffer = CatalogBuffer(limit: limit)
   }
 
@@ -294,6 +321,7 @@ private final class CatalogResponse: NSObject, URLSessionDataDelegate, @unchecke
       result.finish(throwing: ImportError.tooLarge)
       completionHandler(.cancel)
     } else {
+      expectedLength = response.expectedContentLength
       completionHandler(.allow)
     }
   }
@@ -301,6 +329,19 @@ private final class CatalogResponse: NSObject, URLSessionDataDelegate, @unchecke
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
     do {
       try buffer.append(chunk)
+      if let progress {
+        let received = dataTask.countOfBytesReceived > 0
+          ? dataTask.countOfBytesReceived : Int64(buffer.count)
+        let expected = dataTask.countOfBytesExpectedToReceive > 0
+          ? dataTask.countOfBytesExpectedToReceive : expectedLength
+        if expected > 0 {
+          progress(min(1, max(0, Double(received) / Double(expected))))
+        } else if received > 0 {
+          let halfLife = 2.0 * 1024.0 * 1024.0
+          let curve = 1.0 - (1.0 / (1.0 + Double(received) / halfLife))
+          progress(min(0.92, max(0, curve * 0.92)))
+        }
+      }
     } catch {
       result.finish(throwing: error)
       dataTask.cancel()
@@ -316,6 +357,7 @@ private final class CatalogResponse: NSObject, URLSessionDataDelegate, @unchecke
       result.finish(throwing: ImportError.network)
     } else if let http = task.response as? HTTPURLResponse {
       do {
+        progress?(1)
         result.yield((try buffer.contents(), http))
       } catch {
         result.finish(throwing: error)

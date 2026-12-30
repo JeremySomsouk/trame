@@ -26,12 +26,17 @@ internal class SourceRefresh {
         cancelBackground()
     }
 
-    fun load(db: Library, source: Source, background: Boolean = false): Long {
+    fun load(
+        db: Library,
+        source: Source,
+        background: Boolean = false,
+        onProgress: (Float) -> Unit = {}
+    ): Long {
         val token = CancelToken()
         active.add(token)
         return try {
             if (closed || (background && skipMaintenance)) throw InterruptedException()
-            db.load(source, token)
+            db.load(source, token, onProgress)
         } finally {
             active.remove(token)
         }
@@ -41,20 +46,32 @@ internal class SourceRefresh {
         db: Library,
         targets: List<Source>,
         background: Boolean = false,
-        progress: (Source, Int) -> Unit = { _, _ -> }
+        progress: (source: Source, sourceNumber: Int, percent: Int, fraction: Float) -> Unit = { _, _, _, _ -> }
     ): List<Pair<Source, Result<Long>>> {
+        if (targets.isEmpty()) return emptyList()
         val current = db.sources().associateBy { it.id }
-        val started = AtomicInteger()
+        val tracker = SyncProgressTracker(targets.size) { activeIdx, percent, fraction ->
+            val target = targets[activeIdx]
+            val latest = current[target.id] ?: target
+            progress(latest, activeIdx + 1, percent, fraction)
+        }
         // Serialize sections of one provider, even across different accounts and ports.
-        val providers = targets.groupBy { it.uri.host?.lowercase() }
-        val jobs = providers.values.map { sources ->
+        val indexedTargets = targets.mapIndexed { idx, source -> idx to source }
+        val providers = indexedTargets.groupBy { it.second.uri.host?.lowercase() }
+        val jobs = providers.values.map { entries ->
             downloads.submit<List<Pair<Source, Result<Long>>>> {
-                sources.map { source ->
+                entries.map { (idx, source) ->
                     source to runCatching {
                         val latest = current[source.id]?.takeIf { it.uri == source.uri } ?: throw InterruptedException()
                         if (background && source.syncedAt != latest.syncedAt) throw InterruptedException()
-                        progress(latest, started.incrementAndGet())
-                        load(db, latest, background)
+                        tracker.startSource(idx)
+                        try {
+                            load(db, latest, background) { sourceFraction ->
+                                tracker.updateSource(idx, sourceFraction)
+                            }
+                        } finally {
+                            tracker.completeSource(idx)
+                        }
                     }
                 }
             }

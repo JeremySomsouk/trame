@@ -546,11 +546,16 @@ internal class Library private constructor(private val app: Context) :
     private fun <T> commitCatalog(block: () -> T): T =
         java.util.concurrent.CompletableFuture.supplyAsync({ runCatching(block) }, writes).join().getOrThrow()
 
-    fun load(source: Source, token: CancelToken = CancelToken()): Long {
+    fun load(
+        source: Source,
+        token: CancelToken = CancelToken(),
+        onProgress: (Float) -> Unit = {}
+    ): Long {
         if (source.kind == "media") return commitCatalog {
+            onProgress(0f)
             replace(source, { sink ->
                 sink.item(source.uri.toString(), source.name, "", mediaCategory(source.uri), false, null, "")
-            }, token = token)
+            }, token = token, onProgress = onProgress)
         }
         // Re-importing the same address can use the existing snapshot too.
         val target = if (source.id != 0L) source else readableDatabase.rawQuery(
@@ -558,8 +563,8 @@ internal class Library private constructor(private val app: Context) :
         ).use { c ->
             if (c.moveToFirst()) source.copy(id = c.getLong(0), syncedAt = c.getLong(1)) else source
         }
-        return Catalog.withRows(app, target, previous(target), token) { rows, meta ->
-            commitCatalog { replace(target, rows, meta, token) }
+        return Catalog.withRows(app, target, previous(target), token, onProgress) { rows, meta ->
+            commitCatalog { replace(target, rows, meta, token, onProgress) }
         }
     }
 
@@ -583,7 +588,8 @@ internal class Library private constructor(private val app: Context) :
         source: Source,
         rows: MediaRows?,
         meta: CatalogMeta = CatalogMeta(SyncMeta()),
-        token: CancelToken
+        token: CancelToken,
+        onProgress: (Float) -> Unit = {}
     ) = transaction { db ->
         if (token.cancelled) throw InterruptedException()
         val plainUri = source.uri.toString()
@@ -600,6 +606,7 @@ internal class Library private constructor(private val app: Context) :
         }
         if (rows == null) {
             saveSync(db, checkNotNull(existingId), source, meta)
+            onProgress(1f)
             return@transaction existingId
         }
         val id = existingId ?: run {
@@ -691,6 +698,7 @@ internal class Library private constructor(private val app: Context) :
                 db.execSQL("CREATE TRIGGER IF NOT EXISTS film_fts_delete AFTER DELETE ON film BEGIN DELETE FROM film_fts WHERE rowid=old._id; END")
             }
         }
+        onProgress(SyncStages.FINALIZE)
         recomputePrimaryFlags(db)
         rebuildVisibility(db, id)
         db.execSQL("DELETE FROM activity WHERE NOT EXISTS (SELECT 1 FROM film WHERE film.url=activity.url)")
@@ -698,6 +706,7 @@ internal class Library private constructor(private val app: Context) :
         saveSync(db, id, source, meta)
         catalogVersion.incrementAndGet()
         refreshScopeLogins(db)
+        onProgress(1f)
         id
     }
 
@@ -1281,6 +1290,16 @@ internal class Library private constructor(private val app: Context) :
         "SELECT source,count(*) FROM visible_film GROUP BY source", null
     ).use { rows ->
         buildMap { while (rows.moveToNext()) put(rows.getLong(0), rows.getLong(1)) }
+    }
+
+    fun sourceCategories(): Map<Long, Set<Int>> = readableDatabase.rawQuery(
+        "SELECT DISTINCT source, category FROM film WHERE category > 0", null
+    ).use { rows ->
+        val map = mutableMapOf<Long, MutableSet<Int>>()
+        while (rows.moveToNext()) {
+            map.getOrPut(rows.getLong(0)) { linkedSetOf() }.add(rows.getInt(1))
+        }
+        map
     }
 
     fun channelActivity(urls: List<String>): Map<String, ChannelActivity> = buildMap {

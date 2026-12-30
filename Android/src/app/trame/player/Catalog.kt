@@ -63,12 +63,75 @@ internal object Catalog {
 
     fun web(uri: Uri) = (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) && !uri.host.isNullOrBlank()
 
+    private class CountingInputStream(private val delegate: InputStream) : InputStream() {
+        @Volatile var bytesRead: Long = 0L
+            private set
+
+        override fun read(): Int {
+            val b = delegate.read()
+            if (b >= 0) bytesRead++
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = delegate.read(b, off, len)
+            if (n > 0) bytesRead += n
+            return n
+        }
+
+        override fun close() = delegate.close()
+    }
+
+    private class ProgressMediaSink(
+        private val delegate: MediaSink,
+        private val fd: java.io.FileDescriptor,
+        private val totalBytes: Long,
+        private val onProgress: (Float) -> Unit
+    ) : MediaSink {
+        private var itemsSinceReport = 0
+
+        private fun report() {
+            if (totalBytes <= 0L) return
+            val offset = try {
+                android.system.Os.lseek(fd, 0L, android.system.OsConstants.SEEK_CUR)
+            } catch (_: Exception) {
+                return
+            }
+            onProgress(SyncStages.parseProgress(offset, totalBytes))
+        }
+
+        override fun reset() = delegate.reset()
+
+        override fun item(
+            url: String, title: String, group: String, category: Int, opensEpisodes: Boolean,
+            poster: String?, facets: String, plot: String?, added: Long, rating: Float, year: Int, tvgId: String?
+        ) {
+            delegate.item(url, title, group, category, opensEpisodes, poster, facets, plot, added, rating, year, tvgId)
+            if (++itemsSinceReport >= 256) {
+                itemsSinceReport = 0
+                report()
+            }
+        }
+
+        override fun batch(
+            urls: Array<String>, titles: Array<String>, groups: Array<String>, posters: Array<String?>,
+            facets: Array<String>, plots: Array<String?>, tvgIds: Array<String?>, catFlags: IntArray,
+            years: IntArray, added: LongArray, ratings: FloatArray, count: Int
+        ) {
+            delegate.batch(urls, titles, groups, posters, facets, plots, tvgIds, catFlags, years, added, ratings, count)
+            itemsSinceReport = 0
+            report()
+        }
+    }
+
     private class Body(
         val origin: Uri,
         val input: InputStream,
         val connection: HttpURLConnection? = null,
         val meta: SyncMeta = SyncMeta(),
-        private val cancelToken: CancelToken? = null
+        private val cancelToken: CancelToken? = null,
+        val contentLength: Long = -1L,
+        val wireBytesRead: () -> Long = { 0L }
     ) : Closeable {
         override fun close() {
             try {
@@ -91,7 +154,13 @@ internal object Catalog {
     ): Body {
         if (cancelToken?.cancelled == true) throw InterruptedException()
         if (uri.scheme == "content") {
-            return Body(uri, context.contentResolver.openInputStream(uri) ?: throw SourceError(tr("Fichier inaccessible.")))
+            val length = runCatching {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            }.getOrDefault(-1L)
+            val raw = CountingInputStream(
+                context.contentResolver.openInputStream(uri) ?: throw SourceError(tr("Fichier inaccessible."))
+            )
+            return Body(uri, raw, contentLength = length, wireBytesRead = { raw.bytesRead })
         }
         if (!web(uri)) throw SourceError(tr("Saisissez une adresse HTTP ou HTTPS."))
         val connection = URL(uri.toString()).openConnection() as HttpURLConnection
@@ -111,17 +180,26 @@ internal object Catalog {
                 ))
             }
             if (status !in 200..299 || status == 206) throw HttpError(status)
-            if (connection.contentLengthLong > byteLimit) tooLarge()
+            val totalLength = connection.contentLengthLong
+            if (totalLength > byteLimit) tooLarge()
             val encoding = connection.contentEncoding
-            val rawStream = connection.inputStream
+            val countingRaw = CountingInputStream(connection.inputStream)
             val stream = if (encoding.equals("gzip", ignoreCase = true)) {
-                GZIPInputStream(rawStream, 32 * 1024)
-            } else rawStream
+                GZIPInputStream(countingRaw, 32 * 1024)
+            } else countingRaw
             val meta = SyncMeta(
                 etag = connection.getHeaderField("ETag")?.takeIf { it.isNotBlank() },
                 lastModified = connection.getHeaderField("Last-Modified")?.takeIf { it.isNotBlank() }
             )
-            return Body(Uri.parse(connection.url.toString()), stream, connection, meta, cancelToken)
+            return Body(
+                Uri.parse(connection.url.toString()),
+                stream,
+                connection,
+                meta,
+                cancelToken,
+                contentLength = totalLength,
+                wireBytesRead = { countingRaw.bytesRead }
+            )
         } catch (e: Exception) {
             cancelToken?.detach()
             connection.disconnect()
@@ -131,11 +209,20 @@ internal object Catalog {
 
     // An unlinked cache file bounds the heap on 32-bit phones and disappears even
     // if the process exits. The core reads it sequentially and emits rows to SQLite.
-    private class Staged(val origin: Uri, val meta: SyncMeta, val file: ParcelFileDescriptor?) : Closeable {
+    private class Staged(
+        val origin: Uri,
+        val meta: SyncMeta,
+        val file: ParcelFileDescriptor?,
+        val sizeBytes: Long = 0L
+    ) : Closeable {
         override fun close() { file?.close() }
     }
 
-    private fun Body.stage(context: Context, token: CancelToken?): Staged {
+    private fun Body.stage(
+        context: Context,
+        token: CancelToken?,
+        onBytes: (Long, Long) -> Unit = { _, _ -> }
+    ): Staged {
         val originKey = catalogDigest(origin.toString()).finishKey()
         val hash = catalogDigest(originKey)
         val path = File.createTempFile("catalog-", null, context.cacheDir)
@@ -154,32 +241,45 @@ internal object Catalog {
                     try { file.write(buffer, 0, n) } catch (_: IOException) {
                         throw SourceError(tr("Impossible d’enregistrer le catalogue temporaire. Vérifiez l’espace disponible."))
                     }
+                    val reported = wireBytesRead().let { if (it > 0L) it else size }
+                    onBytes(reported, contentLength)
                 }
                 file.seek(0)
-                return Staged(origin, meta.copy(digest = hash.finishKey(), originKey = originKey),
-                    ParcelFileDescriptor.dup(file.fd))
+                return Staged(
+                    origin,
+                    meta.copy(digest = hash.finishKey(), originKey = originKey),
+                    ParcelFileDescriptor.dup(file.fd),
+                    sizeBytes = size
+                )
             }
         } finally {
             if (path.exists()) path.delete()
         }
     }
 
-    private fun download(context: Context, uri: Uri, previous: SyncMeta?, token: CancelToken?, groups: Boolean): Staged {
+    private fun download(
+        context: Context,
+        uri: Uri,
+        previous: SyncMeta?,
+        token: CancelToken?,
+        groups: Boolean,
+        onBytes: (Long, Long) -> Unit = { _, _ -> }
+    ): Staged {
         // Never send a conditional request for a previously redirected playlist.
         val cached = previous?.takeIf { it.digest != null && it.originKey == catalogDigest(uri.toString()).finishKey() }
         val body = try {
             open(context, uri, ifNoneMatch = cached?.etag, ifModifiedSince = cached?.lastModified, cancelToken = token)
         } catch (e: NotModifiedException) {
             if (cached == null || (cached.etag.isNullOrBlank() && cached.lastModified.isNullOrBlank())) throw e
-            if (e.origin != uri) return download(context, uri, null, token, groups)
+            if (e.origin != uri) return download(context, uri, null, token, groups, onBytes)
             return Staged(uri, cached.copy(etag = e.meta.etag, lastModified = e.meta.lastModified), null)
         } catch (e: HttpError) {
             if (!groups || (e.status != 404 && e.status != 405)) throw e
-            Body(uri, "[]".byteInputStream())
+            Body(uri, "[]".byteInputStream(), contentLength = 2L, wireBytesRead = { 2L })
         }
         var staged: Staged? = null
         try {
-            return body.use { it.stage(context, token).also { value -> staged = value } }
+            return body.use { it.stage(context, token, onBytes).also { value -> staged = value } }
         } catch (e: Exception) {
             staged?.close()
             throw e
@@ -191,6 +291,7 @@ internal object Catalog {
         source: Source,
         previous: CatalogMeta? = null,
         token: CancelToken? = null,
+        onProgress: (Float) -> Unit = {},
         consume: (MediaRows?, CatalogMeta) -> T
     ): T {
         val login = source.uri.toString()
@@ -198,27 +299,50 @@ internal object Catalog {
             JSONObject(NativeCore.endpoints(login)) else null
         val list = plan?.let { Uri.parse(it.getString("streams")) } ?: source.uri
         val groups = plan?.let { Uri.parse(it.getString("categories")) }
-        download(context, list, previous?.list, token, false).use { streams ->
-            groups?.let { download(context, it, previous?.groups, token, true) }.use { categories ->
+        val hasGroups = groups != null
+        onProgress(0f)
+        download(context, list, previous?.list, token, false) { read, total ->
+            onProgress(SyncStages.mainDownloadProgress(read, total, hasGroups))
+        }.use { streams ->
+            groups?.let {
+                download(context, it, previous?.groups, token, true) { read, total ->
+                    onProgress(SyncStages.groupDownloadProgress(read, total))
+                }
+            }.use { categories ->
                 val meta = CatalogMeta(streams.meta, categories?.meta)
                 if (meta.matches(previous)) {
+                    onProgress(1f)
                     return consume(null, meta)
                 }
                 // A changed sibling needs the bytes omitted by a 304. Reuse any staged 200.
-                val retryList = if (streams.file == null) download(context, list, null, token, false) else null
+                val retryList = if (streams.file == null) {
+                    download(context, list, null, token, false) { read, total ->
+                        onProgress(SyncStages.mainDownloadProgress(read, total, hasGroups))
+                    }
+                } else null
                 retryList.use {
                     val rows = retryList ?: streams
-                    val fd = checkNotNull(rows.file).fd
+                    val pfd = checkNotNull(rows.file)
+                    val fd = pfd.fd
+                    onProgress(SyncStages.DOWNLOAD_ALL_END)
                     if (groups == null) {
-                        return consume({ sink -> NativeCore.playlist(rows.origin.toString(), source.name, fd, sink) },
-                            CatalogMeta(rows.meta))
+                        return consume({ sink ->
+                            val tracked = ProgressMediaSink(sink, pfd.fileDescriptor, rows.sizeBytes, onProgress)
+                            NativeCore.playlist(rows.origin.toString(), source.name, fd, tracked)
+                        }, CatalogMeta(rows.meta))
                     }
-                    val retryGroups = if (categories?.file == null) download(context, groups, null, token, true) else null
+                    val retryGroups = if (categories?.file == null) {
+                        download(context, groups, null, token, true) { read, total ->
+                            onProgress(SyncStages.groupDownloadProgress(read, total))
+                        }
+                    } else null
                     retryGroups.use {
                         val names = retryGroups ?: checkNotNull(categories)
                         val groupFd = checkNotNull(names.file).fd
-                        return consume({ sink -> NativeCore.catalog(login, fd, groupFd, sink) },
-                            CatalogMeta(rows.meta, names.meta))
+                        return consume({ sink ->
+                            val tracked = ProgressMediaSink(sink, pfd.fileDescriptor, rows.sizeBytes, onProgress)
+                            NativeCore.catalog(login, fd, groupFd, tracked)
+                        }, CatalogMeta(rows.meta, names.meta))
                     }
                 }
             }

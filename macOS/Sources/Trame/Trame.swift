@@ -385,7 +385,23 @@ struct Studio: View {
         } else if let status = library.committing
           ? tr("Enregistrement…") : library.syncing ? tr("Actualisation…") : library.syncStatus
         {
-          Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+          if let progress = library.syncProgress, library.syncing || library.committing {
+            let clamped = min(1, max(0, progress))
+            let pct = Int((clamped * 100).rounded())
+            HStack(spacing: 8) {
+              Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+              ProgressView(value: clamped)
+                .progressViewStyle(.linear)
+                .tint(coral)
+                .frame(width: 72)
+              Text(tr("{0} %", String(pct)))
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(coral)
+            }
+          } else {
+            Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+          }
         }
         if library.hasRefreshableSources {
           syncControls
@@ -789,6 +805,17 @@ struct Studio: View {
     }
   }
 
+  private var activeRefreshKind: MediaKind? {
+    page == .library ? mediaKind : nil
+  }
+
+  private var activeRefreshTooltip: String {
+    guard let kind = activeRefreshKind,
+      let opt = libraryFilterOptions.first(where: { $0.kind == kind })
+    else { return tr("Tout actualiser") }
+    return "\(tr("Actualiser")) · \(tr(opt.key))"
+  }
+
   private var syncControls: some View {
     HStack(spacing: 3) {
       if library.syncing {
@@ -800,14 +827,15 @@ struct Studio: View {
         }.disabled(library.committing).help(tr("Annuler l’actualisation")).accessibilityLabel(
           tr("Annuler l’actualisation"))
       } else {
+        let targets = library.sources(for: activeRefreshKind)
         Button {
-          library.refreshSources()
+          library.refreshSources(for: activeRefreshKind)
         } label: {
           Image(systemName: "arrow.clockwise")
-        }.keyboardShortcut("r").help(tr("Tout actualiser") + " (⌘R)").accessibilityLabel(
-          tr("Tout actualiser")
+        }.keyboardShortcut("r").help(activeRefreshTooltip + " (⌘R)").accessibilityLabel(
+          activeRefreshTooltip
         )
-        .disabled(library.importing)
+        .disabled(library.importing || targets.isEmpty)
       }
     }
   }

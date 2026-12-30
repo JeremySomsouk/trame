@@ -1,23 +1,42 @@
+<div align="center">
+
+<img src="Artwork/AppLogo.png" alt="Trame logo" width="96" />
+
 # Trame
 
 **Free, open-source IPTV & media player for Android TV, Android, and macOS.**
 
-[![Installer downloads](https://raw.githubusercontent.com/JeremySomsouk/trame/download-stats/downloads.svg)](https://github.com/JeremySomsouk/trame/tree/download-stats)
+[![Release](https://img.shields.io/github/v/release/JeremySomsouk/trame?style=for-the-badge&color=ff3b6b&labelColor=1a1b1f&logo=github&logoColor=white)](https://github.com/JeremySomsouk/trame/releases)
+[![Downloads](https://raw.githubusercontent.com/JeremySomsouk/trame/download-stats/downloads.svg)](https://github.com/JeremySomsouk/trame/tree/download-stats)
+[![License](https://img.shields.io/badge/license-GPL--3.0-ff987f?style=for-the-badge&labelColor=1a1b1f)](LICENSE)
 
-[**Download site**](https://trametv.pages.dev/) · [**Android APK**](https://trametv.pages.dev/Trame.apk) · [**macOS ZIP**](https://trametv.pages.dev/Trame-macOS.zip) · [**Player Guide**](docs/PLAYER.md) · [**All Releases**](https://github.com/JeremySomsouk/trame/releases)
+![Android TV](https://img.shields.io/badge/Android_TV-8.0+-3ddc84?style=flat-square&logo=androidtv&logoColor=white&labelColor=1a1b1f)
+![Android](https://img.shields.io/badge/Android-8.0+-3ddc84?style=flat-square&logo=android&logoColor=white&labelColor=1a1b1f)
+![macOS](https://img.shields.io/badge/macOS-14+-f6f3f0?style=flat-square&logo=apple&logoColor=white&labelColor=1a1b1f)
+![Rust core](https://img.shields.io/badge/core-Rust-ff987f?style=flat-square&logo=rust&logoColor=white&labelColor=1a1b1f)
+![VLC](https://img.shields.io/badge/playback-VLC-ff8800?style=flat-square&logo=vlcmediaplayer&logoColor=white&labelColor=1a1b1f)
+![Privacy](https://img.shields.io/badge/telemetry-none-5c5960?style=flat-square&labelColor=1a1b1f)
+
+[**⬇ Download**](https://trametv.pages.dev/) &nbsp;·&nbsp; [**Android APK**](https://trametv.pages.dev/Trame.apk) &nbsp;·&nbsp; [**macOS ZIP**](https://trametv.pages.dev/Trame-macOS.zip) &nbsp;·&nbsp; [**Player Guide**](docs/PLAYER.md) &nbsp;·&nbsp; [**Releases**](https://github.com/JeremySomsouk/trame/releases)
 
 <sub>Website: [English](https://trametv.pages.dev/) · [Français](https://trametv.pages.dev/fr/) · [Español](https://trametv.pages.dev/es/) · [Italiano](https://trametv.pages.dev/it/) · [Deutsch](https://trametv.pages.dev/de/) · [Nederlands](https://trametv.pages.dev/nl/)</sub>
 
 <br />
 
-<table>
-  <tr>
-    <td width="24%"><img src="docs/images/android-library.png" alt="Trame on Android" width="100%" /></td>
-    <td width="76%"><img src="docs/images/macos-playback.png" alt="Trame on macOS" width="100%" /></td>
-  </tr>
-</table>
+<img src="docs/images/hero.png" alt="Trame on Android TV and Android" width="100%" />
+
+</div>
 
 Bring your own M3U playlists, Xtream Codes accounts, HLS streams (`.m3u8`), or local videos — or try the three built-in short films right away. No TV channels or subscriptions are included.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/tv-player.png" alt="Trame player on Android TV" /><br /><sub><b>Android TV</b> — remote-first player with seek, tracks, speed and Cast</sub></td>
+    <td width="50%"><img src="docs/images/macos-featured.png" alt="Trame on macOS" /><br /><sub><b>macOS</b> — native SwiftUI library with ranked search</sub></td>
+  </tr>
+</table>
 
 ## Quick Start
 

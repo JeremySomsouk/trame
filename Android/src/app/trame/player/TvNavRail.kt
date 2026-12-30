@@ -16,10 +16,11 @@ import android.widget.TextView
 
 internal class TvNavRail(
     context: Context,
+    private val onSearch: () -> Unit,
     private val onSelectPage: (Page) -> Unit,
     private val onSelectCategory: (Category) -> Unit,
     private val onSettings: () -> Unit,
-    private val onNavigateRight: () -> Boolean = { false }
+    private val onNavigateRight: (String) -> Boolean = { false }
 ) : LinearLayout(context) {
     private data class Entry(
         val key: String,
@@ -31,6 +32,7 @@ internal class TvNavRail(
     )
 
     private val entries = mutableListOf<Entry>()
+    private val searchEntry: Entry
     private val settingsEntry: Entry
     private var selectedKey = "HOME"
 
@@ -104,7 +106,7 @@ internal class TvNavRail(
                 setOnClickListener { onClick() }
                 setOnKeyListener { _, keyCode, event ->
                     if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        onNavigateRight()
+                        onNavigateRight(key)
                     } else false
                 }
                 addView(iconView, LayoutParams(context.dp(20), context.dp(20)))
@@ -115,7 +117,11 @@ internal class TvNavRail(
             return entry
         }
 
+        searchEntry = addNavItem("SEARCH", tr("Rechercher"), R.drawable.ic_search, R.drawable.ic_search) {
+            onSearch()
+        }
         val items = listOf(
+            searchEntry,
             addNavItem("HOME", Page.HOME.label, Page.HOME.icon, Page.HOME.activeIcon) {
                 onSelectPage(Page.HOME)
             },
@@ -173,7 +179,7 @@ internal class TvNavRail(
             }
         }
         for (entry in entries) {
-            if (entry === settingsEntry) continue
+            if (entry === settingsEntry || entry === searchEntry) continue
             val active = entry.key == selectedKey
             entry.row.isSelected = active
             entry.icon.setImageResource(if (active) entry.activeIcon else entry.idleIcon)

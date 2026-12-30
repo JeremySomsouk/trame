@@ -83,3 +83,46 @@ import TrameMedia
   }
   #expect(latest.sources.first?.updatedAt == changed.index?.sources.first?.updatedAt)
 }
+
+@MainActor @Test func activeTabFiltersRefreshableSourcesBySection() async throws {
+  let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let store = LibraryStore(directory: dir)
+  let liveURL = try #require(URL(string: "https://provider.test/player_api.php?username=u&password=p"))
+  let vodURL = try #require(
+    URL(string: "https://provider.test/player_api.php?username=u&password=p&action=get_vod_streams"))
+  let seriesURL = try #require(
+    URL(string: "https://provider.test/player_api.php?username=u&password=p&action=get_series"))
+  let liveM3u = try #require(URL(string: "https://free.test/live.m3u"))
+
+  let liveFilm = Film(
+    url: try #require(URL(string: "https://provider.test/live/u/p/1.m3u8")),
+    title: "Live 1", group: "", source: "provider.test", kind: .live)
+  let vodFilm = Film(
+    url: try #require(URL(string: "https://provider.test/movie/u/p/2.mkv")),
+    title: "Movie 1", group: "", source: "provider.test · Films", kind: .movies)
+  let seriesFilm = Film(
+    url: try #require(
+      URL(string: "https://provider.test/player_api.php?username=u&password=p&action=get_series_info&series_id=3")),
+    title: "Series 1", group: "", source: "provider.test · Séries", opensEpisodes: true, kind: .series)
+  let m3uFilm = Film(
+    url: try #require(URL(string: "https://free.test/ch1.m3u8")),
+    title: "Free Live", group: "", source: "free.test", kind: .live)
+
+  let _: CatalogChange = await withCheckedContinuation { c in
+    store.add([
+      .init(films: [liveFilm], origin: liveURL, validators: nil),
+      .init(films: [vodFilm], origin: vodURL, validators: nil),
+      .init(films: [seriesFilm], origin: seriesURL, validators: nil),
+      .init(films: [m3uFilm], origin: liveM3u, validators: nil),
+    ]) { c.resume(returning: $0) }
+  }
+
+  let lib = Library(directory: dir)
+  while !lib.ready { try await Task.sleep(for: .milliseconds(2)) }
+
+  #expect(Set(lib.sources(for: nil).map(\.id)) == Set([liveURL, vodURL, seriesURL, liveM3u]))
+  #expect(Set(lib.sources(for: .live).map(\.id)) == Set([liveURL, liveM3u]))
+  #expect(lib.sources(for: .movies).map(\.id) == [vodURL])
+  #expect(lib.sources(for: .series).map(\.id) == [seriesURL])
+}

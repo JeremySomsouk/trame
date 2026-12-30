@@ -94,7 +94,7 @@ struct SourceSheet: View {
       if let message = library.notice { Text(message).foregroundStyle(coral) }
       HStack {
         if let status = library.importStatus {
-          LoadingSignal(label: status)
+          LoadingSignal(label: status, progress: library.syncProgress)
         }
         Spacer()
         Button(tr("Annuler")) {

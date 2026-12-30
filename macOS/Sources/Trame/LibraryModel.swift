@@ -2,6 +2,7 @@ import TrameMedia
 import Combine
 import Foundation
 import TrameSources
+import os
 
 @MainActor
 final class Library: ObservableObject {
@@ -12,6 +13,7 @@ final class Library: ObservableObject {
   @Published private(set) var committing = false
   @Published private(set) var syncing = false
   @Published private(set) var syncStatus: String?
+  @Published private(set) var syncProgress: Double?
   @Published private(set) var catalogRevision = 0
   @Published private(set) var favoritesRevision = 0
   @Published private(set) var recentRevision = 0
@@ -169,6 +171,20 @@ final class Library: ObservableObject {
   var recent: [Film] { activity.recent.compactMap { index.byKey[$0].map { index.all[$0] } } }
   var sources: [LibrarySourceInfo] { index.sources }
   var hasRefreshableSources: Bool { !sources.isEmpty }
+
+  func sources(for kind: MediaKind?) -> [LibrarySourceInfo] {
+    guard let kind else { return sources }
+    let matched = sources.filter { source in
+      if source.id.lastPathComponent.lowercased() == "player_api.php",
+        let xtream = try? XtreamSource(source.id)
+      {
+        return xtream.section == kind
+      }
+      return source.kinds.isEmpty || source.kinds.contains(kind)
+    }
+    if !matched.isEmpty { return matched }
+    return sources.filter { $0.id.lastPathComponent.lowercased() != "player_api.php" }
+  }
 
   func favorite(_ film: Film) -> Bool { activity.favorites.contains(film.libraryKey) }
 
@@ -670,6 +686,28 @@ final class Library: ObservableObject {
     guard ready, !importing, !syncing, !urls.isEmpty else { return }
     notice = nil
     importStatus = tr("Import en cours…")
+    syncProgress = playlist ? 0 : nil
+    let progressLock = OSAllocatedUnfairLock(
+      initialState: (slots: [Double](repeating: 0, count: urls.count), lastPct: -1))
+    @Sendable func reportSlot(_ index: Int, _ value: Double, force: Bool = false) {
+      guard playlist else { return }
+      let next: Double? = progressLock.withLock { state in
+        guard state.slots.indices.contains(index) else { return nil }
+        let clamped = min(1, max(0, value))
+        if clamped > state.slots[index] { state.slots[index] = clamped }
+        let overall = (state.slots.reduce(0, +) / Double(urls.count)) * 0.94
+        let pct = Int((overall * 100).rounded())
+        guard force || pct != state.lastPct else { return nil }
+        state.lastPct = pct
+        return overall
+      }
+      if let next {
+        Task { @MainActor [weak self] in
+          guard let self, self.importing else { return }
+          self.syncProgress = max(self.syncProgress ?? 0, next)
+        }
+      }
+    }
     importTask = Task {
       var imports: [LibraryStore.Import] = []
       var failures: [String] = []
@@ -687,12 +725,19 @@ final class Library: ObservableObject {
           importStatus =
             urls.count == 1 ? "Import · " + section : "\(section) · \(index + 1) \(tr("sur")) \(urls.count)"
         }
+        reportSlot(index, 0, force: true)
         do {
-          let response = try await Importer.refresh(url, playlist: playlist, validators: nil)
+          let slotProgress: (@Sendable (Double) -> Void)? =
+            if playlist { { @Sendable value in reportSlot(index, value) } } else { nil }
+          let response = try await Importer.refresh(
+            url, playlist: playlist, validators: nil,
+            progress: slotProgress)
+          reportSlot(index, 1, force: true)
           guard let films = response.films else { throw ImportError.invalidResponse }
           imports.append(
             .init(films: films, origin: playlist ? url : nil, validators: response.validators))
         } catch {
+          reportSlot(index, 1, force: true)
           let detail =
             (error as? ImportError)?.localizedDescription
             ?? tr("Impossible d’ouvrir la source. Vérifiez le fichier ou la connexion.")
@@ -701,11 +746,13 @@ final class Library: ObservableObject {
       }
       guard !Task.isCancelled, !imports.isEmpty else {
         if !Task.isCancelled { notice = failures.joined(separator: "\n") }
+        syncProgress = nil
         importStatus = nil
         importTask = nil
         return
       }
       committing = true
+      if playlist { syncProgress = 0.97 }
       importStatus = tr("Enregistrement…")
       store.add(imports) { [self, failures] change in
         apply(change)
@@ -720,6 +767,7 @@ final class Library: ObservableObject {
             : tr("Ces sources figurent déjà dans votre bibliothèque.")
         }
         committing = false
+        syncProgress = nil
         importStatus = nil
         importTask = nil
         completion()
@@ -733,23 +781,32 @@ final class Library: ObservableObject {
     refresh(sources.filter(\.needsPosterMetadata), postersOnly: true)
   }
 
-  func refreshSources() {
-    refresh(sources, postersOnly: false)
+  func refreshSources(for kind: MediaKind? = nil) {
+    refresh(sources(for: kind), postersOnly: false)
   }
 
   private func refresh(_ pending: [LibrarySourceInfo], postersOnly: Bool) {
     guard ready, !importing, !syncing, !pending.isEmpty else { return }
     syncing = true
     syncStatus = nil
-    refreshTask = Task {
-      let results = await Self.fetch(pending)
+    syncProgress = postersOnly ? nil : 0
+    refreshTask = Task { [self] in
+      let results = await Self.fetch(pending) { [weak self] fraction in
+        guard !postersOnly else { return }
+        Task { @MainActor in
+          guard let self, self.syncing else { return }
+          self.syncProgress = max(self.syncProgress ?? 0, fraction * 0.94)
+        }
+      }
       guard !Task.isCancelled else {
         syncStatus = tr("Actualisation annulée")
+        syncProgress = nil
         syncing = false
         refreshTask = nil
         return
       }
       committing = true
+      if !postersOnly { syncProgress = 0.97 }
       store.refresh(results.updates, postersOnly: postersOnly) { [self] change in
         apply(change)
         if !postersOnly && !results.failed.isEmpty {
@@ -761,6 +818,7 @@ final class Library: ObservableObject {
           ].compactMap { $0 }.joined(separator: "\n")
         }
         committing = false
+        syncProgress = nil
         if postersOnly {
           syncStatus = results.failed.isEmpty ? nil : tr("Affiches indisponibles · Réessayez avec ⌘R")
         } else {
@@ -785,19 +843,42 @@ final class Library: ObservableObject {
     case failed(String)
   }
 
-  private nonisolated static func fetch(_ sources: [LibrarySourceInfo]) async -> RefreshResults {
-    await withTaskGroup(of: (LibrarySourceInfo, SourceResponse).self) { group in
-      var pending = sources.makeIterator()
+  private nonisolated static func fetch(
+    _ sources: [LibrarySourceInfo],
+    onProgress: @escaping @Sendable (Double) -> Void = { _ in }
+  ) async -> RefreshResults {
+    let count = max(1, sources.count)
+    let lock = OSAllocatedUnfairLock(
+      initialState: (slots: [Double](repeating: 0, count: count), lastPct: -1))
+    @Sendable func updateSlot(_ idx: Int, _ val: Double, force: Bool = false) {
+      let emitted: Double? = lock.withLock { state in
+        guard state.slots.indices.contains(idx) else { return nil }
+        let clamped = min(1, max(0, val))
+        if clamped > state.slots[idx] { state.slots[idx] = clamped }
+        let overall = state.slots.reduce(0, +) / Double(count)
+        let pct = Int((overall * 100).rounded())
+        guard force || pct != state.lastPct else { return nil }
+        state.lastPct = pct
+        return overall
+      }
+      if let emitted { onProgress(emitted) }
+    }
+    return await withTaskGroup(of: (LibrarySourceInfo, SourceResponse).self) { group in
+      var pending = sources.enumerated().makeIterator()
       var result = RefreshResults()
-      func enqueue(_ source: LibrarySourceInfo) {
+      func enqueue(_ index: Int, _ source: LibrarySourceInfo) {
         group.addTask {
+          updateSlot(index, 0, force: true)
           do {
             let response = try await Importer.refresh(
-              source.id, playlist: true, validators: source.validators)
+              source.id, playlist: true, validators: source.validators,
+              progress: { updateSlot(index, $0) })
+            updateSlot(index, 1, force: true)
             return (
               source, .loaded(SourceUpdate(films: response.films, validators: response.validators))
             )
           } catch {
+            updateSlot(index, 1, force: true)
             let detail =
               (error as? ImportError)?.localizedDescription
               ?? tr("Vérifiez le fichier ou la connexion.")
@@ -807,7 +888,7 @@ final class Library: ObservableObject {
       }
       // Bound simultaneous response buffers and provider connections.
       for _ in 0..<min(2, sources.count) {
-        if let source = pending.next() { enqueue(source) }
+        if let (idx, source) = pending.next() { enqueue(idx, source) }
       }
       for await (source, update) in group {
         guard !Task.isCancelled else {
@@ -820,7 +901,7 @@ final class Library: ObservableObject {
         case .failed(let detail):
           result.failed.append(source.name + " — " + detail)
         }
-        if let next = pending.next() { enqueue(next) }
+        if let (idx, next) = pending.next() { enqueue(idx, next) }
       }
       return result
     }

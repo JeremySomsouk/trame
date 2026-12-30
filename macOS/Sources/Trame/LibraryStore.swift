@@ -10,6 +10,7 @@ struct LibrarySourceInfo: Identifiable, Sendable {
   let validators: CatalogValidators?
   let needsPosterMetadata: Bool
   let updatedAt: Date?
+  var kinds: Set<MediaKind> = []
 }
 
 struct WatchProgress: Codable, Equatable, Sendable {
@@ -377,6 +378,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
       }
       var formatsByGroup: [String: [String]] = [:]
       var organizedGroups: [String: String] = [:]
+      var recordKinds: Set<MediaKind> = []
       for var film in record.films {
         if record.hasMediaMetadata != true && !film.group.isEmpty {
           film.group = film.group.replacingOccurrences(of: " | ", with: " › ")
@@ -412,6 +414,7 @@ final class LibraryStore: NSObject, @unchecked Sendable {
           formatsByGroup[film.group] = formats
           if !formats.isEmpty { film.facets = (film.facets ?? []) + formats }
         }
+        if let k = film.kind { recordKinds.insert(k) }
         let key = film.libraryKey
         if let position = index.byKey[key] {
           if index.all[position].posterURL == nil { index.all[position].posterURL = film.posterURL }
@@ -437,7 +440,8 @@ final class LibraryStore: NSObject, @unchecked Sendable {
               ? record.validators : nil,
             needsPosterMetadata: record.hasPosterMetadata != true && !record.films.isEmpty
               && !record.films.contains { $0.posterURL != nil },
-            updatedAt: record.updatedAt))
+            updatedAt: record.updatedAt,
+            kinds: recordKinds))
       }
     }
     for film in Film.editions {

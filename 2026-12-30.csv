@@ -4,8 +4,8 @@ v0.1.0,macOS,1
 v0.1.1,Android,1
 v0.1.1,macOS,1
 v0.10.0,Android,36
-v0.10.0,macOS,35
-v0.10.1,Android,1
+v0.10.0,macOS,36
+v0.10.1,Android,2
 v0.10.1,macOS,0
 v0.2.0,Android,3
 v0.2.0,macOS,1
@@ -22,7 +22,7 @@ v0.4.0,macOS,1
 v0.5.0,Android,3
 v0.5.0,macOS,1
 v0.5.1,Android,5
-v0.5.1,macOS,3
+v0.5.1,macOS,4
 v0.5.2,Android,2
 v0.5.2,macOS,2
 v0.5.3,Android,5

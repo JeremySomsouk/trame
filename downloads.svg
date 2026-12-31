@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="160" height="22" role="img" aria-label="Downloads: 214">
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="22" role="img" aria-label="Downloads: 221">
   <rect width="160" height="22" rx="5" fill="#30282e"/>
   <path d="M88 0h67q5 0 5 5v12q0 5-5 5H88z" fill="#ffad97"/>
   <g font-family="Verdana,sans-serif" font-size="12" text-anchor="middle">
     <text x="44" y="15" fill="white">downloads</text>
-    <text x="124" y="15" fill="#24151b">214</text>
+    <text x="124" y="15" fill="#24151b">221</text>
   </g>
 </svg>
